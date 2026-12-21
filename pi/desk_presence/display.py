@@ -52,6 +52,9 @@ class Snapshot:
     hold: float = 0.0
     # True once the first swing of a wave is seen, for early eye feedback.
     wave_hint: bool = False
+    # A daily summary (habits.Card: numbers only) to show until card_until.
+    card: object = None
+    card_until: float = 0.0
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
@@ -142,7 +145,7 @@ _FONT = {
         "6": "0E10101E11110E", "7": "1F010204080808", "8": "0E11110E11110E",
         "9": "0E11110F01010E", " ": "00000000000000", ":": "00040400040400",
         "/": "01010204081010", ".": "00000000000C0C", "?": "0E110102040004", "!": "04040404040004",
-        "-": "0000001F000000", "+": "0004041F040400",
+        "-": "0000001F000000", "+": "0004041F040400", "%": "18190204081303",
     }.items()
 }
 
@@ -246,6 +249,50 @@ def layout(snapshot: Snapshot, now: float) -> Layout:
                 or action == "LOCK FAILED" or face in ("FACE REFUSED", "UNLOCK FAILED", "MANUAL UNLOCK NEEDED"))
     return Layout(mode, pc, title, action, footer, metrics=metrics,
                   emphasis=emphasis, progress=progress)
+
+
+def card_showing(s: Snapshot, now: float) -> bool:
+    """A daily summary is up, and nothing more urgent (a lock countdown, someone behind
+    you, a problem) needs the screen."""
+    return (s.card is not None and now < s.card_until and s.phase == "watching"
+            and s.lock_seconds is None and not s.second_person and not s.instruction)
+
+
+def render_card(card, now: float = 0.0):
+    """A daily summary on the 128x64 screen: time at the desk, breaks, longest stretch,
+    posture, and a bar for each hour of the day."""
+    from PIL import Image, ImageDraw
+
+    from .habits import minutes_text
+
+    image = Image.new("1", (128, 64))
+    draw = ImageDraw.Draw(image)
+    _text(draw, card.title, 4, 1)
+    label = "AT DESK"
+    if text_width(card.title) + text_width(label) + 8 <= 120:
+        _text(draw, label, 124 - text_width(label), 1)
+    draw.line((4, 10, 123, 10), fill=1)
+    _text(draw, minutes_text(card.desk_minutes), 4, 14, scale=2)
+    right = f"{card.breaks} BREAK{'' if card.breaks == 1 else 'S'}"
+    _text(draw, right, 124 - text_width(right), 18)
+    _text(draw, f"LONGEST {minutes_text(card.longest_minutes)}", 4, 31)
+    posture = "UPRIGHT -" if card.upright is None else f"UPRIGHT {card.upright}%"
+    _text(draw, posture, 4, 40)
+    if card.upright is not None:  # a small gauge beside the number
+        x0 = 8 + text_width(posture)
+        draw.rectangle((x0, 41, 123, 45), outline=1)
+        draw.rectangle((x0, 41, x0 + round((123 - x0) * card.upright / 100), 45), fill=1)
+    # Hour by hour from the start of the day: 24 bars, 5 pixels apart, up to 12 high.
+    base = 63
+    draw.line((4, base, 123, base), fill=1)
+    for i, minutes in enumerate(card.hours[:24]):
+        h = round(12 * min(60, max(0, minutes)) / 60)
+        if h:
+            x = 4 + i * 5
+            draw.rectangle((x, base - h, x + 3, base - 1), fill=1)
+        elif i % 6 == 0:
+            draw.point((4 + i * 5 + 1, base - 1), fill=1)  # a tick every 6 hours
+    return image
 
 
 def text_width(text: str, scale: int = 1) -> int:
@@ -394,6 +441,8 @@ class Display:
 
     def picture(self, snapshot: Snapshot, now: float):
         """The eyes while watching, if chosen; the status screen otherwise and for problems."""
+        if card_showing(snapshot, now):
+            return render_card(snapshot.card, now)
         if (self.settings.style == "eyes" and snapshot.phase == "watching" and not snapshot.instruction
                 and snapshot.frame_time is not None and now - snapshot.frame_time < STALE_SECONDS):
             if self._eyes is None:

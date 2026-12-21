@@ -223,7 +223,7 @@ The AI Camera's chip is busy with the body pose model, which has no fingers. The
 
 | Hand sign | What happens |
 | --- | --- |
-| **Thumbs up** for 1 second | Buddy is pleased. Nothing else. |
+| **Thumbs up** for 1 second | Buddy is pleased, then shows your day so far (see Desk habits). |
 | **Open palm**, held still, for 1.5 seconds (a "stop" sign) | Pause or resume. A palm that waves is a wave instead. |
 | **Index finger pointing up**, still, for 2 seconds | Locks the PC now, like the raised arm. |
 | **Peace sign** for 1 second | Play/Pause, like the hand at your ear. |
@@ -300,12 +300,33 @@ Honest limits: this stops printed photos, phone and tablet screens and anyone at
 
 Works on Raspberry Pi OS Bookworm (OpenCV 4.6, with the first YuNet face finder) and Trixie or newer (OpenCV 4.8+, with the newer one).
 
+## Desk habits and daily summaries
+
+Buddy keeps a running history of your desk time, breaks and posture, and shows it as a daily summary. It keeps **numbers only**: one small file a day in `~/desk-presence/habits/` on the Pi (90 days by default), never a picture or body points.
+
+- **Desk time**: sitting or standing in view. Time in the dark isn't counted either way.
+- **Breaks**: away from the desk for 3 minutes or more (`break_minutes`). A quicker trip doesn't end your stretch.
+- **Longest stretch**: the longest time at the desk without a break. After 50 minutes without one (`remind_after_minutes`), Buddy looks sleepy and says "TIME FOR A BREAK?", and the helper chirps and shows a small note in the corner of the screen (it never takes the focus; click it to close it); again every 15 minutes while you stay. Not while paused.
+- **Posture**, while you sit: how high your head sits above your shoulders (for your shoulder width) against your own upright height, which Buddy learns as you sit, and how far your shoulders tilt. Head sunk 20% lower is slouching (`slouch_drop`), a tilt of 12 degrees or more is leaning (`lean_degrees`). Two minutes of either and Buddy says "SIT UP TALL" (at most every 10 minutes). This is a rough guide from the camera's head and shoulder points, so tune it, or set `posture = false`.
+
+On the screen, a summary card shows time at the desk, breaks, longest stretch, the share of sitting time that looked upright, and a bar for each hour of the day (from 4 AM). It shows **yesterday's** when you first sit down each day, **today's so far** when you come back from a break, and today's whenever you give a thumbs up. Urgent things (a lock countdown, someone behind you) still take over the screen.
+
+For more detail, on the Pi:
+
+```
+cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml habits     # or: habits 30
+```
+
+It lists each day (desk time, breaks, longest stretch, upright share, first and last time at the desk) and today hour by hour. On the PC, `py desk_helper.py --habits` (or `--habits 30`, or `--summary`) shows the same days from `habits.json` next to `helper.log`, which the helper fills from the Pi's totals every 5 minutes. At 5:30 PM, if you were at your desk at least half an hour that day, the helper also shows the day's summary as a note.
+
+The Pi has no clock battery, so it takes the date and time from the PC helper, or from its own clock once that has been set from the internet. Until one of them says, it keeps the totals in memory; with neither for half an hour it uses its own clock anyway. The day starts at 4 AM (`day_starts_hour`), so a late night counts with the evening before. All settings are under `[habits]` in `config.example.toml`.
+
 ## Messages on the cable
 
 The Pi and the helper only ever send these lines, and ignore anything else:
 
-- PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `TIME` followed by the PC's local date and time as digits (every minute, for the habit history), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 
@@ -319,4 +340,4 @@ The tests don't need a Pi or a camera.
 ## Not done yet
 
 - The rest of the anti-spoofing layers: phone-in-view check, LED ring challenge, phone nearby over Bluetooth
-- Extras: pausing music when you leave, posture and break reminders, desk time report
+- Extras: pausing music when you leave

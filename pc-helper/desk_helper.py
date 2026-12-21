@@ -69,6 +69,16 @@ LONG_IDLE = 120.0
 
 LOG_NAME = "helper.log"
 HISTORY_NAME = "history.jsonl"
+# The Pi's daily habit totals (desk time, breaks, posture), one entry a day.
+HABITS_NAME = "habits.json"
+# The PC's date and time go to the Pi this often (it has no clock of its own to trust).
+TIME_EVERY = 60.0
+# The day's summary pops up once a day at this time (hour, minute), if you were at the desk.
+SUMMARY_AT = (17, 30)
+# ...and only if you were at your desk at least this many minutes that day.
+SUMMARY_MIN_MINUTES = 30
+# How long a note stays up (click it to close it sooner).
+NOTE_SECONDS = 20.0
 # The dimming lifts by itself after this long, whatever happens.
 DIM_MAX = 30.0
 # A lock counts as wrong if the keyboard or mouse was used this recently before it...
@@ -117,7 +127,18 @@ FROM_PI = {
     "GESTURE WAVE": ("You waved, and Buddy waved back", "hello"),
     # A hand at your ear: the helper presses the Play/Pause media key.
     "MEDIA PLAY_PAUSE": ("Hand at your ear: pressed Play/Pause", "play_pause"),
+    # Habits: Buddy keeps track of your desk time, breaks and posture.
+    "BREAK_DUE": ("You've been at your desk a long while without a break: time to stretch your legs", "break_due"),
+    "SIT_UP": ("You've been slouching or leaning for a while: sit up tall", "sit_up"),
 }
+# Gentle notes on the screen for Buddy's nudges: (title, text).
+NOTES = {
+    "BREAK_DUE": ("Time for a break?", "You've been at your desk a long while. Stand up, stretch, look at something far away for a minute."),
+    "SIT_UP": ("Sit up tall", "Buddy has seen you slouching or leaning for a couple of minutes."),
+}
+# "DAY 20261221 192 4 82 52": the Pi's totals for a day (minutes at the desk, breaks,
+# upright percent or -, longest stretch in minutes).
+DAY_PATTERN = re.compile(r"DAY (\d{8}) (\d{1,4}) (\d{1,3}) (\d{1,3}|-) (\d{1,4})")
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
 # "Not now" on the PIN box: don't ask again for this long.
 PIN_SNOOZE = 8 * 3600.0
@@ -151,6 +172,8 @@ def parse_from_pi(line: bytes) -> str | None:
         message = line.decode("ascii").strip()
     except UnicodeDecodeError:
         return None
+    if DAY_PATTERN.fullmatch(message):
+        return message
     return message if message in FROM_PI or message in CAMERA else None
 
 
@@ -281,6 +304,13 @@ SOUNDS = {
     ]),
     "face_refused": ("Face unlock saw a photo or screen, not you", [
         (300, 300, 120, "buzz"), (0, 0, 60, "rest"), (300, 210, 230, "buzz"),
+    ]),
+    "break_due": ("Time for a break: you've been at your desk a long while", [
+        (520, 780, 140, "glide"), (0, 0, 40, "rest"), (780, 780, 60, "blip"), (0, 0, 30, "rest"),
+        (660, 990, 200, "wobble"),
+    ]),
+    "sit_up": ("Sit up tall: slouching or leaning for a while", [
+        (440, 880, 180, "glide"), (0, 0, 30, "rest"), (880, 880, 50, "blip"),
     ]),
 }
 
@@ -631,7 +661,47 @@ if sys.platform == "win32":
                 self.broken = True
                 self.showing = False
 
+    def show_note(title: str, text: str, seconds: float = NOTE_SECONDS) -> None:
+        """A small note in the bottom right corner of the screen that never takes the focus.
+        Click it to close it; it goes by itself after a while."""
+
+        def run():
+            try:
+                import tkinter as tk
+
+                GWL_EXSTYLE, SW_SHOWNOACTIVATE = -20, 4
+                WS_EX = 0x00000080 | 0x08000000  # no taskbar button, never takes the focus
+                root = tk.Tk()
+                root.overrideredirect(True)
+                root.attributes("-topmost", True)
+                root.configure(bg="#06222e")
+                frame = tk.Frame(root, bg="#06222e", padx=18, pady=14)
+                frame.pack()
+                tk.Label(frame, text=title, fg="#ff2e7e", bg="#06222e", font=("Segoe UI", 13, "bold"),
+                         anchor="w", justify="left").pack(fill="x")
+                tk.Label(frame, text=text, fg="#dff1f7", bg="#06222e", font=("Segoe UI", 11),
+                         anchor="w", justify="left", wraplength=360).pack(fill="x", pady=(4, 0))
+                root.update_idletasks()
+                w, h = root.winfo_reqwidth(), root.winfo_reqheight()
+                sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+                root.geometry(f"{w}x{h}+{sw - w - 24}+{sh - h - 72}")
+                root.update()
+                hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX)
+                user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+                for widget in (root, frame, *frame.winfo_children()):
+                    widget.bind("<Button-1>", lambda _e: root.destroy())
+                root.after(int(seconds * 1000), root.destroy)
+                root.mainloop()
+            except Exception:
+                log.exception("Couldn't show a note")
+
+        threading.Thread(target=run, name="note", daemon=True).start()
+
 else:  # lets the file be imported for tests on other systems
+
+    def show_note(title: str, text: str, seconds: float = NOTE_SECONDS) -> None:
+        pass
 
     class ScreenDimmer:
         def __init__(self):
@@ -720,7 +790,7 @@ def find_pi_port() -> str | None:
 class Helper:
     def __init__(
         self, port_name: str | None, stop: StopSignal | None = None, clock=time.time, ask_pin=ask_for_pin,
-        dimmer=None, history: Path | None = None,
+        dimmer=None, history: Path | None = None, habits: Path | None = None, note=None,
     ):
         self.port_name = port_name
         self.stop = stop or StopSignal()
@@ -744,6 +814,9 @@ class Helper:
         self.dimmer = dimmer if dimmer is not None else ScreenDimmer()
         self.dimmed_at: float | None = None
         self.history = history
+        self.habits = habits
+        self.note = note if note is not None else show_note
+        self.summary_shown_for = ""
         self.last_lock_at: float | None = None
         # A lock waiting to be graded, once it's clear whether you were still there.
         self.grading: dict | None = None
@@ -773,6 +846,48 @@ class Helper:
                 f.write(json.dumps(entry) + "\n")
         except OSError as e:
             log.warning("Could not write the history: %s", e)
+
+    def send_time(self) -> None:
+        """Tells the Pi the PC's local date and time, for its habit history."""
+        self._write("TIME " + time.strftime("%Y%m%d %H%M%S", time.localtime(self.clock())))
+
+    def record_day(self, message: str) -> None:
+        """Keeps the Pi's totals for a day in habits.json, for `--habits`."""
+        m = DAY_PATTERN.fullmatch(message)
+        if m is None or self.habits is None:
+            return
+        day = f"{m[1][:4]}-{m[1][4:6]}-{m[1][6:]}"
+        entry = {
+            "desk_minutes": int(m[2]), "breaks": int(m[3]),
+            "upright": None if m[4] == "-" else min(100, int(m[4])), "longest_minutes": int(m[5]),
+        }
+        days = read_habits(self.habits)
+        if days.get(day) == entry:
+            return
+        days[day] = entry
+        tmp = self.habits.with_name(self.habits.name + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(dict(sorted(days.items())[-400:]), f, indent=1)
+            os.replace(tmp, self.habits)
+        except OSError as e:
+            log.warning("Could not write the habit history: %s", e)
+
+    def daily_summary(self, now: float) -> None:
+        """Once a day, at SUMMARY_AT, a note with the day's desk time, breaks and posture."""
+        if self.habits is None or self.locked is not False:
+            return
+        local = time.localtime(now)
+        today = time.strftime("%Y-%m-%d", local)
+        if self.summary_shown_for == today or (local.tm_hour, local.tm_min) < SUMMARY_AT:
+            return
+        entry = read_habits(self.habits).get(today)
+        if not entry or not isinstance(entry.get("desk_minutes"), int) or entry["desk_minutes"] < SUMMARY_MIN_MINUTES:
+            return
+        self.summary_shown_for = today
+        title, text = summary_note(entry)
+        log.info("Today's summary: %s", text.replace("\n", " "))
+        self.note(title, text)
 
     def dim(self) -> None:
         if self.locked is False and not self.dimmer.showing:
@@ -831,7 +946,12 @@ class Helper:
                 self.camera_quiet_since = None
             self.camera.heard(CAMERA[message], now)
             return
+        if message.startswith("DAY "):
+            self.record_day(message)
+            return
         text, *noise = FROM_PI[message]
+        if message in ("BREAK_DUE", "SIT_UP") and self.locked is False:
+            self.note(*NOTES[message])
         if message == "NEED_PIN":
             self.offer_pin_box()
             return
@@ -963,10 +1083,17 @@ class Helper:
     def talk(self, port, write_timeout: type[Exception]) -> None:
         """Tells the Pi whether the PC is locked and handles what it says, until stopped."""
         self.awake_since = self.clock()
-        last_sent, last_state = 0.0, None
+        last_sent, last_state, time_sent = 0.0, None, None
         while not self.stop.is_set():
             status = self.pc_status()
             now = time.monotonic()
+            if time_sent is None or now - time_sent >= TIME_EVERY:
+                time_sent = now
+                self.daily_summary(self.clock())
+                try:
+                    self.send_time()
+                except write_timeout:
+                    pass
             if status != last_state or now - last_sent >= STATUS_EVERY:
                 self.send_status(status, write_timeout)
                 if not self.pi_not_reading:
@@ -1044,6 +1171,82 @@ def read_history(path: Path) -> list[dict]:
     except OSError:
         pass
     return entries
+
+
+def read_habits(path: Path) -> dict:
+    """{"2026-12-21": {"desk_minutes": ..., ...}} from habits.json, or {} if there's none."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        k: v for k, v in data.items()
+        if isinstance(k, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", k) and isinstance(v, dict)
+    }
+
+
+def hours_minutes(minutes: int) -> str:
+    return f"{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"
+
+
+def summary_note(entry: dict) -> tuple[str, str]:
+    """The title and text of the daily summary note."""
+    breaks = entry.get("breaks", 0)
+    lines = [
+        f"At your desk {hours_minutes(entry.get('desk_minutes', 0))}, "
+        f"with {breaks} break{'' if breaks == 1 else 's'}.",
+        f"Longest stretch without a break: {hours_minutes(entry.get('longest_minutes', 0))}.",
+    ]
+    upright = entry.get("upright")
+    if isinstance(upright, int):
+        lines.append(f"Sitting upright {upright}% of the time.")
+    return "Your day at the desk", "\n".join(lines)
+
+
+def habits_report(days_kept: dict, today: str, days: int = 7) -> str:
+    """The last few days of desk time, breaks and posture, from the Pi's totals."""
+    out = [f"Desk habits, last {days} days (from Buddy on the Pi)", ""]
+    from datetime import date, timedelta
+
+    end = date.fromisoformat(today)
+    rows = []
+    for back in range(days - 1, -1, -1):
+        day = (end - timedelta(days=back)).isoformat()
+        if day in days_kept:
+            rows.append((day, days_kept[day]))
+    if not rows:
+        return "\n".join(out + ["Nothing yet: Buddy sends its totals every few minutes while you're at your desk."])
+
+    def num(entry, key):
+        value = entry.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+    most = max(num(e, "desk_minutes") for _, e in rows) or 1
+    out.append(f"{'':<12}{'at desk':>9}{'breaks':>8}{'longest':>9}{'upright':>9}")
+    for day, e in rows:
+        name = date.fromisoformat(day).strftime("%a %b %d")
+        upright = e.get("upright")
+        upright = f"{upright}%" if isinstance(upright, int) and not isinstance(upright, bool) else "-"
+        desk = num(e, "desk_minutes")
+        bar = "#" * round(20 * desk / most)
+        out.append(
+            f"{name:<12}{hours_minutes(desk):>9}{num(e, 'breaks'):>8}"
+            f"{hours_minutes(num(e, 'longest_minutes')):>9}{upright:>9}  {bar}"
+        )
+    total = sum(num(e, "desk_minutes") for _, e in rows)
+    breaks = sum(num(e, "breaks") for _, e in rows)
+    out += [
+        "",
+        f"Average {hours_minutes(round(total / len(rows)))} at the desk a day, "
+        f"with {breaks / len(rows):.1f} breaks.",
+        "Longest: the longest time at the desk without a break of 3 minutes or more.",
+        "Upright: the share of your sitting time with good posture, if the camera could judge it.",
+        "More detail, hour by hour, on the Pi: python3 -m desk_presence habits",
+    ]
+    return "\n".join(out)
 
 
 def percent(part: int, whole: int) -> str:
@@ -1213,6 +1416,8 @@ def main() -> int:
     parser.add_argument("--sounds", action="store_true", help="play each of Buddy's sounds, with what it means")
     parser.add_argument("--scorecard", nargs="?", type=int, const=7, metavar="DAYS",
                         help="grade the locks and breaks of the last few days (7 if not given)")
+    parser.add_argument("--habits", "--summary", nargs="?", type=int, const=7, metavar="DAYS",
+                        help="your desk time, breaks and posture over the last few days (7 if not given)")
     args = parser.parse_args()
     if args.sounds:
         play_all_sounds()
@@ -1221,6 +1426,10 @@ def main() -> int:
         if args.scorecard < 1:
             parser.error("--scorecard DAYS must be at least 1")
         print(scorecard(read_history(log_file().with_name(HISTORY_NAME)), time.time(), args.scorecard))
+        return 0
+    if args.habits is not None:
+        days = read_habits(log_file().with_name(HABITS_NAME))
+        print(habits_report(days, time.strftime("%Y-%m-%d"), max(1, args.habits)))
         return 0
     if args.install:
         return install()
@@ -1240,7 +1449,9 @@ def main() -> int:
         return 0
     log.info("Helper started (Python %s at %s)", platform.python_version(), sys.executable)
     try:
-        Helper(args.port, stop, history=log_file().with_name(HISTORY_NAME)).run()
+        Helper(
+            args.port, stop, history=log_file().with_name(HISTORY_NAME), habits=log_file().with_name(HABITS_NAME),
+        ).run()
     except KeyboardInterrupt:
         log.info("Stopped")
     except Exception:

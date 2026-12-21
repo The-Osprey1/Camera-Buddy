@@ -145,6 +145,35 @@ class GestureSettings:
 
 
 @dataclass
+class HabitSettings:
+    # Keep a history of desk time, breaks and posture (numbers only, see habits.py),
+    # and show daily summaries.
+    enabled: bool = True
+    folder: str = "~/desk-presence/habits"
+    # Days of history to keep (one small file a day). 0 keeps them all.
+    keep_days: int = 90
+    # The habit day starts at this hour, so a late night counts with the evening before.
+    day_starts_hour: int = 4
+    # Away at least this long counts as a break; a quicker trip doesn't end your stretch.
+    break_minutes: float = 3.0
+    # At the desk this long without a break: Buddy says it's time for one. 0 turns it off.
+    remind_after_minutes: float = 50.0
+    # Then again this often, while you stay.
+    remind_again_minutes: float = 15.0
+    # Judge posture while you sit (upright, slouched or leaning).
+    posture: bool = True
+    # Slouched: your head sits this share lower above your shoulders than your upright.
+    slouch_drop: float = 0.2
+    # Leaning: your shoulders tilt this many degrees or more.
+    lean_degrees: float = 12.0
+    # Slouched or leaning this long: Buddy nudges you to sit up. 0 turns nudges off.
+    posture_nudge_seconds: float = 120.0
+    posture_nudge_again_minutes: float = 10.0
+    # How long a daily summary stays on the screen.
+    summary_seconds: float = 8.0
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -164,6 +193,7 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    habits: HabitSettings = field(default_factory=HabitSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -219,6 +249,19 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_roi_refresh_frames must be at least 1")
     if not (1 <= settings.gestures.hand_smooth_window <= 30):
         raise ValueError("gestures.hand_smooth_window must be between 1 and 30")
+    h = settings.habits
+    if not 0 <= h.day_starts_hour <= 23:
+        raise ValueError("habits.day_starts_hour must be 0 to 23")
+    if h.keep_days < 0:
+        raise ValueError("habits.keep_days must be 0 or more")
+    if h.break_minutes <= 0 or h.remind_after_minutes < 0 or h.remind_again_minutes <= 0:
+        raise ValueError("habits.break_minutes and remind_again_minutes must be more than 0")
+    if not 0 < h.slouch_drop < 1:
+        raise ValueError("habits.slouch_drop must be between 0 and 1")
+    if not 0 < h.lean_degrees < 90:
+        raise ValueError("habits.lean_degrees must be between 0 and 90")
+    if h.posture_nudge_seconds < 0 or h.posture_nudge_again_minutes <= 0 or h.summary_seconds <= 0:
+        raise ValueError("habits.posture_nudge_seconds must be 0 or more, and the other times more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     _check_ranges(settings)

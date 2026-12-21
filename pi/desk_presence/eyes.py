@@ -135,6 +135,10 @@ def choose(s, now: float, mirror: bool = False) -> Look:
         return Look("calm", you, caption=line)
     if action == "THUMBS UP":
         return Look("happy", you, caption="THANKS!", extra="heart", bounce=True)
+    if action == "BREAK TIME":
+        return Look("sleepy", you, -0.2, caption="TIME FOR A BREAK?", extra="zzz")
+    if action == "SIT UP":
+        return Look("curious", you, -0.6, caption="SIT UP TALL", extra="question")
     if action == "RESUMED":
         return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
     if action == "PLAY/PAUSE":

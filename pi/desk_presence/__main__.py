@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|check|oled-test|face|log|health`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|check|oled-test|face|log|health|habits`."""
 
 from __future__ import annotations
 
@@ -71,6 +71,8 @@ def main() -> None:
     sub.add_parser("log", help="summarize the event log")
     health = sub.add_parser("health", help="show Pi runtime health and readiness without camera or network access")
     health.add_argument("--json", action="store_true", help="print health telemetry as JSON")
+    habits = sub.add_parser("habits", help="your desk time, breaks and posture, day by day")
+    habits.add_argument("days", nargs="?", type=int, default=7, help="how many days (7 if not given)")
     args = parser.parse_args()
 
     # The check talks to you on screen, so it keeps the camera's own messages quiet.
@@ -90,6 +92,12 @@ def main() -> None:
             print(json.dumps(data, indent=2))
         else:
             print(linux_runtime.format_health(data))
+        return
+
+    if args.command == "habits":
+        from .habits import report
+
+        print(report(settings.habits, max(1, args.days)))
         return
 
     if args.command == "oled-test":

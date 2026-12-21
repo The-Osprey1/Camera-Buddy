@@ -15,6 +15,7 @@ from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
 from .eyes import HELLO_SECONDS
 from .gestures import GestureDetector
+from .habits import HabitTracker, day_line
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
 from .pause import PauseSwitch
@@ -35,6 +36,8 @@ CAMERA_EVERY = 60.0
 # Keyboard use within this long after the Pi itself typed (Windows+L, your PIN) is
 # the Pi's own, so it doesn't count as you typing.
 OWN_KEYS_SECONDS = 2.0
+# Today's habit totals go to the PC helper this often (and after each break).
+DAY_EVERY = 300.0
 
 
 class DeskPresence:
@@ -51,6 +54,7 @@ class DeskPresence:
         async_faces: bool = False,
         display=None,
         hands=None,
+        habits: HabitTracker | None = None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -88,6 +92,9 @@ class DeskPresence:
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
         self._hand_note = ""
         self.last_had_body = False
+        self.habits = habits  # desk time, breaks and posture; None to keep no history
+        self._card = (None, 0.0, 0.0)
+        self.day_sent_at = float("-inf")
 
     @property
     def wants_images(self) -> bool:
@@ -167,6 +174,7 @@ class DeskPresence:
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
 
         self.handle_gesture(frame, obs, paused, pc_locked)
+        self.handle_habits(frame, obs, paused, pc_locked)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
@@ -239,6 +247,7 @@ class DeskPresence:
             self.helper.send(protocol.GESTURE_WAVE)
         elif gesture == "thumbs_up":
             self._display_action = ("THUMBS UP", now + RESULT_SECONDS)
+            self.show_card("TODAY", now + RESULT_SECONDS)
         elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
             self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
@@ -251,6 +260,43 @@ class DeskPresence:
             self.policy.armed = False  # you asked for this lock: no second one when you leave
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def show_card(self, title: str, start: float, stats=None) -> None:
+        """A daily summary on the screen for a few seconds, from `start`."""
+        if self.habits is None:
+            return
+        self._card = (self.habits.card(title, stats), start, start + self.settings.habits.summary_seconds)
+
+    def handle_habits(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
+        """Adds this frame to the day's desk time, breaks and posture, and acts on what it noticed."""
+        if self.habits is None:
+            return
+        person = None
+        if obs.state is State.SEATED:
+            bodies = self.tracker.bodies(frame)
+            person = bodies[0] if bodies else None
+        now = frame.time
+        for noticed in self.habits.update(obs.state, now, person, paused):
+            if noticed == "new_day":
+                yesterday = self.habits.yesterday()
+                if yesterday is not None:
+                    self.show_card("YESTERDAY", now, yesterday)
+            elif noticed == "back_from_break":
+                self.show_card("TODAY", now)
+                self.day_sent_at = float("-inf")  # tell the helper the new count
+            elif noticed == "break_due":
+                minutes = self.habits.stretch_minutes(now)
+                self._display_action = ("BREAK TIME", now + 2 * RESULT_SECONDS)
+                self.events.write("break_due", minutes=minutes)
+                self.helper.send(protocol.BREAK_DUE)
+            elif noticed == "posture_nudge":
+                self._display_action = ("SIT UP", now + RESULT_SECONDS)
+                self.events.write("posture_nudge", posture=self.habits.posture)
+                self.helper.send(protocol.SIT_UP)
+        today = self.habits.today
+        if pc_locked is not None and today is not None and now - self.day_sent_at >= DAY_EVERY:
+            self.day_sent_at = now
+            self.helper.send(day_line(today))
 
     def _note_hands(self) -> None:
         """Write down when hand tracking stops working, or starts again."""
@@ -447,6 +493,9 @@ class DeskPresence:
         action, until = self._display_action
         face_result, face_until = self._face_result
         holding = self.gestures.progress(obs.time)
+        card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
+        if card is not None and obs.time < card_from:
+            card = None  # a wave or thumbs up plays first
         self._publish_display(observed(
             frame, obs, self.tracker, practice=self.settings.practice_mode,
             pc_status=self.helper.status, pause_until=self.pause.until,
@@ -455,6 +504,7 @@ class DeskPresence:
             face_result=face_result, face_until=face_until,
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
+            card=card, card_until=card_until,
         ))
 
     def report_camera(self, obs: Observation, pc_locked: bool | None) -> None:
@@ -477,6 +527,8 @@ class DeskPresence:
         finally:
             if self.hands is not None:
                 self.hands.stop()
+            if self.habits is not None:
+                self.habits.save()
 
 
 def load_faces(settings: Settings, events: EventLog):
@@ -508,9 +560,14 @@ def build(settings: Settings, display=None) -> DeskPresence:
     )
     from . import hands
 
+    habits = None
+    if settings.habits.enabled:
+        habits = HabitTracker(settings.habits, wall=helper.local_time,
+                              min_score=settings.presence.min_keypoint_score)
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
         display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
+        habits=habits,
     )
     holder["app"] = app
     helper.start()

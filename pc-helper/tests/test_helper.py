@@ -2,8 +2,10 @@ import logging
 import os
 import shutil
 import subprocess
+import re
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -232,7 +234,8 @@ def test_talking_to_the_pi(monkeypatch, caplog):
     port = FakePort(lines, each_line=lambda: pc.later(5), done=stop.set)
     helper.port = port
     helper.talk(port, FakeTimeout)
-    assert port.written == [b"UNLOCKED\n", b"INPUT 0\n"]
+    told = time.strftime("%Y%m%d %H%M%S", time.localtime(pc.now - 15)).encode()
+    assert port.written == [b"TIME " + told + b"\n", b"UNLOCKED\n", b"INPUT 0\n"]
     assert caplog.messages == [
         "Practice mode: would have locked now (keyboard and mouse last used 15 s ago; "
         "camera in the last minute: sitting 10 s, no report 5 s)"
@@ -601,3 +604,77 @@ def test_scorecard_sorts_days_ignores_bad_numbers_and_rejects_zero_days():
     assert "Missed breaks  0 of 2" in text
     with pytest.raises(ValueError):
         desk_helper.scorecard(entries, base, days=0)
+def test_the_pi_is_told_the_date_and_its_day_totals_are_kept(tmp_path, monkeypatch):
+    pc = FakePC(monkeypatch)
+    helper = desk_helper.Helper(None, clock=lambda: pc.now, habits=tmp_path / "habits.json")
+    port = FakePort([], each_line=lambda: None, done=lambda: None)
+    helper.port = port
+    helper.send_time()
+    assert re.fullmatch(rb"TIME \d{8} \d{6}\n", port.written[0])
+    assert len(port.written[0]) <= desk_helper.MAX_LINE + 1
+
+    assert desk_helper.parse_from_pi(b"DAY 20261221 192 4 82 52\n") == "DAY 20261221 192 4 82 52"
+    assert desk_helper.parse_from_pi(b"DAY 20261221 192 4 - 52\n") == "DAY 20261221 192 4 - 52"
+    assert desk_helper.parse_from_pi(b"DAY 2026122 192 4 82 52\n") is None
+    assert desk_helper.parse_from_pi(b"DAY 20261221 192 4 82 52; del\n") is None
+    helper.on_message("DAY 20261220 300 6 - 70")
+    helper.on_message("DAY 20261221 150 3 75 40")
+    helper.on_message("DAY 20261221 192 4 82 52")  # later the same day: replaces it
+    days = desk_helper.read_habits(tmp_path / "habits.json")
+    assert days == {
+        "2026-12-20": {"desk_minutes": 300, "breaks": 6, "upright": None, "longest_minutes": 70},
+        "2026-12-21": {"desk_minutes": 192, "breaks": 4, "upright": 82, "longest_minutes": 52},
+    }
+    text = desk_helper.habits_report(days, "2026-12-21", 7)
+    assert "Sun Dec 20" in text and "5h 00m" in text and "3h 12m" in text and "82%" in text
+    assert "Average 4h 06m at the desk a day, with 5.0 breaks." in text
+    assert "Nothing yet" in desk_helper.habits_report({}, "2026-12-21")
+
+
+def test_break_and_posture_nudges_are_logged_with_a_chirp(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="desk_helper")
+    played = []
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False: played.append(name))
+    monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: 1.0)
+    helper = desk_helper.Helper(None)
+    for message in (b"BREAK_DUE\n", b"SIT_UP\n"):
+        helper.on_message(desk_helper.parse_from_pi(message))
+    assert played == ["break_due", "sit_up"]
+    assert "time to stretch your legs" in caplog.messages[0]
+    assert set(played) <= set(desk_helper.SOUNDS)
+
+
+def test_nudges_show_a_note_only_while_unlocked(monkeypatch):
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False: None)
+    monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: 1.0)
+    notes = []
+    helper = desk_helper.Helper(None, note=lambda title, text: notes.append(title))
+    helper.locked = False
+    helper.on_message("BREAK_DUE")
+    helper.locked = True
+    helper.on_message("SIT_UP")
+    assert notes == ["Time for a break?"]
+
+
+def test_daily_summary_note_once_a_day_after_the_set_time(tmp_path, monkeypatch):
+    notes = []
+    path = tmp_path / "habits.json"
+    when = time.mktime((2026, 12, 21, 17, 0, 0, 0, 0, -1))
+    helper = desk_helper.Helper(None, clock=lambda: when, habits=path, note=lambda t, x: notes.append((t, x)))
+    helper.locked = False
+    helper.on_message("DAY 20261221 192 4 82 52")
+    helper.daily_summary(when)  # before 5:30 PM
+    assert notes == []
+    later = time.mktime((2026, 12, 21, 17, 31, 0, 0, 0, -1))
+    helper.daily_summary(later)
+    helper.daily_summary(later + 60)
+    assert len(notes) == 1
+    title, text = notes[0]
+    assert title == "Your day at the desk"
+    assert text == "At your desk 3h 12m, with 4 breaks.\nLongest stretch without a break: 52m.\nSitting upright 82% of the time."
+    # A short day gets no note.
+    helper2 = desk_helper.Helper(None, habits=path, note=lambda t, x: notes.append((t, x)))
+    helper2.locked = False
+    helper2.on_message("DAY 20261222 10 0 - 10")
+    helper2.daily_summary(time.mktime((2026, 12, 22, 18, 0, 0, 0, 0, -1)))
+    assert len(notes) == 1
