@@ -364,7 +364,11 @@ def test_hand_worker_isolates_stdout_from_library_chatter(tmp_path):
 def test_a_worker_that_crashes_on_start_is_given_up_after_two_tries(tmp_path):
     # MediaPipe 1.x builds die with an illegal instruction on a Pi 4.
     script = tmp_path / "sigill.py"
-    script.write_text("import os, signal\nos.kill(os.getpid(), signal.SIGILL)\n")
+    # Windows has no such signal: there, exit as a shell reports it (128 + 4).
+    script.write_text(
+        "import os, signal\n"
+        "os.kill(os.getpid(), signal.SIGILL) if os.name == 'posix' else os._exit(132)\n"
+    )
     now = [1000.0]
     tracker = HandTracker([sys.executable, str(script)], clock=lambda: now[0])
     picture = np.zeros((480, 640, 3), dtype=np.uint8)
