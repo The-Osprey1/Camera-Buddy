@@ -6,6 +6,7 @@
 #   desk-face enroll      starts your enrolled face over
 #   desk-face test        only the test
 #   desk-face photo-test  hold a photo of yourself up: it should refuse it
+#   desk-face bench       times the offline face models on a synthetic frame (no camera)
 #   desk-face forget      deletes your enrolled face, which turns face unlock off
 # Like desk-check, it first installs the newest version when the Pi is online, and
 # pauses the background program while it uses the camera.
@@ -16,11 +17,18 @@ main() {
         echo "Type desk-face without sudo."
         return 1
     fi
+    if [ "${1:-}" = "bench" ]; then
+        cd /opt/desk-presence && python3 -m desk_presence --config "$HOME/desk-presence/config.toml" face bench
+        return
+    fi
     sudo systemctl stop desk-presence
     trap 'sudo systemctl start desk-presence' EXIT
     trap ':' INT # Ctrl+C stops it, not this script
     sudo /opt/desk-presence/setup/update.sh
     sudo /opt/desk-presence/setup/get-models.sh
+    if [ -x /opt/desk-presence/setup/get-face-models.sh ]; then
+        sudo /opt/desk-presence/setup/get-face-models.sh || echo "Optional stronger face models weren't downloaded; using the standard models."
+    fi
     cd /opt/desk-presence && python3 -m desk_presence --config "$HOME/desk-presence/config.toml" face "$@"
 }
 main "$@"
