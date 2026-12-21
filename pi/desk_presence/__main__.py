@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|check|oled-test|face|log`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log`."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ def main() -> None:
     sub.add_parser("run", help="watch the desk and lock the PC when you leave")
     sub.add_parser("camera-test", help="print what the camera sees, press nothing")
     sub.add_parser("hands-test", help="print the hands and hand signs the Pi sees, press nothing")
+    sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
@@ -77,6 +78,24 @@ def main() -> None:
         os._exit(code)
 
 
+def format_gesture_status(person, detector, now: float, fired: str | None = None) -> str:
+    """One compact diagnostic line for `gesture-test` (no images or secrets)."""
+    if person is None:
+        wrists = "L- R-"
+    else:
+        wrists = f"L{person.keypoints[9][2]:.2f} R{person.keypoints[10][2]:.2f}"
+    m = detector.motion
+    motion = f"L{m.last_moving[0]*100:.1f}% R{m.last_moving[1]*100:.1f}% F{m.last_face_share*100:.1f}%"
+    holding = detector.progress(now)
+    hold = f"{holding[0]}:{holding[1]*100:.0f}%" if holding else "-"
+    turns = len(detector.turns[0]) + len(detector.turns[1]) + len(m.turns[0]) + len(m.turns[1])
+    tag = f"  FIRED={fired}" if fired else ""
+    return (
+        f"{time.strftime('%H:%M:%S')}  wrists=({wrists}) motion=({motion}) "
+        f"pose={detector.pose or '-'} hold={hold} turns={turns}{tag}"
+    )
+
+
 def run_camera(settings, command, display) -> None:
     # Called only after the display worker starts, including during model upload.
     from .camera import PoseCamera
@@ -85,6 +104,36 @@ def run_camera(settings, command, display) -> None:
     if command == "hands-test":
         hands_test(settings, camera)
         return
+    if command == "gesture-test":
+        from .display import observed
+        from .gestures import GestureDetector
+        from .pose import merged, same_person
+        from .presence import PresenceTracker, State
+
+        tracker = PresenceTracker(settings.presence, settings.second_person)
+        detector = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
+        last = 0.0
+        for frame in camera.frames(wants_images=lambda: settings.gestures.enabled and settings.gestures.motion_wave):
+            obs = tracker.update(frame)
+            bodies = tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+            person = None
+            if bodies:
+                score = settings.presence.min_keypoint_score
+                copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+                person = merged(bodies[0], copies)
+            fired = detector.update(person, frame.time, frame.image)
+            holding = detector.progress(frame.time)
+            display.publish(observed(
+                frame, obs, tracker, practice=settings.practice_mode,
+                instruction="GESTURE TEST: NO KEYS", face="FACE NOT CHECKED",
+                holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
+                wave_hint=detector.wave_started(frame.time),
+            ))
+            if fired or frame.time - last >= 0.25:
+                last = frame.time
+                print(format_gesture_status(person, detector, frame.time, fired))
+        return
+
     if command == "camera-test":
         from .display import observed
         from .presence import PresenceTracker

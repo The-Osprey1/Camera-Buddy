@@ -100,3 +100,46 @@ def test_only_a_small_grey_copy_is_kept():
     m = MotionWave()
     m.update(picture(), armless(body()), 0.3, 0.0)
     assert m.previous.shape == (H // 4, W // 4)
+
+
+def test_thirty_fps_wave_and_compact_high_wave_are_detected():
+    # At 30 FPS adjacent frames are only 33 ms apart; time-paced diffing keeps waves visible.
+    middle = NOSE_X + 0.95 * 0.3
+    fps30 = [
+        picture(middle + 0.06 * math.sin(2 * math.pi * 1.2 * (i / 30.0)))
+        for i in range(75)
+    ]
+    found = run(fps30, step=1 / 30.0)
+    assert [g for _, g in found] == ["wave"]
+    # Smaller wrist-sized wave (0.045 width amplitude) still triggers cleanly.
+    compact = [
+        picture(middle + 0.045 * math.sin(2 * math.pi * 1.3 * i * 0.1))
+        for i in range(30)
+    ]
+    assert [g for _, g in run(compact)] == ["wave"]
+
+
+def test_head_clipped_off_frame_does_not_bypass_face_calm_guard():
+    # Put nose right on the top edge so the face box is clipped out of view.
+    m = MotionWave()
+    clipped = body()
+    pts = list(clipped.keypoints)
+    pts[0] = (0.5, 0.01, 0.9)
+    pts[3] = (0.44, 0.01, 0.9)
+    pts[4] = (0.56, 0.01, 0.9)
+    person = armless(type(clipped)(pts))
+    assert not any(m.update(img, person, 0.3, i * 0.1) for i, img in enumerate(waving()))
+
+
+def test_turning_reports_progress_after_first_swing():
+    m = MotionWave()
+    person = armless(body())
+    saw_turning_before_fire = False
+    for i, img in enumerate(waving()):
+        t = i * 0.1
+        fired = m.update(img, person, 0.3, t)
+        if fired:
+            break
+        if m.turning(t):
+            saw_turning_before_fire = True
+    assert saw_turning_before_fire

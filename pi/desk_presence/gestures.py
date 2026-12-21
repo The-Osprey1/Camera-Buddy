@@ -51,6 +51,9 @@ WAVE_SECONDS = 3.0
 EAR_REACH = 0.4
 # A still raised hand moves less than this many shoulder widths while held.
 STILL = 0.3
+# A wrist must stay raised this long before replacing motion-based wave tracking,
+# so a single noisy wrist guess doesn't wipe out a wave in progress.
+WRIST_TAKEOVER_SECONDS = 0.2
 # Shoulder width is about this many times the distance between the ears, and the
 # shoulders sit about this many shoulder widths below the nose. Used when the camera
 # misses a shoulder (sitting close, they're often at the picture's bottom edge).
@@ -187,12 +190,14 @@ class GestureDetector:
         self.quiet_until = float("-inf")
         self.pose_seen = float("-inf")  # last frame the held pose was really seen
         self.person_seen = float("-inf")
+        self.wrist_since: float | None = None
         self.points: dict[int, tuple[float, float, float]] = {}  # index: (x, y, when seen)
         self.motion = MotionWave(min_score)
-        # For the wave, per side: recent turns, and the swing in progress.
+        # For the wave, per side: recent turns, the swing in progress, and last frame raised.
         self.turns: list[deque[float]] = [deque(), deque()]
         self.extreme: list[float | None] = [None, None]
         self.heading: list[int] = [0, 0]
+        self.wave_seen: list[float] = [float("-inf"), float("-inf")]
 
     def update(
         self, person: Person | None, now: float, image=None, hands: list[Hand] | None = None,
@@ -206,6 +211,7 @@ class GestureDetector:
             if now - self.person_seen > self.s.grace_seconds:
                 self._reset_pose(None, now)
                 self.fired_pose = None
+                self.wrist_since = None
                 self.points.clear()
                 self.motion.reset()
                 for side in (0, 1):
@@ -215,6 +221,7 @@ class GestureDetector:
         steady = self._steady(person, now)
         pose, width, raised = pose_of(steady, self.score)
         if width is None:
+            self.wrist_since = None
             self.motion.reset()
             return None
         sign_x = None
@@ -229,9 +236,16 @@ class GestureDetector:
         elif pose is None and now - self.pose_seen <= self.s.grace_seconds:
             pose = self.pose  # dropped out for a frame or two: still holding
 
+        if any(x is not None for x in raised):
+            if self.wrist_since is None:
+                self.wrist_since = now
+        else:
+            self.wrist_since = None
+        wrist_active = self.wrist_since is not None and now - self.wrist_since >= WRIST_TAKEOVER_SECONDS
+
         waved = any([self._swing(side, x, width, now) for side, x in enumerate(raised)])
-        if not self.s.motion_wave or any(x is not None for x in raised):
-            self.motion.reset()  # the wrists are in view: follow those instead
+        if not self.s.motion_wave or wrist_active:
+            self.motion.reset()  # reliable wrists are in view: follow those instead
         elif self.motion.update(image, steady, width, now):
             waved = True
         if now < self.quiet_until:
@@ -246,7 +260,7 @@ class GestureDetector:
             return None
         if pose in STILL_POSES:
             if pose == "lock":
-                x = next(x for x in raised if x is not None) if any(x is not None for x in raised) else None
+                x = next((x for x in raised if x is not None), None)
             else:
                 x = sign_x
             if x is not None:
@@ -263,9 +277,23 @@ class GestureDetector:
             return self._fire(pose, now)
         return None
 
+    def wave_started(self, now: float) -> bool:
+        """True once the first swing of a wave is in progress (early eye feedback)."""
+        if not self.s.enabled or now < self.quiet_until:
+            return False
+        for turns in self.turns:
+            while turns and now - turns[0] > WAVE_SECONDS:
+                turns.popleft()
+        return any(self.turns) or (self.s.motion_wave and self.motion.turning(now))
+
     def progress(self, now: float) -> tuple[str, float] | None:
         """The pose being held and how far along it is (0 to 1), for feedback on the screen."""
-        if self.pose is None or self.pose == self.fired_pose or now < self.quiet_until:
+        if (
+            self.pose is None
+            or self.pose == self.fired_pose
+            or not getattr(self.s, self.pose)
+            or now < self.quiet_until
+        ):
             return None
         return self.pose, min(1.0, (now - self.pose_since) / self._hold(self.pose))
 
@@ -306,15 +334,18 @@ class GestureDetector:
         self.turns[side].clear()
         self.extreme[side] = None
         self.heading[side] = 0
+        self.wave_seen[side] = float("-inf")
 
     def _swing(self, side: int, x: float | None, width: float, now: float) -> bool:
         """Follows one raised hand; True once it has swung back and forth enough."""
-        if x is None:
-            self._reset_wave(side)
-            return False
         turns = self.turns[side]
         while turns and now - turns[0] > WAVE_SECONDS:
             turns.popleft()
+        if x is None:
+            if now - self.wave_seen[side] > self.s.grace_seconds:
+                self._reset_wave(side)
+            return False
+        self.wave_seen[side] = now
         if self.extreme[side] is None:
             self.extreme[side] = x
             return False
