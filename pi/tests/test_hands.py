@@ -888,6 +888,30 @@ def test_tracker_roi_reuse_miss_fallback_and_periodic_refresh(tmp_path):
         tracker.stop()
 
 
+def test_tracker_skips_roi_crop_when_worker_reports_no_bounding_box(tmp_path):
+    script = tmp_path / "no_box_worker.py"
+    script.write_text(FAKE_WORKER)
+    now = [10.0]
+    tracker = HandTracker(
+        [sys.executable, str(script)], fps=50.0, clock=lambda: now[0],
+        pose_gate=False, roi_enabled=True, smooth_window=1,
+    )
+    picture = np.zeros((480, 640, 3), dtype=np.uint8)
+    picture[0, 0, 0] = 51
+    try:
+        tracker.start()
+        assert tracker._ready.wait(timeout=10)
+        for expected in range(1, 4):
+            tracker.show(picture, now=now[0])
+            _wait_processed(tracker, expected)
+            r = tracker.reading(now[0])
+            assert r is not None and not r.last_used_roi and r.roi_attempts == 0
+            assert math.isclose(r.hands[0].x, 0.2, abs_tol=0.01)
+            now[0] += 0.05
+    finally:
+        tracker.stop()
+
+
 # 4. Multi-frame temporal smoothing.
 
 def test_hand_smoother_suppresses_flicker_and_uses_hysteresis():

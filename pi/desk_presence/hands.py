@@ -1104,12 +1104,13 @@ class HandTracker:
                 self._frames_processed += 1
                 self._result_times.append(sent)
                 self._last_used_roi = used_roi
+                boxed = remapped if (remapped and all(h.box is not None for h in remapped)) else []
                 if used_roi:
                     self._roi_attempts += 1
                     if remapped:
                         self._roi_hits += 1
                         self._roi_streak += 1
-                        self._last_hands_box = union_box(remapped)
+                        self._last_hands_box = union_box(boxed) if boxed else None
                     else:
                         self._roi_streak = 0
                         self._last_hands_box = None
@@ -1117,7 +1118,7 @@ class HandTracker:
                 else:
                     self._roi_streak = 0
                     self._active_roi = None
-                    self._last_hands_box = union_box(remapped) if remapped else None
+                    self._last_hands_box = union_box(boxed) if boxed else None
                 if remapped:
                     self._last_hand_at = sent
 
