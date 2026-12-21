@@ -170,3 +170,32 @@ def test_camera_missing_still_reports_power_and_keyboard(monkeypatch, tmp_path):
     assert "PROBLEM  Camera: the Pi can't find the camera." in text
     assert "Next: sort out the camera problem" in text
     assert text.index("Camera:") < text.index("Keyboard mode:")
+
+
+def test_installed_version_and_report_line(tmp_path):
+    assert check.installed_version(tmp_path) == ""
+    (tmp_path / "version").write_text("abc1234\n", encoding="utf-8")
+    (tmp_path / "branch").write_text("main\n", encoding="utf-8")
+    assert check.installed_version(tmp_path) == "abc1234 (main)"
+    text = check.report([check.Result(OK, "Power", "steady.")], {}, True, version="abc1234 (main)")
+    assert "Installed version: abc1234 (main)" in text
+
+
+def test_read_usb_handles_unreadable_udc_state(monkeypatch):
+    class BadState:
+        def read_text(self):
+            raise OSError("device vanished")
+
+    class FakePath:
+        def __init__(self, p):
+            self.p = p
+
+        def glob(self, _pattern):
+            return [BadState()]
+
+        def exists(self):
+            return False
+
+    monkeypatch.setattr(check, "Path", FakePath)
+    state, devices = check.read_usb(Settings())
+    assert state is None and devices is False

@@ -104,3 +104,47 @@ def test_forget(tmp_path):
     run(s, "enroll", FakeEngine())
     code, text = run(s, "forget", FakeEngine())
     assert code == 0 and not (tmp_path / "face.npz").exists()
+
+
+def test_watch_reports_camera_stall(tmp_path):
+    import pytest
+
+    from desk_presence.check import CameraProblem
+    from desk_presence.presence import PresenceTracker
+
+    now = [0.0]
+
+    def stalled():
+        while True:
+            now[0] += 1.0
+            yield None
+
+    s = settings(tmp_path)
+    tracker = PresenceTracker(s.presence, s.second_person)
+    with pytest.raises(CameraProblem, match="stopped sending results"):
+        facecheck.watch(
+            stalled(), tracker, FakeEngine(), None, s,
+            facecheck.Step("SIT.", seconds=15, ready=0), lambda: now[0], io.StringIO(), "1/1",
+        )
+
+
+def test_watch_reports_camera_stall_during_countdown(tmp_path):
+    import pytest
+
+    from desk_presence.check import CameraProblem
+    from desk_presence.presence import PresenceTracker
+
+    now = [0.0]
+
+    def stalled():
+        while True:
+            now[0] += 1.0
+            yield None
+
+    s = settings(tmp_path)
+    tracker = PresenceTracker(s.presence, s.second_person)
+    with pytest.raises(CameraProblem, match="stopped sending results"):
+        facecheck.watch(
+            stalled(), tracker, FakeEngine(), None, s,
+            facecheck.Step("SIT.", seconds=15, ready=15), lambda: now[0], io.StringIO(), "1/1",
+        )
