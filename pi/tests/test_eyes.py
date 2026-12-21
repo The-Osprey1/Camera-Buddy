@@ -125,6 +125,7 @@ def test_extras_match_the_moment():
     assert choose(seen(face_result="WOULD UNLOCK", face_until=20), 10).extra == "heart"
     assert choose(seen(face="FACE REFUSED"), 10).mood == "annoyed"
     assert choose(seen(face="UNLOCK FAILED"), 10).mood == "sad"
+    assert choose(seen(action="THUMBS UP", action_until=20), 10).extra == "heart"
 
 
 def test_looks_first_then_reacts():

@@ -118,6 +118,8 @@ def choose(s, now: float, mirror: bool = False) -> Look:
             return Look("happy", you, caption="HI THERE!", extra="hand", bounce=True)
         line = GUIDE[int((elapsed - HELLO_WAVE) // GUIDE_LINE_SECONDS) % len(GUIDE)]
         return Look("calm", you, caption=line)
+    if action == "THUMBS UP":
+        return Look("happy", you, caption="THANKS!", extra="heart", bounce=True)
     if action == "RESUMED":
         return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
     if s.holding == "hands_up" or (s.holding in HOLDING and not paused):
