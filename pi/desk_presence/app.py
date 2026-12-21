@@ -29,6 +29,9 @@ ASK_PIN_EVERY = 60.0
 # What the camera sees goes to the PC helper's log when it changes, and again this
 # often so the helper can tell the Pi is still watching.
 CAMERA_EVERY = 60.0
+# Keyboard use within this long after the Pi itself typed (Windows+L, your PIN) is
+# the Pi's own, so it doesn't count as you typing.
+OWN_KEYS_SECONDS = 2.0
 
 
 class DeskPresence:
@@ -73,6 +76,7 @@ class DeskPresence:
         self._display_action = ("", 0.0)
         self._face_result = ("", 0.0)
         self._face_hint = ("", 0.0)
+        self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
 
     @property
     def wants_images(self) -> bool:
@@ -87,6 +91,15 @@ class DeskPresence:
         self.unlock.set_pin(pin)
         self.events.write("pin_received")
         self.helper.send(protocol.PIN_OK)
+
+    def input_age(self) -> float | None:
+        """Seconds since a person used the PC's keyboard or mouse, not counting the Pi's own keys."""
+        age = getattr(self.helper, "input_age", None)
+        if age is None:
+            return None
+        if self.clock() - age <= self.typed_at + OWN_KEYS_SECONDS:
+            return None  # the last keys were the Pi's
+        return age
 
     def toggle_pause(self) -> None:
         paused = self.pause.toggle(self.clock())
@@ -115,8 +128,18 @@ class DeskPresence:
 
         pc_locked = self.helper.pc_locked
         self.report_camera(obs, pc_locked)
-        for decision in self.policy.step(obs, pc_locked, paused):
-            if decision.action == "warn_second_person":
+        for decision in self.policy.step(obs, pc_locked, paused, self.input_age()):
+            if decision.action == "dim":
+                self.events.write("dimmed", reason=decision.reason)
+                self.helper.send(protocol.DIM)
+            elif decision.action == "undim":
+                self.events.write("undimmed", reason=decision.reason)
+                self.helper.send(protocol.UNDIM)
+            elif decision.action == "lock_held":
+                self._display_action = ("HELD: TYPING", frame.time + RESULT_SECONDS)
+                self.events.write("lock_held", reason=decision.reason)
+                self.helper.send(protocol.LOCK_HELD)
+            elif decision.action == "warn_second_person":
                 self.events.write("second_person", reason=decision.reason)
                 self.helper.send(protocol.WARN_SECOND_PERSON)
             elif decision.action == "lock":
@@ -124,10 +147,12 @@ class DeskPresence:
                     self._display_action = ("WOULD LOCK", frame.time + RESULT_SECONDS)
                     self.events.write("would_lock", reason=decision.reason, pc_locked=pc_locked)
                     self.helper.send(protocol.WOULD_LOCK)
+                    self.typed_at = self.clock()
                     self.keyboard.lock_pc()
                     self.unlock.note_lock(frame.time)
                 else:
                     self.helper.send(protocol.LOCKING)
+                    self.typed_at = self.clock()
                     try:
                         self.keyboard.lock_pc()
                     except OSError as e:
@@ -245,14 +270,17 @@ class DeskPresence:
                 self._display_snapshot, face="UNLOCKING", action="UNLOCKING",
                 action_until=self.clock() + 12.0, face_result="", face_until=0.0,
             ))
+        self.typed_at = self.clock()
         try:
             result = type_pin(self.keyboard, lambda: self.helper.status, pin, self.sleep, self.clock)
         except OSError as e:
+            self.typed_at = self.clock()
             if self.display is not None:
                 self._face_result = ("UNLOCK FAILED", self.clock() + RESULT_SECONDS)
             self.events.write("unlock_failed", error=str(e), **details)
             log.warning("Could not type the PIN: %s", e)
             return
+        self.typed_at = self.clock()  # typing the PIN took a few seconds
         if result == "unlocked":
             if self.display is not None:
                 self._face_result = ("UNLOCKED", self.clock() + RESULT_SECONDS)

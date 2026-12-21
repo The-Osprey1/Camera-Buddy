@@ -33,6 +33,8 @@ class HelperLink:
         self.clock = clock
         self._status: str | None = None
         self._heard_at: float | None = None
+        self._input_age: float | None = None
+        self._input_at: float | None = None
         self._port = None
         self._lock = threading.Lock()
 
@@ -51,6 +53,15 @@ class HelperLink:
         return None if status is None else status != protocol.UNLOCKED
 
     @property
+    def input_age(self) -> float | None:
+        """Seconds since a person last used the PC's keyboard or mouse, or None if the
+        helper doesn't say (an older helper, or none running)."""
+        with self._lock:
+            if self._input_at is None or self.clock() - self._input_at > STALE_SECONDS:
+                return None
+            return self._input_age + (self.clock() - self._input_at)
+
+    @property
     def silent_for(self) -> float | None:
         """Seconds since the helper was last heard, or None if it never has been."""
         with self._lock:
@@ -61,6 +72,11 @@ class HelperLink:
         if pin is not None:
             if self.on_pin is not None:
                 self.on_pin(pin)
+            return
+        seconds = protocol.parse_input(line)
+        if seconds is not None:
+            with self._lock:
+                self._input_age, self._input_at = seconds, self.clock()
             return
         message = protocol.parse(line, protocol.FROM_PC)
         if message is None:

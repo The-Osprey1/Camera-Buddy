@@ -21,7 +21,7 @@ class EventLog:
 SHOWN = {
     "would_lock", "locked", "second_person", "paused", "resumed", "started",
     "would_unlock", "unlocked", "unlock_failed", "unlock_skipped", "not_recognized",
-    "fake_face", "pin_received", "face_unlock_off",
+    "fake_face", "pin_received", "face_unlock_off", "lock_held",
 }
 
 

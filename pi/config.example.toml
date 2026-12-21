@@ -36,6 +36,14 @@ min_upper_body_points = 3
 stand_rise = 0.15
 # Below this brightness it does nothing at all. 0 turns the check off.
 min_lux = 5.0
+# Typing check: never lock while the PC's keyboard or mouse was used this recently,
+# even if the camera loses you (the PC helper tells the Pi). 0 turns it off.
+typing_grace_seconds = 10.0
+# Dim the screen this long after you leave, as a warning before the lock. Any key
+# or mouse move undims it. Must be less than away_seconds; 0 turns dimming off.
+dim_seconds = 3.0
+# At least this long between two locks.
+min_seconds_between_locks = 15.0
 
 [second_person]
 # "warn" (tell the PC helper), "lock" (also lock) or "off".

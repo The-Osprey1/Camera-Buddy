@@ -68,6 +68,7 @@ class FakeHelper:
     def __init__(self):
         self.status = None
         self.silent_for = None
+        self.input_age = None
         self.sent = []
 
     @property
@@ -133,7 +134,55 @@ def test_camera_reports_reach_the_helper_while_it_listens(tmp_path):
     assert helper.sent == [
         protocol.CAMERA["seated"],
         protocol.CAMERA["away"],
+        protocol.DIM,
         protocol.WOULD_LOCK,
         protocol.CAMERA["away"],
         protocol.CAMERA["away"],
     ]
+
+
+def test_helper_reports_keyboard_use():
+    now = [0.0]
+    link = HelperLink("unused", on_pause=lambda: None, clock=lambda: now[0])
+    assert link.input_age is None  # an older helper never says
+    link.handle(b"INPUT 3\n")
+    now[0] = 1.5
+    assert link.input_age == 4.5  # it keeps counting between reports
+    link.handle(b"INPUT 1234567\n")  # too long: ignored
+    link.handle(b"INPUT -1\n")
+    assert link.input_age == 4.5
+    now[0] = 12
+    assert link.input_age is None  # the helper went quiet
+    assert protocol.parse_input("INPUT 12") == 12.0
+    assert protocol.parse_input("INPUT x") is None
+
+
+def test_typing_holds_a_practice_lock_and_tells_the_helper(tmp_path):
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    helper = FakeHelper()
+    helper.pc_locked = False
+    helper.input_age = 0.3  # you keep typing while the camera loses you
+    kb = PracticeKeyboard()
+    app = DeskPresence(settings, kb, helper, EventLog(settings.event_log), clock=lambda: 100.0)
+    for i in range(4):
+        app.handle(frame(i * 0.5, [person()]))
+    for i in range(4, 20):
+        app.handle(frame(i * 0.5))
+    sent = [m for m in helper.sent if m not in protocol.CAMERA.values()]
+    assert sent == [protocol.LOCK_HELD]
+    assert kb.would_have_pressed == []
+    assert "lock_held" in summarize(settings.event_log)
+
+
+def test_the_pis_own_keys_dont_count_as_typing(tmp_path):
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    now = [100.0]
+    helper = FakeHelper()
+    app = DeskPresence(settings, PracticeKeyboard(), helper, EventLog(settings.event_log), clock=lambda: now[0])
+    helper.input_age = 0.5
+    assert app.input_age() == 0.5
+    app.typed_at = 99.8  # the Pi just pressed Windows+L or typed your PIN
+    assert app.input_age() is None
+    now[0] = 110.0
+    helper.input_age = 1.0  # you typed after that
+    assert app.input_age() == 1.0

@@ -26,8 +26,14 @@ def test_locks_only_once_per_absence():
 
 
 def test_locks_again_after_coming_back_and_leaving():
-    actions = run([SEATED] * 4 + [AWAY] * 12 + [SEATED] * 4 + [AWAY] * 12)
+    actions = run([SEATED] * 4 + [AWAY] * 12 + [SEATED] * 20 + [AWAY] * 12)
     assert [a for _, a in actions] == ["lock", "lock"]
+
+
+def test_locks_are_at_least_fifteen_seconds_apart():
+    # Back for 1 second, away again: the second lock waits until 15 s after the first.
+    actions = run([SEATED] * 4 + [AWAY] * 12 + [SEATED] * 2 + [AWAY] * 30)
+    assert actions == [(7.0, "lock"), (22.0, "lock")]
 
 
 def test_standing_and_stretching_never_lock():
@@ -79,3 +85,62 @@ def test_second_person_can_lock_if_turned_on():
 def test_second_person_off():
     policy = LockPolicy(PresenceSettings(), SecondPersonSettings(action="off"))
     assert run([SEATED] * 20, policy=policy, second=True) == []
+
+
+def feed(policy, timeline, pc_locked=False, paused=False):
+    """timeline: (state, seconds since keys or mouse were used or None), one per half second."""
+    out = []
+    for i, (s, age) in enumerate(timeline):
+        for d in policy.step(Observation(i * 0.5, s), pc_locked, paused, age):
+            out.append((i * 0.5, d.action))
+    return out
+
+
+def fresh():
+    return LockPolicy(PresenceSettings(), SecondPersonSettings())
+
+
+def test_typing_holds_the_lock_while_the_camera_sees_nobody():
+    # The camera loses you at 2.0, but you keep typing until 8.0, then lean back into view.
+    timeline = [(SEATED, 0.0)] * 4 + [(AWAY, 0.2)] * 12 + [(SEATED, 0.2)] * 4
+    assert feed(fresh(), timeline) == [(7.0, "lock_held")]
+
+
+def test_lock_follows_once_typing_stops():
+    # Typing stops at 3.5 while the camera still sees nobody: 10 seconds later it dims,
+    # and locks after the usual 2 seconds of warning.
+    timeline = [(SEATED, 0.0)] * 4 + [(AWAY, 0.0)] * 4 + [(AWAY, (i + 1) * 0.5) for i in range(30)]
+    assert feed(fresh(), timeline) == [(7.0, "lock_held"), (13.5, "dim"), (15.5, "lock")]
+
+
+def test_dims_before_locking_and_undims_when_you_come_back():
+    timeline = [(SEATED, None)] * 4 + [(AWAY, None)] * 8 + [(SEATED, None)] * 4
+    assert feed(fresh(), timeline) == [(5.0, "dim"), (6.5, "undim")]
+
+
+def test_dim_then_lock():
+    timeline = [(SEATED, None)] * 4 + [(AWAY, None)] * 12
+    assert feed(fresh(), timeline) == [(5.0, "dim"), (7.0, "lock")]
+
+
+def test_a_key_press_undims():
+    timeline = [(SEATED, 30.0)] * 4 + [(AWAY, 30.0)] * 7 + [(AWAY, 0.1)]
+    assert feed(fresh(), timeline) == [(5.0, "dim"), (5.5, "undim")]
+
+
+def test_no_dimming_without_the_helper_or_when_turned_off():
+    timeline = [(SEATED, None)] * 4 + [(AWAY, None)] * 12
+    assert feed(fresh(), timeline, pc_locked=None) == [(7.0, "lock")]
+    off = LockPolicy(PresenceSettings(dim_seconds=0), SecondPersonSettings())
+    assert feed(off, timeline) == [(7.0, "lock")]
+
+
+def test_typing_check_can_be_turned_off():
+    off = LockPolicy(PresenceSettings(typing_grace_seconds=0), SecondPersonSettings())
+    timeline = [(SEATED, 0.0)] * 4 + [(AWAY, 0.0)] * 12
+    assert feed(off, timeline) == [(5.0, "dim"), (7.0, "lock")]
+
+
+def test_one_frame_flicker_does_not_undim():
+    timeline = [(SEATED, None)] * 4 + [(AWAY, None)] * 7 + [(SEATED, None)] + [(AWAY, None)] * 4
+    assert feed(fresh(), timeline) == [(5.0, "dim"), (7.0, "lock")]

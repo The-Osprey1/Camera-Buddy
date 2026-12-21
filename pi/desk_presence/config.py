@@ -21,6 +21,14 @@ class PresenceSettings:
     stand_rise: float = 0.15
     # Below this brightness the Pi does nothing at all, because it can't judge. 0 turns the check off.
     min_lux: float = 5.0
+    # Typing check: never lock while the keyboard or mouse was used this recently
+    # (the PC helper tells the Pi). 0 turns the check off.
+    typing_grace_seconds: float = 10.0
+    # Dim the screen this long after you leave, as a warning before the lock.
+    # Must be less than away_seconds; 0 turns dimming off.
+    dim_seconds: float = 3.0
+    # At least this long between two locks.
+    min_seconds_between_locks: float = 15.0
 
 
 @dataclass

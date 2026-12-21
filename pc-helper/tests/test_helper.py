@@ -231,7 +231,7 @@ def test_talking_to_the_pi(monkeypatch, caplog):
     port = FakePort(lines, each_line=lambda: pc.later(5), done=stop.set)
     helper.port = port
     helper.talk(port, FakeTimeout)
-    assert port.written == [b"UNLOCKED\n"]
+    assert port.written == [b"UNLOCKED\n", b"INPUT 0\n"]
     assert caplog.messages == [
         "Practice mode: would have locked now (keyboard and mouse last used 15 s ago; "
         "camera in the last minute: sitting 10 s, no report 5 s)"
@@ -364,3 +364,134 @@ def test_only_real_pins_are_sent():
 @windows_only
 def test_windows_lock_screen_reading():
     assert desk_helper.lock_screen_showing() in (True, False)
+
+
+class FakeDimmer:
+    def __init__(self):
+        self.showing = False
+        self.shown = 0
+
+    def show(self):
+        self.showing = True
+        self.shown += 1
+
+    def hide(self):
+        self.showing = False
+
+
+def dim_helper(monkeypatch, tmp_path):
+    pc = FakePC(monkeypatch)
+    helper = desk_helper.Helper(
+        None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer(), history=tmp_path / "history.jsonl"
+    )
+    helper.check_pc()
+    return pc, helper
+
+
+def test_tells_the_pi_when_the_keyboard_was_used():
+    helper = desk_helper.Helper(None, stop=threading.Event())
+    helper.port = PinPort()
+    helper.send_input(12.7)
+    helper.send_input(None)  # Windows won't say: nothing to tell
+    helper.send_input(10**9)
+    assert helper.port.written == b"INPUT 12\nINPUT 999999\n"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pi"))
+    from desk_presence import protocol
+
+    assert protocol.parse_input("INPUT 999999") == 999999
+
+
+def test_dims_until_you_move_the_mouse(monkeypatch, tmp_path):
+    pc, helper = dim_helper(monkeypatch, tmp_path)
+    pc.later(10)
+    helper.on_message("DIM")
+    assert helper.dimmer.showing
+    pc.later(1)
+    helper.check_pc()
+    assert helper.dimmer.showing  # nothing touched yet
+    pc.later(0.5, used=True)
+    helper.check_pc()
+    assert not helper.dimmer.showing
+
+
+def test_dimming_ends_with_the_pi_the_lock_or_a_time_limit(monkeypatch, tmp_path):
+    pc, helper = dim_helper(monkeypatch, tmp_path)
+    helper.on_message("DIM")
+    helper.on_message("UNDIM")
+    assert not helper.dimmer.showing
+    helper.on_message("DIM")
+    helper.on_message("WOULD_LOCK")
+    assert not helper.dimmer.showing
+    helper.on_message("DIM")
+    pc.later(desk_helper.DIM_MAX + 1)
+    helper.check_pc()
+    assert not helper.dimmer.showing
+    pc.locked = True
+    helper.check_pc()
+    helper.on_message("DIM")  # never over the lock screen
+    assert not helper.dimmer.showing
+
+
+def test_history_grades_locks_and_breaks(monkeypatch, tmp_path):
+    pc, helper = dim_helper(monkeypatch, tmp_path)
+    helper.on_message("CAMERA SEATED")
+    pc.later(60, used=True)
+    helper.check_pc()
+    helper.on_message("CAMERA AWAY")
+    pc.later(12)
+    helper.on_message("WOULD_LOCK")  # right: gone 12 s
+    wait(helper, pc, 200, "CAMERA AWAY")
+    pc.later(1, used=True)
+    helper.check_pc()
+    helper.on_message("CAMERA SEATED")
+    pc.later(1, used=True)
+    helper.on_message("WOULD_LOCK")  # wrong: you were typing
+    pc.later(10, used=True)
+    helper.check_pc()
+    helper.on_message("LOCK_HELD TYPING")
+    pc.later(1, used=True)
+    helper.check_pc()
+    helper.on_message("CAMERA AWAY")
+    wait(helper, pc, 200, "CAMERA AWAY")  # a break with no lock: missed
+    pc.later(1, used=True)
+    helper.check_pc()
+    entries = desk_helper.read_history(tmp_path / "history.jsonl")
+    kinds = [(e["kind"], e.get("wrong", e.get("locked"))) for e in entries]
+    assert kinds == [("lock", False), ("spell", True), ("lock", True), ("held", None), ("spell", False)]
+    card = desk_helper.scorecard(entries, pc.now)
+    assert "Wrong locks    1 of 2 (50%)" in card
+    assert "Missed breaks  1 of 2 (50%)" in card
+    assert "Ready for real locking: not yet (needs at least 20 locks to judge)" in card
+
+
+def test_a_would_be_lock_you_answer_straight_away_is_wrong(monkeypatch, tmp_path):
+    pc, helper = dim_helper(monkeypatch, tmp_path)
+    pc.later(30)
+    helper.on_message("WOULD_LOCK")  # you were reading, then...
+    pc.later(2, used=True)  # ...touched the mouse straight after the beep
+    helper.check_pc()
+    pc.later(10)
+    helper.check_pc()
+    (entry,) = desk_helper.read_history(tmp_path / "history.jsonl")
+    assert entry["wrong"] is True
+
+
+def test_scorecard_says_ready_once_the_numbers_are_good():
+    now = 1_000_000.0
+    entries = [{"at": now - i * 600, "kind": "lock", "wrong": False, "input_age": 11.0} for i in range(25)]
+    card = desk_helper.scorecard(entries, now)
+    assert "Ready for real locking: yes" in card
+    assert "Time to lock   11.0 s" in card
+    assert desk_helper.scorecard([], now).endswith("as the Pi watches your desk.")
+
+
+@windows_only
+def test_the_screen_dimmer_shows_and_hides():
+    dimmer = desk_helper.ScreenDimmer()
+    dimmer.show()
+    import time as t
+
+    t.sleep(1.0)
+    dimmer.hide()
+    t.sleep(0.3)
+    assert not dimmer.broken
