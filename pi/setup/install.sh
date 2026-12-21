@@ -17,7 +17,7 @@ USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)" || {
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 # python3-opencv and python3-munkres are needed by picamera2's decoder for the pose model's results.
-PACKAGES=(imx500-all python3-picamera2 python3-opencv python3-munkres python3-serial python3-gpiozero python3-numpy python3-luma.oled python3-pil i2c-tools)
+PACKAGES=(imx500-all python3-picamera2 python3-opencv python3-munkres python3-serial python3-gpiozero python3-numpy python3-luma.oled python3-pil i2c-tools python3-venv)
 MISSING=no
 for p in "${PACKAGES[@]}"; do
     dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "ok installed" || MISSING=yes
@@ -56,6 +56,9 @@ done
 
 echo "Downloading the face unlock models..."
 bash /opt/desk-presence/setup/get-models.sh || echo "Face unlock will work once they're downloaded: type desk-face when the Pi is online."
+
+echo "Setting up hand tracking..."
+bash /opt/desk-presence/setup/get-hands.sh || echo "Gestures will use the body points only until hand tracking installs (it tries again at the next update)."
 
 echo "Turning on USB keyboard mode on the USB-C port..."
 BOOT_CONFIG=/boot/firmware/config.txt

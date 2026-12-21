@@ -100,10 +100,27 @@ class GestureSettings:
     # Also see a wave as a hand moving beside your head, for when the camera reports no
     # wrist. Needs the camera's picture on the Pi while you're in view (never saved).
     motion_wave: bool = True
+    # Hand tracking on the Pi's processor (see hands.py): finds your hands and the sign
+    # each one makes, so gestures work even when the camera reports no wrist. Needs
+    # setup/get-hands.sh; without it, gestures use the body points as before.
+    hand_tracking: bool = True
+    hand_python: str = "/opt/desk-presence/hands-venv/bin/python"
+    hand_model: str = "/opt/desk-presence/models/gesture_recognizer.task"
+    # Pictures a second for hand tracking (more is smoother, and uses more processor).
+    hand_fps: float = 10.0
+    # A hand sign counts once the recognizer is at least this sure of it (0 to 1).
+    min_sign_score: float = 0.6
+    # An open palm held still this long pauses or resumes (longer than hold_seconds,
+    # so raising your hand to wave doesn't pause).
+    palm_hold_seconds: float = 1.5
     # Turn single gestures off.
     lock: bool = True
     phone: bool = True
     hands_up: bool = True
+    thumbs_up: bool = True
+    palm: bool = True
+    point: bool = True
+    victory: bool = True
 
 
 @dataclass
@@ -163,6 +180,8 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("display.address must be 0x3c or 0x3d")
     if settings.display.style not in ("eyes", "status"):
         raise ValueError("display.style must be 'eyes' or 'status'")
+    if settings.gestures.hand_fps <= 0:
+        raise ValueError("gestures.hand_fps must be more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     return settings

@@ -18,6 +18,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("run", help="watch the desk and lock the PC when you leave")
     sub.add_parser("camera-test", help="print what the camera sees, press nothing")
+    sub.add_parser("hands-test", help="print the hands and hand signs the Pi sees, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
@@ -81,6 +82,9 @@ def run_camera(settings, command, display) -> None:
     from .camera import PoseCamera
 
     camera = PoseCamera(settings.camera_model, rotate=settings.camera_rotate)
+    if command == "hands-test":
+        hands_test(settings, camera)
+        return
     if command == "camera-test":
         from .display import observed
         from .presence import PresenceTracker
@@ -114,6 +118,37 @@ def run_camera(settings, command, display) -> None:
         logging.info("Practice mode: no keys will be pressed. See the log with `log`.")
     app.run(camera.frames(wants_images=lambda: app.wants_images))
 
+
+def hands_test(settings, camera) -> None:
+    """Prints what hand tracking sees, twice a second. Ctrl+C stops it."""
+    from .hands import build
+
+    g = settings.gestures
+    tracker = build(g) if g.hand_tracking else None
+    if tracker is None:
+        print("Hand tracking is switched off in the settings ([gestures] hand_tracking).")
+        return
+    print("Hold a hand up to the camera: open palm, fist, thumbs up or down, a finger")
+    print("pointing up, a peace sign. Ctrl+C stops. Nothing is pressed or saved.")
+    last = 0.0
+    try:
+        for frame in camera.frames(wants_images=lambda: True):
+            tracker.show(frame.image)
+            if frame.time - last < 0.5:
+                continue
+            last = frame.time
+            seen = tracker.hands()
+            if seen is None:
+                print(f"{time.strftime('%H:%M:%S')}  hand tracking not ready: {tracker.why_not or 'loading the model'}")
+                if not tracker.running and tracker.why_not:
+                    return
+                continue
+            text = ", ".join(
+                f"{h.sign or 'hand'} ({h.score:.2f}) at x={h.x:.2f} y={h.y:.2f}" for h in seen
+            ) or "no hands"
+            print(f"{time.strftime('%H:%M:%S')}  {text}")
+    finally:
+        tracker.stop()
 
 if __name__ == "__main__":
     main()

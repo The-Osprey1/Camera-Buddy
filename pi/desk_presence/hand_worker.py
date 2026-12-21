@@ -1,0 +1,93 @@
+"""The hand tracking program, run by hands.HandTracker in its own Python folder.
+
+    /opt/desk-presence/hands-venv/bin/python -m desk_presence.hand_worker MODEL
+
+Reads pictures (BGR) from its input, runs MediaPipe's gesture recognizer in video
+mode (it follows a hand from picture to picture, which is quicker than finding it
+afresh), and writes one line of JSON per picture. Its first line says it's ready, or
+what went wrong. Pictures stay in memory and are dropped as soon as they're read.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+from desk_presence.hands import SIGNS, Hand, encode_hands, read_frame
+
+# The recognizer's own thresholds: how sure it must be that there's a hand, that it's
+# still the same hand in the next picture, and of the sign.
+MIN_HAND = 0.5
+MIN_TRACK = 0.5
+MIN_SIGN = 0.5
+
+
+def hands_from(result) -> list[Hand]:
+    out = []
+    for i, points in enumerate(result.hand_landmarks):
+        wrist, knuckle = points[0], points[9]
+        xs = [p.x for p in points]
+        ys = [p.y for p in points]
+        sign, score = None, 0.0
+        if i < len(result.gestures) and result.gestures[i]:
+            best = result.gestures[i][0]
+            sign = SIGNS.get(best.category_name)
+            score = float(best.score) if sign else 0.0
+        out.append(Hand(
+            x=(min(xs) + max(xs)) / 2, y=(min(ys) + max(ys)) / 2,
+            wrist_x=wrist.x, wrist_y=wrist.y,
+            size=((knuckle.x - wrist.x) ** 2 + (knuckle.y - wrist.y) ** 2) ** 0.5,
+            sign=sign, score=score,
+        ))
+    return out
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print("usage: python -m desk_presence.hand_worker MODEL", file=sys.stderr)
+        return 2
+    out = sys.stdout
+    try:
+        import mediapipe as mp
+        from mediapipe.tasks.python import BaseOptions, vision
+        from mediapipe.tasks.python.components.processors import ClassifierOptions
+
+        recognizer = vision.GestureRecognizer.create_from_options(vision.GestureRecognizerOptions(
+            base_options=BaseOptions(model_asset_path=argv[0]),
+            running_mode=vision.RunningMode.VIDEO,
+            num_hands=2,
+            min_hand_detection_confidence=MIN_HAND,
+            min_hand_presence_confidence=MIN_HAND,
+            min_tracking_confidence=MIN_TRACK,
+            canned_gesture_classifier_options=ClassifierOptions(score_threshold=MIN_SIGN),
+        ))
+    except Exception as e:  # missing packages or model: say so, and stop
+        out.write(json.dumps({"error": f"{type(e).__name__}: {e}"}) + "\n")
+        out.flush()
+        return 1
+    out.write(json.dumps({"ready": True}) + "\n")
+    out.flush()
+
+    inp = sys.stdin.buffer
+    last = -1
+    while True:
+        got = read_frame(inp)
+        if got is None:
+            return 0
+        image, millis = got
+        millis = max(millis, last + 1)
+        last = millis
+        rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image  # BGR to RGB
+        try:
+            result = recognizer.recognize_for_video(
+                mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)
+            hands = hands_from(result)
+        except Exception as e:
+            out.write(json.dumps({"warning": f"{type(e).__name__}: {e}"}) + "\n")
+            hands = []
+        out.write(encode_hands(millis, hands) + "\n")
+        out.flush()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
