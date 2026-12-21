@@ -1,8 +1,10 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|check|oled-test|face|log|health`."""
 
 from __future__ import annotations
 
 import argparse
+import io
+import json
 import logging
 import os
 import signal
@@ -10,6 +12,45 @@ import sys
 import time
 
 from . import config, events
+
+
+class GracefulStop(KeyboardInterrupt):
+    """Raised on SIGTERM in run mode so finally blocks release keys, stop workers, and clear the OLED."""
+
+
+def _make_sigterm_handler():
+    stopping = False
+
+    def _handler(signum, frame) -> None:
+        nonlocal stopping
+        if stopping:
+            return
+        stopping = True
+        raise GracefulStop(f"SIGTERM ({signum})")
+
+    return _handler
+
+
+def _on_exit_signal(signum, frame) -> None:
+    raise SystemExit(0)  # let finally clear the OLED on systemctl stop
+
+
+def _on_sighup(signum, frame) -> None:
+    # Write directly to stderr fd to stay async-signal-safe (avoids logging._lock).
+    msg = b"Received SIGHUP; continuing (restart desk-presence to reload config)\n"
+    try:
+        os.write(sys.stderr.fileno(), msg)
+    except (AttributeError, io.UnsupportedOperation, OSError, ValueError):
+        pass
+
+
+def install_signal_handlers(command: str) -> None:
+    """Register SIGTERM (and SIGHUP in run mode) when supported by the OS."""
+    if hasattr(signal, "SIGTERM"):
+        handler = _make_sigterm_handler() if command == "run" else _on_exit_signal
+        signal.signal(signal.SIGTERM, handler)
+    if command == "run" and hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _on_sighup)
 
 
 def main() -> None:
@@ -28,6 +69,8 @@ def main() -> None:
         help="auto (the default) enrolls you if you aren't yet, then tests",
     )
     sub.add_parser("log", help="summarize the event log")
+    health = sub.add_parser("health", help="show Pi runtime health and readiness without camera or network access")
+    health.add_argument("--json", action="store_true", help="print health telemetry as JSON")
     args = parser.parse_args()
 
     # The check talks to you on screen, so it keeps the camera's own messages quiet.
@@ -37,6 +80,16 @@ def main() -> None:
 
     if args.command == "log":
         print(events.summarize(settings.event_log))
+        return
+
+    if args.command == "health":
+        from . import linux_runtime
+
+        data = linux_runtime.collect_health(settings)
+        if args.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(linux_runtime.format_health(data))
         return
 
     if args.command == "oled-test":
@@ -54,10 +107,7 @@ def main() -> None:
 
     from .display import Display
 
-    def stop(signum, frame):
-        raise SystemExit(0)  # let finally clear the OLED on systemctl stop
-
-    signal.signal(signal.SIGTERM, stop)
+    install_signal_handlers(args.command)
     display = Display(settings.display, settings.practice_mode).start()
     failed = False
     try:
@@ -67,6 +117,8 @@ def main() -> None:
             code = check.main(settings, display=display)
         else:
             run_camera(settings, args.command, display)
+    except GracefulStop:
+        logging.info("Received SIGTERM; shutting down cleanly.")
     except Exception:
         failed = True
         display.camera_error()
