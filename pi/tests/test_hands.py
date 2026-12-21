@@ -267,7 +267,7 @@ def test_hand_tracking_stopping_is_noted_and_it_stops_with_buddy(tmp_path):
 
 def test_ready_clears_previous_error_note(tmp_path):
     script = tmp_path / "ready_worker.py"
-    script.write_text('print(\'{"ready": true}\', flush=True)\n')
+    script.write_text('import sys\nprint(\'{"ready": true}\', flush=True)\nsys.stdin.read()\n')
     tracker = HandTracker([sys.executable, str(script)])
     tracker.why_not = "stale error"
     tracker.start()
@@ -344,9 +344,9 @@ def test_hand_worker_isolates_stdout_from_library_chatter(tmp_path):
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
     )
     try:
-        hands.write_frame(proc.stdin, np.zeros((16, 16, 3), dtype=np.uint8), 100)
-        proc.stdin.close()
-        out, err = proc.communicate(timeout=10)
+        buf = io.BytesIO()
+        hands.write_frame(buf, np.zeros((16, 16, 3), dtype=np.uint8), 100)
+        out, err = proc.communicate(input=buf.getvalue(), timeout=10)
     finally:
         if proc.poll() is None:
             proc.kill()
