@@ -8,6 +8,14 @@
 - Too dark to judge means do nothing, and the countdown starts over once it's light.
 - One lock per absence. If the PC helper says the PC is already locked, it doesn't press anything.
 - Paused means no actions at all.
+- Typing check: no lock while the keyboard or mouse was used in the last
+  `typing_grace_seconds` (the PC helper reports this). The camera can lose you while
+  you lean in or slouch, but your hands on the keys prove you're there. Like Dell's
+  walk-away lock and Windows' dynamic lock, the camera alone never locks a PC in use.
+- Dim, then lock: `dim_seconds` after you leave, the PC helper dims the screen as a
+  warning. Coming back, or any key press or mouse move, undims it.
+- Locks are at least `min_seconds_between_locks` apart, as in Windows' own presence
+  locking, so rocking in and out of view can't lock, unlock and lock again.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ from .presence import Observation, State
 
 @dataclass
 class Decision:
-    action: str  # "lock" or "warn_second_person"
+    action: str  # "lock", "dim", "undim", "lock_held" or "warn_second_person"
     reason: str
 
 
@@ -33,15 +41,28 @@ class LockPolicy:
         self.present_since: float | None = None
         self.second_since: float | None = None
         self.last_warning: float | None = None
+        self.last_lock: float | None = None
+        self.dimmed = False  # told the helper to dim, and not yet to undim
+        self.dimmed_at: float | None = None
+        self.held = False  # said, this absence, that typing held the lock
 
-    def step(self, obs: Observation, pc_locked: bool | None, paused: bool) -> list[Decision]:
+    def typing(self, input_age: float | None) -> bool:
+        """Whether the keyboard or mouse was used recently enough to rule out locking."""
+        grace = self.p.typing_grace_seconds
+        return grace > 0 and input_age is not None and input_age < grace
+
+    def step(
+        self, obs: Observation, pc_locked: bool | None, paused: bool, input_age: float | None = None
+    ) -> list[Decision]:
+        """input_age: seconds since a person last used the PC's keyboard or mouse, or None
+        if the PC helper doesn't say (an older helper, or none running)."""
         now = obs.time
 
         if obs.state is State.TOO_DARK:
             self.absent_since = None
             self.present_since = None
             self.second_since = None
-            return []
+            return self._undim(pc_locked, paused, input_age)
 
         decisions: list[Decision] = []
 
@@ -55,28 +76,56 @@ class LockPolicy:
                 self.present_since = now
             if now - self.present_since >= self.p.return_confirm_seconds:
                 self.absent_since = None
+                self.held = False
                 if obs.state is State.SEATED and pc_locked is not True:
                     self.armed = True
             decisions += self._second_person(obs, now)
 
-        if (
-            obs.state is State.AWAY
-            and self.armed
-            and self.absent_since is not None
-            and now - self.absent_since >= self.p.away_seconds
-        ):
-            self.armed = False  # one lock per absence
-            if pc_locked is True:
-                pass  # you locked it yourself
-            elif not paused:
-                away_for = now - self.absent_since
-                decisions.append(Decision("lock", f"away for {away_for:.1f} seconds"))
+        decisions += self._undim(pc_locked, paused, input_age)
+        away_for = now - self.absent_since if obs.state is State.AWAY and self.absent_since is not None else None
+        if away_for is not None and self.armed and pc_locked is not True and not paused:
+            typing = self.typing(input_age)
+            dim = self.p.dim_seconds
+            dims = 0 < dim < self.p.away_seconds and pc_locked is False
+            if dims and away_for >= dim and not self.dimmed and not typing:
+                self.dimmed, self.dimmed_at = True, now
+                decisions.append(Decision("dim", f"away for {away_for:.1f} seconds"))
+            # The dimming always gets its full warning time, even after typing held the lock.
+            warned = not dims or (self.dimmed and now - self.dimmed_at >= self.p.away_seconds - dim)
+            if away_for >= self.p.away_seconds and (typing or warned):
+                if typing:
+                    if not self.held:
+                        self.held = True
+                        decisions.append(Decision(
+                            "lock_held", f"away for {away_for:.1f} seconds, but keys or mouse used {input_age:.1f} seconds ago"
+                        ))
+                elif self.last_lock is not None and now - self.last_lock < self.p.min_seconds_between_locks:
+                    pass  # too soon after the last one: wait
+                else:
+                    self.armed = False  # one lock per absence
+                    self.dimmed = False  # locking takes the dimming away
+                    self.last_lock = now
+                    decisions.append(Decision("lock", f"away for {away_for:.1f} seconds"))
+        elif away_for is not None and away_for >= self.p.away_seconds and pc_locked is True:
+            self.armed = False  # you locked it yourself
 
         if paused:
-            return []
+            return [d for d in decisions if d.action == "undim"]
         if pc_locked is True:
             return [d for d in decisions if d.action != "lock"]
         return decisions
+
+    def _undim(self, pc_locked: bool | None, paused: bool, input_age: float | None) -> list[Decision]:
+        """Undims once you're confirmed back, you use the PC, or it's paused. A locked PC needs nothing."""
+        if not self.dimmed:
+            return []
+        if self.absent_since is not None and not paused and pc_locked is False and not self.typing(input_age):
+            return []
+        self.dimmed = False
+        if pc_locked is not False:
+            return []
+        reason = "paused" if paused else "you're back" if self.absent_since is None else "keys or mouse used"
+        return [Decision("undim", reason)]
 
     def _second_person(self, obs: Observation, now: float) -> list[Decision]:
         if not obs.second_person or self.s.action == "off":

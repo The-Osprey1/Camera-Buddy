@@ -20,7 +20,9 @@ Face unlock is newer, and starts in practice too: see [Face unlock](#face-unlock
 - **You have to actually leave.** Standing up, stretching, leaning back or turning around never locks. Your body has to leave the camera's view and stay gone for 5 seconds (`away_seconds`).
 - **No flicker locks.** A body has to be seen for half a second before it counts as back, and a single missed frame doesn't count as gone.
 - **It has to have seen you first.** It only locks after it has seen you sitting there, so switching the Pi on in an empty room does nothing.
-- **One lock per absence**, and nothing at all if the PC helper says the PC is already locked.
+- **Never while you're typing.** With the PC helper running, the Pi knows how long ago the keyboard or mouse was used. If that was in the last 10 seconds (`typing_grace_seconds`), it doesn't lock, even if the camera lost you because you leaned in or slouched. The Pi ignores the keys it typed itself.
+- **Dim, then lock.** 3 seconds after you leave (`dim_seconds`), the helper dims the screen as a warning. Any key press or mouse move, or the camera seeing you again, undims it. The lock follows 2 seconds later. Clicks pass straight through the dimming, and it lifts by itself after 30 seconds.
+- **One lock per absence**, at least 15 seconds apart (`min_seconds_between_locks`), and nothing at all if the PC helper says the PC is already locked.
 - **Too dark to judge means do nothing.** It won't lock you out while you're sitting in the dark.
 - **A second person only causes a warning** (a beep on the PC) by default. You can change it to lock, or turn it off.
 - **Pause switch:** **Ctrl + Alt + P** on the PC (with the helper running), or an optional button wired to the Pi, pauses everything for an hour. Press it again to resume. Unplugging the Pi also stops it instantly.
@@ -201,7 +203,7 @@ must be verified on the physical Pi/display.
 
 ## Setting up the PC helper (optional, recommended)
 
-Locking works without it. The helper adds the Ctrl + Alt + P pause switch and the beeps, tells the Pi when the PC is already locked, and keeps the log that shows whether each practice "would have locked" was right.
+Locking works without it. The helper adds the Ctrl + Alt + P pause switch and the beeps, tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
 
 1. If the PC has no Python yet, install it from python.org (Anaconda works too).
 2. Copy the `pc-helper` folder somewhere on the PC.
@@ -218,6 +220,14 @@ Each day, check what it would have done. On the PC, `helper.log` lists each "wou
 ```
 cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml log
 ```
+
+The quickest check is the scorecard. On the PC, in the helper's folder:
+
+```
+py desk_helper.py --scorecard
+```
+
+It grades the last 7 days (`--scorecard 14` for two weeks): **wrong locks** (you used the keyboard or mouse within 3 seconds before it, or straight after it), **missed breaks** (2 minutes or more away from the keyboard, with the camera seeing nobody for 30 seconds, and nothing locked), **held locks** (the camera lost you while you were typing, so it didn't lock) and the average time from your last key to the lock. Microsoft's goal for its own presence locking is under 5% wrong and under 5% missed. Once both are under that over at least 20 locks, it says you're ready for real locking. The history behind it is `history.jsonl`, next to `helper.log`.
 
 Every `would_lock` line should match a time you really walked away. If it locked too eagerly, raise `away_seconds`. If it missed you leaving, check `camera-test` and the camera angle. When you're happy, set `practice_mode = false` in `~/desk-presence/config.toml` and run `sudo systemctl restart desk-presence`.
 
@@ -257,8 +267,8 @@ Works on Raspberry Pi OS Bookworm (OpenCV 4.6, with the first YuNet face finder)
 
 The Pi and the helper only ever send these lines, and ignore anything else:
 
-- PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 

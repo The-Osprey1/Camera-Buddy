@@ -291,7 +291,7 @@ def test_practice_week_writes_down_would_unlock(tmp_path):
     play(app, t, 5, [person()])  # back
     names = [e["event"] for e in events_in(tmp_path / "events.jsonl")]
     assert names.count("would_lock") == 1 and names.count("would_unlock") == 1
-    assert helper.sent == [protocol.WOULD_LOCK, protocol.WOULD_UNLOCK]
+    assert helper.sent == [protocol.DIM, protocol.WOULD_LOCK, protocol.WOULD_UNLOCK]
     assert kb.would_have_pressed == ["Windows+L"]
     # It only looked at pictures after you came back.
     assert 0 < engine.looks < 20
@@ -307,7 +307,7 @@ def test_practice_stranger_is_not_recognized(tmp_path):
     play(app, t, 35, [person()])
     names = [e["event"] for e in events_in(tmp_path / "events.jsonl")]
     assert "would_unlock" not in names and names.count("not_recognized") == 1
-    assert helper.sent == [protocol.WOULD_LOCK, protocol.NOT_RECOGNIZED]
+    assert helper.sent == [protocol.DIM, protocol.WOULD_LOCK, protocol.NOT_RECOGNIZED]
 
 
 class LivePC(FakeHelper):

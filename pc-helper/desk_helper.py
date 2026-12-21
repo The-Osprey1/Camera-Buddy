@@ -16,6 +16,15 @@ So in practice mode you can tell a right "would have locked" (you had been gone 
 from a wrong one (you were typing a second before). The Pi also says what its camera sees
 (sitting, standing, nobody, too dark), and those lines sum that up too.
 
+It also tells the Pi how long ago the keyboard or mouse was used, so the Pi never locks
+while you're typing, even if its camera loses you. When the Pi says you've left, it dims
+the screen for a couple of seconds before the lock; any key or mouse move undims it.
+
+It keeps a short history of locks, held locks and long breaks in history.jsonl, and
+    py desk_helper.py --scorecard
+grades them: how many locks were wrong, how many breaks were missed, and whether it's
+ready to leave practice mode.
+
 It only sends and accepts a few fixed messages, so the cable can't be used to run anything.
 
 Needs Python 3.10+ and pyserial. Double-click start-helper.cmd once: it installs pyserial,
@@ -28,6 +37,7 @@ and starts it. Double-click it again after an update to restart the helper.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import platform
@@ -54,6 +64,20 @@ WRITE_TIMEOUT = 1.0
 LONG_IDLE = 120.0
 
 LOG_NAME = "helper.log"
+HISTORY_NAME = "history.jsonl"
+# The dimming lifts by itself after this long, whatever happens.
+DIM_MAX = 30.0
+# A lock counts as wrong if the keyboard or mouse was used this recently before it...
+WRONG_BEFORE = 3.0
+# ...or, in practice mode, used again this soon after it (you were still there).
+WRONG_AFTER = 5.0
+# A live lock unlocked again this soon after probably locked you out while you were there.
+WRONG_UNLOCK = 15.0
+# A break counts as missed if the camera saw nobody this long and nothing locked.
+MISSED_NOBODY = 30.0
+# Practice mode can end once this many locks were graded, with both rates under GOAL.
+READY_LOCKS = 20
+GOAL = 0.05
 SHORTCUT_NAME = "Desk presence helper.lnk"
 # Marks a running helper, and lets a newer copy ask it to stop.
 SIGNAL_NAME = "Local\\DeskPresenceHelper"
@@ -81,6 +105,10 @@ FROM_PI = {
     "NOT_RECOGNIZED": ("Face unlock didn't recognize you after you sat down",),
     "NEED_PIN": ("The Pi asked for your PIN, for face unlock",),
     "PIN_OK": ("The Pi has your PIN now (kept in its memory only)",),
+    # Dim, then lock. Not logged one by one; would-be locks say if the screen was dimmed.
+    "DIM": ("",),
+    "UNDIM": ("",),
+    "LOCK_HELD TYPING": ("The camera saw nobody, but you were using the keyboard or mouse, so no lock",),
 }
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
 # "Not now" on the PIN box: don't ask again for this long.
@@ -175,6 +203,12 @@ class CameraLog:
         if self.seeing is not None and seeing != self.seeing:
             self.changes += 1
         self.seeing, self.heard_at = seeing, now
+
+    def seconds_of(self, seeing: str, since: float, now: float) -> int:
+        """How many seconds since then the camera said this."""
+        self.tick(now)
+        recent = islice(reversed(self.seconds), max(0, int(now) - int(since)))
+        return sum(1 for s, _ in recent if s == seeing)
 
     def summary(self, since: float, now: float) -> str:
         """'sitting 41 s, nobody 19 s, 7 changes' since then, or nothing if the camera never said."""
@@ -403,7 +437,82 @@ if sys.platform == "win32":
         except OSError:
             subprocess.Popen([str(program), str(script)], creationflags=flags, **options)
 
+    class ScreenDimmer:
+        """A see-through dark sheet over every screen. Clicks and keys pass straight through it,
+        it never takes the focus, and it goes away with the helper."""
+
+        ALPHA = 0.6
+
+        def __init__(self):
+            self.showing = False
+            self.broken = False
+            self._want = False
+            self._thread: threading.Thread | None = None
+
+        def show(self) -> None:
+            if self.broken:
+                return
+            self._want = self.showing = True
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="dimmer", daemon=True)
+                self._thread.start()
+
+        def hide(self) -> None:
+            self._want = self.showing = False
+
+        def _run(self) -> None:
+            try:
+                import tkinter as tk
+
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
+                GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE = -20, 0, 4
+                WS_EX = 0x00080000 | 0x00000020 | 0x00000080 | 0x08000000  # layered, click-through, no taskbar, no focus
+                m = user32.GetSystemMetrics
+                x, y = m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN)
+                w, h = m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN)
+                root = tk.Tk()
+                root.overrideredirect(True)
+                root.attributes("-alpha", 0.0)
+                root.attributes("-topmost", True)
+                root.configure(bg="black")
+                root.geometry(f"{w}x{h}{x:+d}{y:+d}")
+                tk.Label(
+                    root, text="Stepping away? The PC locks in a moment. Move the mouse to stay.",
+                    fg="white", bg="black", font=("Segoe UI", 20),
+                ).place(relx=0.5, rely=0.85, anchor="center")
+                root.update()
+                hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX)
+                user32.ShowWindow(hwnd, SW_HIDE)
+                root.attributes("-alpha", self.ALPHA)
+                shown = [False]
+
+                def poll():
+                    if self._want != shown[0]:
+                        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE if self._want else SW_HIDE)
+                        if self._want:
+                            root.attributes("-topmost", True)
+                        shown[0] = self._want
+                    root.after(100, poll)
+
+                poll()
+                root.mainloop()
+            except Exception:
+                log.exception("Dimming the screen didn't work, so it's off until the helper restarts")
+                self.broken = True
+                self.showing = False
+
 else:  # lets the file be imported for tests on other systems
+
+    class ScreenDimmer:
+        def __init__(self):
+            self.showing = False
+
+        def show(self) -> None:
+            self.showing = True
+
+        def hide(self) -> None:
+            self.showing = False
 
     def pc_is_locked() -> bool:
         return False
@@ -477,7 +586,10 @@ def find_pi_port() -> str | None:
 
 
 class Helper:
-    def __init__(self, port_name: str | None, stop: StopSignal | None = None, clock=time.time, ask_pin=ask_for_pin):
+    def __init__(
+        self, port_name: str | None, stop: StopSignal | None = None, clock=time.time, ask_pin=ask_for_pin,
+        dimmer=None, history: Path | None = None,
+    ):
         self.port_name = port_name
         self.stop = stop or StopSignal()
         self.clock = clock
@@ -497,12 +609,47 @@ class Helper:
         self.awake_since = clock()
         self.last_check: float | None = None
         self.pi_not_reading = False
+        self.dimmer = dimmer if dimmer is not None else ScreenDimmer()
+        self.dimmed_at: float | None = None
+        self.history = history
+        self.last_lock_at: float | None = None
+        # A lock waiting to be graded, once it's clear whether you were still there.
+        self.grading: dict | None = None
 
     def send(self, message: str) -> None:
         assert message in TO_PI
         with self.write_lock:
             if self.port is not None:
                 self.port.write((message + "\n").encode("ascii"))
+
+    def send_input(self, idle: float | None) -> None:
+        """Tells the Pi how long ago the keyboard or mouse was used, so it never locks while you type."""
+        if idle is None:
+            return
+        with self.write_lock:
+            if self.port is not None:
+                self.port.write(f"INPUT {min(int(idle), 999999)}\n".encode("ascii"))
+
+    def record(self, kind: str, **details) -> None:
+        """Adds one line to history.jsonl, for the scorecard."""
+        if self.history is None:
+            return
+        entry = {"at": round(self.clock(), 1), "kind": kind, **details}
+        try:
+            with open(self.history, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError as e:
+            log.warning("Could not write the history: %s", e)
+
+    def dim(self) -> None:
+        if self.locked is False and not self.dimmer.showing:
+            self.dimmer.show()
+            self.dimmed_at = self.clock()
+
+    def undim(self) -> None:
+        if self.dimmer.showing:
+            self.dimmer.hide()
+        self.dimmed_at = None
 
     def send_pin(self, pin: str) -> None:
         if not valid_pin(pin):
@@ -557,12 +704,32 @@ class Helper:
         if message == "NEED_PIN":
             self.offer_pin_box()
             return
+        if message == "DIM":
+            self.dim()
+            return
+        if message == "UNDIM":
+            self.undim()
+            return
+        idle = seconds_since_input()
+        if message == "LOCK_HELD TYPING":
+            self.record("held", input_age=idle)
         if message in ("WOULD_LOCK", "LOCKING"):
+            dimmed = self.dimmed_at is not None
+            self.undim()
             seen = self.camera.summary(now - 60, now)
-            text += aside(last_used(seconds_since_input()), seen and f"camera in the last minute: {seen}")
+            text += aside(
+                last_used(idle), seen and f"camera in the last minute: {seen}", "screen dimmed first" if dimmed else ""
+            )
             if self.locked:
                 # The Pi never locks a PC it knows is locked.
                 text += ", but the PC was already locked: is the Pi hearing the helper?"
+            else:
+                self.last_lock_at = now
+                self.finish_grading()
+                self.grading = {
+                    "at": now, "practice": message == "WOULD_LOCK", "input_age": idle, "dimmed": dimmed,
+                    "wrong": idle is not None and idle < WRONG_BEFORE,
+                }
         log.info(text)
         beep(*tones)
 
@@ -581,6 +748,11 @@ class Helper:
             self.awake_since = now  # the PC was asleep, so the Pi couldn't hear the helper
         self.last_check = now
         self.camera.tick(now)
+        if self.dimmed_at is not None and (
+            locked or now - self.dimmed_at > DIM_MAX or (idle is not None and idle < now - self.dimmed_at)
+        ):
+            self.undim()  # you touched the keyboard or mouse, it locked, or it's been too long
+        self.grade(locked, idle, now)
         if locked != self.locked:
             if locked:
                 log.info("PC locked%s", aside(last_used(idle)))
@@ -595,6 +767,11 @@ class Helper:
         elif self.idle_from is not None:
             since = time.strftime("%H:%M:%S", time.localtime(self.idle_from))
             seen = self.camera.summary(self.idle_from, now)
+            self.record(
+                "spell", seconds=round(now - idle - self.idle_from),
+                nobody=self.camera.seconds_of("nobody", self.idle_from, now) if self.camera.heard_at else None,
+                locked=self.last_lock_at is not None and self.last_lock_at >= self.idle_from,
+            )
             log.info(
                 "Keyboard and mouse used again after %s unused%s",
                 span(now - idle - self.idle_from),
@@ -603,6 +780,25 @@ class Helper:
             self.idle_from = None
         self.check_camera(now)
         return locked
+
+    def grade(self, locked: bool, idle: float | None, now: float) -> None:
+        """Marks the lock being graded wrong if you were plainly still there, and records it when it's clear."""
+        g = self.grading
+        if g is None:
+            return
+        after = now - g["at"]
+        if g["practice"] and after <= WRONG_AFTER and idle is not None and idle < after - 0.5:
+            g["wrong"] = True  # you used the PC again straight after a would-be lock
+        if not g["practice"] and not locked and self.locked and after <= WRONG_UNLOCK:
+            g["wrong"] = True  # unlocked again straight away
+        if after > (WRONG_AFTER if g["practice"] else WRONG_UNLOCK):
+            self.finish_grading()
+
+    def finish_grading(self) -> None:
+        g, self.grading = self.grading, None
+        if g is not None:
+            at = g.pop("at")
+            self.record("lock", **g, when=at)
 
     def check_camera(self, now: float) -> None:
         """Writes down, once, that the Pi's camera has stopped reporting."""
@@ -634,6 +830,11 @@ class Helper:
             now = time.monotonic()
             if status != last_state or now - last_sent >= STATUS_EVERY:
                 self.send_status(status, write_timeout)
+                if not self.pi_not_reading:
+                    try:
+                        self.send_input(seconds_since_input())
+                    except write_timeout:
+                        pass
                 last_sent, last_state = now, status
             line = port.readline(MAX_LINE + 2)
             if line:
@@ -681,6 +882,79 @@ class Helper:
                     last_problem = repr(e)
                 self.stop.wait(3)
         log.info("Stopped")
+
+
+def read_history(path: Path) -> list[dict]:
+    entries = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(entry, dict) and isinstance(entry.get("at"), (int, float)):
+                    entries.append(entry)
+    except OSError:
+        pass
+    return entries
+
+
+def percent(part: int, whole: int) -> str:
+    return f"{round(100 * part / whole)}%" if whole else "-"
+
+
+def scorecard(entries: list[dict], now: float, days: int = 7) -> str:
+    """Grades the last few days of locks and breaks against the goals for leaving practice mode."""
+    since = now - days * 86400
+    rows: dict[str, Counter] = {}
+    to_lock: list[float] = []
+    for e in entries:
+        if e["at"] < since:
+            continue
+        day = time.strftime("%a %b %d", time.localtime(e["at"]))
+        c = rows.setdefault(day, Counter())
+        if e.get("kind") == "lock":
+            c["locks"] += 1
+            if e.get("wrong"):
+                c["wrong"] += 1
+            elif isinstance(e.get("input_age"), (int, float)):
+                to_lock.append(e["input_age"])
+        elif e.get("kind") == "held":
+            c["held"] += 1
+        elif e.get("kind") == "spell" and not e.get("locked"):
+            if isinstance(e.get("nobody"), (int, float)) and e["nobody"] >= MISSED_NOBODY:
+                c["missed"] += 1
+    total = sum(rows.values(), Counter())
+    out = [f"Desk presence scorecard, last {days} days", ""]
+    if not rows:
+        return "\n".join(out + ["Nothing yet: the history fills in as the Pi watches your desk."])
+    out.append(f"{'':<12}{'locks':>7}{'wrong':>7}{'held':>7}{'missed':>8}")
+    for day, c in list(rows.items()) + [("Total", total)]:
+        out.append(f"{day:<12}{c['locks']:>7}{c['wrong']:>7}{c['held']:>7}{c['missed']:>8}")
+    right = total["locks"] - total["wrong"]
+    breaks = right + total["missed"]
+    wrong_ok = total["locks"] > 0 and total["wrong"] / total["locks"] < GOAL
+    missed_ok = breaks > 0 and total["missed"] / breaks < GOAL
+    out += [
+        "",
+        f"Wrong locks    {total['wrong']} of {total['locks']} ({percent(total['wrong'], total['locks'])})"
+        f"   goal under {GOAL:.0%}  {'OK' if wrong_ok else 'not yet'}",
+        f"Missed breaks  {total['missed']} of {breaks} ({percent(total['missed'], breaks)})"
+        f"   goal under {GOAL:.0%}  {'OK' if missed_ok else 'not yet'}",
+        f"Held locks     {total['held']} (the camera lost you while you were typing)",
+    ]
+    if to_lock:
+        out.append(f"Time to lock   {sum(to_lock) / len(to_lock):.1f} s on average after your last key or mouse move")
+    ready = wrong_ok and missed_ok and total["locks"] >= READY_LOCKS
+    need = "" if total["locks"] >= READY_LOCKS else f" (needs at least {READY_LOCKS} locks to judge)"
+    out.append(f"Ready for real locking: {'yes' if ready else 'not yet'}{need}")
+    out += [
+        "",
+        "Wrong: you used the keyboard or mouse within 3 s before it, or straight after it.",
+        "Missed: a break of 2 min or more where the camera saw nobody for 30 s and nothing locked.",
+    ]
+    return "\n".join(out)
 
 
 def log_file() -> Path:
@@ -786,7 +1060,12 @@ def main() -> int:
     parser.add_argument("--port", help="COM port of the Pi, for example COM5 (found automatically if left out)")
     parser.add_argument("--install", action="store_true", help="start it in the background now and at every login")
     parser.add_argument("--uninstall", action="store_true", help="stop it, and stop it starting at login")
+    parser.add_argument("--scorecard", nargs="?", type=int, const=7, metavar="DAYS",
+                        help="grade the locks and breaks of the last few days (7 if not given)")
     args = parser.parse_args()
+    if args.scorecard is not None:
+        print(scorecard(read_history(log_file().with_name(HISTORY_NAME)), time.time(), args.scorecard))
+        return 0
     if args.install:
         return install()
     if args.uninstall:
@@ -805,7 +1084,7 @@ def main() -> int:
         return 0
     log.info("Helper started (Python %s at %s)", platform.python_version(), sys.executable)
     try:
-        Helper(args.port, stop).run()
+        Helper(args.port, stop, history=log_file().with_name(HISTORY_NAME)).run()
     except KeyboardInterrupt:
         log.info("Stopped")
     except Exception:
