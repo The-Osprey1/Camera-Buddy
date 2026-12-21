@@ -190,6 +190,41 @@ def test_upgrades_older_gadget_missing_media_hid(tmp_path):
 
 
 @POSIX_ONLY
+def test_repairs_half_made_hid_functions_with_wrong_report_desc_or_length(tmp_path):
+    # Simulate a half-created gadget where hid.usb0 has default report_length=0
+    # and hid.usb1 has a truncated/empty report_desc (e.g., power cut after mkdir).
+    g = gadget(tmp_path)
+    (g / "functions/hid.usb0").mkdir(parents=True)
+    (g / "functions/hid.usb0/protocol").write_text("0\n")
+    (g / "functions/hid.usb0/subclass").write_text("0\n")
+    (g / "functions/hid.usb0/report_length").write_text("0\n")
+    (g / "functions/hid.usb0/no_out_endpoint").write_text("1\n")
+    (g / "functions/hid.usb0/report_desc").write_bytes(b"")
+    (g / "functions/hid.usb1").mkdir(parents=True)
+    (g / "functions/hid.usb1/protocol").write_text("0\n")
+    (g / "functions/hid.usb1/subclass").write_text("0\n")
+    (g / "functions/hid.usb1/report_length").write_text("2\n")
+    (g / "functions/hid.usb1/no_out_endpoint").write_text("1\n")
+    (g / "functions/hid.usb1/report_desc").write_bytes(b"\x05\x0c")  # wrong size (!= 23)
+    (g / "configs/c.1").mkdir(parents=True)
+    os.symlink("functions/hid.usb0", g / "configs/c.1/hid.usb0")
+    os.symlink("functions/hid.usb1", g / "configs/c.1/hid.usb1")
+
+    done = run(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert (g / "UDC").read_text().strip() == "fe980000.usb"
+    assert (g / "functions/hid.usb0/protocol").read_text().strip() == "1"
+    assert (g / "functions/hid.usb0/subclass").read_text().strip() == "1"
+    assert (g / "functions/hid.usb0/report_length").read_text().strip() == "8"
+    assert len((g / "functions/hid.usb0/report_desc").read_bytes()) == 63
+    assert (g / "functions/hid.usb1/report_length").read_text().strip() == "2"
+    assert (g / "functions/hid.usb1/report_desc").read_bytes() == media_hid.CONSUMER_REPORT_DESC
+    assert (g / "configs/c.1/hid.usb0").is_symlink()
+    assert (g / "configs/c.1/hid.usb1").is_symlink()
+    assert (g / "configs/c.1/acm.usb0").is_symlink()
+
+
+@POSIX_ONLY
 def test_teardown_and_rebind_are_idempotent(tmp_path):
     assert run(tmp_path).returncode == 0
     assert gadget(tmp_path).exists()

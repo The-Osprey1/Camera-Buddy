@@ -44,12 +44,23 @@ set_no_out_ep() {
     fi
 }
 
+has_report_desc() {
+    local f="$1/report_desc"
+    local expected="$2"
+    [ -f "$f" ] || return 1
+    local size
+    # Pipe through cat so GNU wc cannot shortcut via fstat() on configfs (where st_size is PAGE_SIZE).
+    size="$( (cat "$f" 2>/dev/null || true) | wc -c | tr -d '[:space:]' )"
+    [ "$size" = "$expected" ]
+}
+
 gadget_complete() {
     [ -L "$G/configs/c.1/hid.usb0" ] \
         && [ -L "$G/configs/c.1/hid.usb1" ] \
         && [ -L "$G/configs/c.1/acm.usb0" ] \
-        && [ -s "$G/functions/hid.usb0/report_desc" ] \
-        && [ -s "$G/functions/hid.usb1/report_desc" ] \
+        && has_report_desc "$G/functions/hid.usb0" 63 \
+        && has_report_desc "$G/functions/hid.usb1" 23 \
+        && [ "$(cat "$G/functions/hid.usb0/report_length" 2>/dev/null || true)" = "8" ] \
         && [ "$(cat "$G/functions/hid.usb1/report_length" 2>/dev/null || true)" = "2" ] \
         && has_no_out_ep "$G/functions/hid.usb0" \
         && has_no_out_ep "$G/functions/hid.usb1"
@@ -153,7 +164,9 @@ echo 100 > configs/c.1/MaxPower
 
 # Keyboard (/dev/hidg0): standard 8-byte boot keyboard. Setting no_out_endpoint=1
 # reclaims 1 OUT endpoint on dwc2 (keyboard LEDs still work over EP0 SET_REPORT).
-if [ ! -s functions/hid.usb0/report_desc ] || ! has_no_out_ep functions/hid.usb0; then
+if ! has_report_desc functions/hid.usb0 63 \
+    || [ "$(cat functions/hid.usb0/report_length 2>/dev/null || true)" != "8" ] \
+    || ! has_no_out_ep functions/hid.usb0; then
     if [ -L configs/c.1/hid.usb0 ]; then
         rm -f configs/c.1/hid.usb0
     fi
@@ -170,7 +183,7 @@ fi
 # (Usage Page 0x0C, Usage 0x01, 2-byte little-endian usage array, 1 IN EP only).
 # Supports 0x00CD Play/Pause, 0x00B5 Next, 0x00B6 Prev, 0x00B7 Stop,
 # 0x00E9 Vol+, 0x00EA Vol-, 0x00E2 Mute, 0x006F Brightness+, 0x0070 Brightness-.
-if [ ! -s functions/hid.usb1/report_desc ] \
+if ! has_report_desc functions/hid.usb1 23 \
     || [ "$(cat functions/hid.usb1/report_length 2>/dev/null || true)" != "2" ] \
     || ! has_no_out_ep functions/hid.usb1; then
     if [ -L configs/c.1/hid.usb1 ]; then
