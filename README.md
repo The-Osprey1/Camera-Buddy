@@ -306,7 +306,7 @@ Buddy keeps a running history of your desk time, breaks and posture, and shows i
 
 - **Desk time**: sitting or standing in view. Time in the dark isn't counted either way.
 - **Breaks**: away from the desk for 3 minutes or more (`break_minutes`). A quicker trip doesn't end your stretch.
-- **Longest stretch**: the longest time at the desk without a break. After 50 minutes without one (`remind_after_minutes`), Buddy looks sleepy and says "TIME FOR A BREAK?", and the helper chirps; again every 15 minutes while you stay. Not while paused.
+- **Longest stretch**: the longest time at the desk without a break. After 50 minutes without one (`remind_after_minutes`), Buddy looks sleepy and says "TIME FOR A BREAK?", and the helper chirps and shows a small note in the corner of the screen (it never takes the focus; click it to close it); again every 15 minutes while you stay. Not while paused.
 - **Posture**, while you sit: how high your head sits above your shoulders (for your shoulder width) against your own upright height, which Buddy learns as you sit, and how far your shoulders tilt. Head sunk 20% lower is slouching (`slouch_drop`), a tilt of 12 degrees or more is leaning (`lean_degrees`). Two minutes of either and Buddy says "SIT UP TALL" (at most every 10 minutes). This is a rough guide from the camera's head and shoulder points, so tune it, or set `posture = false`.
 
 On the screen, a summary card shows time at the desk, breaks, longest stretch, the share of sitting time that looked upright, and a bar for each hour of the day (from 4 AM). It shows **yesterday's** when you first sit down each day, **today's so far** when you come back from a break, and today's whenever you give a thumbs up. Urgent things (a lock countdown, someone behind you) still take over the screen.
@@ -317,9 +317,9 @@ For more detail, on the Pi:
 cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml habits     # or: habits 30
 ```
 
-It lists each day (desk time, breaks, longest stretch, upright share, first and last time at the desk) and today hour by hour. On the PC, `py desk_helper.py --habits` (or `--habits 30`) shows the same days from `habits.json` next to `helper.log`, which the helper fills from the Pi's totals every 5 minutes.
+It lists each day (desk time, breaks, longest stretch, upright share, first and last time at the desk) and today hour by hour. On the PC, `py desk_helper.py --habits` (or `--habits 30`, or `--summary`) shows the same days from `habits.json` next to `helper.log`, which the helper fills from the Pi's totals every 5 minutes. At 5:30 PM, if you were at your desk at least half an hour that day, the helper also shows the day's summary as a note.
 
-The Pi has no network and no clock battery, so it takes the date and time from the PC helper. Until the helper has said, it keeps the totals in memory; without a helper for half an hour it uses its own clock. The day starts at 4 AM (`day_starts_hour`), so a late night counts with the evening before. All settings are under `[habits]` in `config.example.toml`.
+The Pi has no clock battery, so it takes the date and time from the PC helper, or from its own clock once that has been set from the internet. Until one of them says, it keeps the totals in memory; with neither for half an hour it uses its own clock anyway. The day starts at 4 AM (`day_starts_hour`), so a late night counts with the evening before. All settings are under `[habits]` in `config.example.toml`.
 
 ## Messages on the cable
 

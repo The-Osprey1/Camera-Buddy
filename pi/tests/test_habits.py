@@ -132,7 +132,7 @@ def test_restart_keeps_the_days_totals(tmp_path):
 def test_time_waits_in_memory_until_the_pc_says(tmp_path):
     told = {"time": None}
     s = config.HabitSettings(folder=str(tmp_path / "habits"))
-    t = HabitTracker(s, wall=lambda: told["time"], pi_clock=lambda: datetime(2020, 1, 1))
+    t = HabitTracker(s, wall=lambda: told["time"], pi_clock=lambda: datetime(2020, 1, 1), clock_synced=lambda: False)
     for i in range(1, 121):
         t.update(SEATED, float(i))
     assert t.today is None and t.pending.desk_seconds == pytest.approx(119)
@@ -144,12 +144,16 @@ def test_time_waits_in_memory_until_the_pc_says(tmp_path):
 
 def test_no_helper_falls_back_to_the_pis_clock(tmp_path):
     s = config.HabitSettings(folder=str(tmp_path / "habits"))
-    t = HabitTracker(s, pi_clock=lambda: NOON)
+    t = HabitTracker(s, pi_clock=lambda: NOON, clock_synced=lambda: False)
     t.update(SEATED, 0.0)
     t.update(SEATED, 1.0)
     assert t.today is None
     t.update(SEATED, PI_CLOCK_AFTER + 1)
     assert t.today.date == "2026-12-21"
+    # A Pi that set its clock from the internet is trusted straight away.
+    synced = HabitTracker(s, pi_clock=lambda: NOON, clock_synced=lambda: True)
+    synced.update(SEATED, 0.0)
+    assert synced.today.date == "2026-12-21"
 
 
 def test_files_hold_numbers_only_and_old_days_go(tmp_path):

@@ -614,3 +614,39 @@ def test_break_and_posture_nudges_are_logged_with_a_chirp(monkeypatch, caplog):
     assert played == ["break_due", "sit_up"]
     assert "time to stretch your legs" in caplog.messages[0]
     assert set(played) <= set(desk_helper.SOUNDS)
+
+
+def test_nudges_show_a_note_only_while_unlocked(monkeypatch):
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False: None)
+    monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: 1.0)
+    notes = []
+    helper = desk_helper.Helper(None, note=lambda title, text: notes.append(title))
+    helper.locked = False
+    helper.on_message("BREAK_DUE")
+    helper.locked = True
+    helper.on_message("SIT_UP")
+    assert notes == ["Time for a break?"]
+
+
+def test_daily_summary_note_once_a_day_after_the_set_time(tmp_path, monkeypatch):
+    notes = []
+    path = tmp_path / "habits.json"
+    when = time.mktime((2026, 12, 21, 17, 0, 0, 0, 0, -1))
+    helper = desk_helper.Helper(None, clock=lambda: when, habits=path, note=lambda t, x: notes.append((t, x)))
+    helper.locked = False
+    helper.on_message("DAY 20261221 192 4 82 52")
+    helper.daily_summary(when)  # before 5:30 PM
+    assert notes == []
+    later = time.mktime((2026, 12, 21, 17, 31, 0, 0, 0, -1))
+    helper.daily_summary(later)
+    helper.daily_summary(later + 60)
+    assert len(notes) == 1
+    title, text = notes[0]
+    assert title == "Your day at the desk"
+    assert text == "At your desk 3h 12m, with 4 breaks.\nLongest stretch without a break: 52m.\nSitting upright 82% of the time."
+    # A short day gets no note.
+    helper2 = desk_helper.Helper(None, habits=path, note=lambda t, x: notes.append((t, x)))
+    helper2.locked = False
+    helper2.on_message("DAY 20261222 10 0 - 10")
+    helper2.daily_summary(time.mktime((2026, 12, 22, 18, 0, 0, 0, 0, -1)))
+    assert len(notes) == 1

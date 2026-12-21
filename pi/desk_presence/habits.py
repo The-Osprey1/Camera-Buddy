@@ -14,9 +14,9 @@ shoulders tilt. Head sinking toward your shoulders reads as slouching; a big til
 as leaning.
 
 The Pi has no network and no clock battery, so the date and time come from the PC helper
-("TIME" on the cable). Until it says, totals wait in memory, and are added to the right
-day once the time is known (or, with no helper, to the Pi's own idea of the date after
-half an hour).
+("TIME" on the cable), unless the Pi has set its own clock from the internet. Until one
+of them says, totals wait in memory, and are added to the right day once the time is
+known (or, with neither, to the Pi's own idea of the date after half an hour).
 """
 
 from __future__ import annotations
@@ -46,8 +46,11 @@ WIDTH_PER_HEIGHT = 640 / 480
 MAX_STEP = 2.0
 # Save the day's totals this often, so a power cut loses at most this much.
 SAVE_EVERY = 60.0
-# Without a time from the PC helper for this long, use the Pi's own clock.
+# Without a time from the PC helper for this long, use the Pi's own clock...
 PI_CLOCK_AFTER = 1800.0
+# ...or straight away once the Pi has set its clock from the internet (systemd-timesyncd
+# leaves this file when it has).
+SYNCED_FLAG = Path("/run/systemd/timesync/synchronized")
 # Away longer than this is the end of a session (overnight, say), not a break.
 MAX_BREAK = 4 * 3600.0
 # How many posture readings make up "your upright", and the least before judging.
@@ -218,10 +221,12 @@ class HabitTracker:
         wall: Callable[[], datetime | None] = lambda: None,
         pi_clock: Callable[[], datetime] = datetime.now,
         min_score: float = 0.3,
+        clock_synced: Callable[[], bool] = SYNCED_FLAG.exists,
     ):
         self.s = settings
         self.wall = wall
         self.pi_clock = pi_clock
+        self.clock_synced = clock_synced
         self.min_score = min_score
         self.folder = Path(settings.folder).expanduser()
         self.today: DayStats | None = None
@@ -248,7 +253,7 @@ class HabitTracker:
         known = self.wall()
         if known is not None:
             return known
-        if self.started is not None and t - self.started >= PI_CLOCK_AFTER:
+        if (self.started is not None and t - self.started >= PI_CLOCK_AFTER) or self.clock_synced():
             return self.pi_clock()
         return None
 
