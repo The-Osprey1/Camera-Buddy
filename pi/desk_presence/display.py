@@ -50,6 +50,8 @@ class Snapshot:
     # A gesture pose being held ("hands_up", "phone", "lock"), and how far along (0 to 1).
     holding: str = ""
     hold: float = 0.0
+    # True once the first swing of a wave is seen, for early eye feedback.
+    wave_hint: bool = False
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:

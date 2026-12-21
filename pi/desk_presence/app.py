@@ -80,6 +80,7 @@ class DeskPresence:
         self._face_hint = ("", 0.0)
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
+        self.last_had_body = False
 
     @property
     def wants_images(self) -> bool:
@@ -88,8 +89,10 @@ class DeskPresence:
         if obs is None:
             return False
         g = self.settings.gestures
-        if g.enabled and g.motion_wave and obs.state in (State.SEATED, State.STOOD_UP):
-            return True  # the wave seen as movement, when the camera gives no wrist
+        if g.enabled and g.motion_wave and obs.state is not State.TOO_DARK and (
+            obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
+        ):
+            return True  # keep watching motion even if a raised arm briefly hides a shoulder
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
@@ -195,6 +198,7 @@ class DeskPresence:
         # Any body the camera can make out counts, not only once the tracker has settled
         # on SEATED: a raised arm can hide a shoulder and briefly read as AWAY.
         bodies = self.tracker.bodies(frame) if obs.state != State.TOO_DARK else []
+        self.last_had_body = bool(bodies)
         person = None
         if bodies:
             score = self.settings.presence.min_keypoint_score
@@ -210,6 +214,13 @@ class DeskPresence:
         self.events.write("gesture", name=gesture)
         if gesture == "wave":
             self._display_action = ("HELLO", now + HELLO_SECONDS)
+            if not paused and self.policy.absent_since is not None:
+                # Waving proves you're still at your desk even if an arm hid a shoulder.
+                self.policy.absent_since = None
+                if self.policy.dimmed:
+                    self.policy.dimmed = False
+                    self.events.write("undimmed", reason="wave")
+                    self.helper.send(protocol.UNDIM)
             self.helper.send(protocol.GESTURE_WAVE)
         elif gesture == "hands_up":
             self.toggle_pause()
@@ -402,6 +413,7 @@ class DeskPresence:
             face=self.face_status(obs, paused),
             face_result=face_result, face_until=face_until,
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
+            wave_hint=self.gestures.wave_started(obs.time),
         ))
 
     def report_camera(self, obs: Observation, pc_locked: bool | None) -> None:

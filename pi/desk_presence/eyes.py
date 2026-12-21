@@ -72,42 +72,44 @@ def choose(s, now: float, mirror: bool = False) -> Look:
     you = toward(s.look_x, mirror)
     locked = s.pc_status in ("LOCKED", "LOCK_SCREEN")
 
-    if action == "HELLO":
-        elapsed = now - (s.action_until - HELLO_SECONDS)
-        if elapsed < HELLO_WAVE:
-            return Look("happy", you, caption="HI THERE!", extra="hand", bounce=True)
-        line = GUIDE[int((elapsed - HELLO_WAVE) // GUIDE_LINE_SECONDS) % len(GUIDE)]
-        return Look("calm", you, caption=line)
-    if action == "RESUMED":
-        return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
     if s.holding == "hands_up" or (s.holding in HOLDING and not paused):
         caption = "HOLD TO RESUME" if s.holding == "hands_up" and paused else HOLDING[s.holding]
         return Look("focused", you, caption=caption, progress=s.hold)
+    if action == "HELLO" and now - (s.action_until - HELLO_SECONDS) < HELLO_WAVE:
+        return Look("happy", you, caption="HI THERE!", extra="hand", bounce=True)
     if paused:
         return Look("happy", caption=f"PAUSED {math.ceil((s.pause_until - now) / 60)} MIN")
-    if action == "PLAY/PAUSE":
-        return Look("happy", you, caption="PLAY / PAUSE", extra="note")
     if face in ("FACE REFUSED", "UNLOCK FAILED", "MANUAL UNLOCK NEEDED", "UNLOCK SKIPPED"):
         return Look("worried", you, caption=_FACE_LABELS.get(face, face), alert=True)
     if action == "LOCK FAILED":
         return Look("worried", caption="LOCK FAILED", alert=True)
+    if s.second_person:
+        return Look("surprised", caption="SOMEONE BEHIND YOU", alert=True)
+    if s.lock_seconds is not None:
+        word = "TEST LOCK" if s.practice else "LOCK"
+        return Look("worried", -1.0, 0.2, caption=f"{word} IN {max(0.0, s.lock_seconds):.1f}S")
+    if action == "HELLO":
+        elapsed = now - (s.action_until - HELLO_SECONDS)
+        line = GUIDE[int((elapsed - HELLO_WAVE) // GUIDE_LINE_SECONDS) % len(GUIDE)]
+        return Look("calm", you, caption=line)
+    if action == "RESUMED":
+        return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
+    if action == "PLAY/PAUSE":
+        return Look("happy", you, caption="PLAY / PAUSE", extra="note")
     if face in ("WOULD UNLOCK", "UNLOCKED", "UNLOCKING"):
         return Look("happy", you, caption=_FACE_LABELS.get(face, face))
     if s.state is State.TOO_DARK:
         return Look("sleepy", caption="TOO DARK TO SEE")
-    if s.second_person:
-        return Look("surprised", caption="SOMEONE BEHIND YOU", alert=True)
     if action == "HELD: TYPING":
         return Look("curious", you, caption="TYPING: LOCK HELD")
     if action in ("WOULD LOCK", "LOCK SENT"):
         return Look("sleep", caption="TEST: WOULD LOCK" if action == "WOULD LOCK" else "LOCKED")
-    if s.lock_seconds is not None:
-        word = "TEST LOCK" if s.practice else "LOCK"
-        return Look("worried", -1.0, 0.2, caption=f"{word} IN {max(0.0, s.lock_seconds):.1f}S")
     if locked:
         if "MATCH" in face or "CHECKING" in face:
             return Look("focused", you, caption="LOOKING FOR YOU")
         return Look("sleep")
+    if s.wave_hint:
+        return Look("curious", you, 0.0)
     if s.state is State.STOOD_UP:
         return Look("calm", you, -0.9)
     if s.state is State.AWAY:
