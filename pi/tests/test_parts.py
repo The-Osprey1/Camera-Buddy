@@ -251,3 +251,63 @@ def test_event_log_rotates_and_summarize_handles_backups_and_corrupt_lines(tmp_p
         f.write("{truncated\nnull\n{}\n")
     text = summarize(str(log_path))
     assert "would_lock: 6" in text
+
+
+def test_config_rejects_bool_for_int_and_float(tmp_path):
+    f = tmp_path / "c.toml"
+    for bad in (
+        "[presence]\naway_seconds = true\n",
+        "[presence]\naway_seconds = false\n",
+        "camera_rotate = true\n",
+        "[unlock]\nmatch_frames = true\n",
+    ):
+        f.write_text(bad)
+        with pytest.raises(ValueError):
+            config.load(f)
+
+
+def test_practice_would_lock_does_not_suppress_typing(tmp_path):
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    now = [100.0]
+    helper = FakeHelper()
+    helper.pc_locked = False
+    helper.input_age = 0.2
+    app = DeskPresence(settings, PracticeKeyboard(), helper, EventLog(settings.event_log), clock=lambda: now[0])
+    app.press_lock("walked away", 100.0, False, face_unlock=True)
+    assert app.typed_at == float("-inf")
+    assert app.input_age() == 0.2
+
+
+def test_toggle_pause_and_display_publish_are_serialized(tmp_path):
+    import threading
+    import time
+
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    class RecordingDisplay:
+        def publish(self, _snapshot):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.004)
+            with guard:
+                active -= 1
+
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(
+        settings, PracticeKeyboard(), FakeHelper(), EventLog(settings.event_log),
+        clock=lambda: 0.0, display=RecordingDisplay(),
+    )
+    app.handle(frame(0.0, [person()]))
+    threads = [
+        threading.Thread(target=lambda: [app.toggle_pause() for _ in range(5)]),
+        threading.Thread(target=lambda: [app.handle(frame(i * 0.1, [person()])) for i in range(1, 6)]),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert max_active == 1

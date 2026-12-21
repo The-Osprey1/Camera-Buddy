@@ -10,8 +10,8 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "Please run with sudo."
     exit 1
 fi
-VENV=/opt/desk-presence/hands-venv
-MODELS=/opt/desk-presence/models
+VENV="${DESK_HANDS_VENV:-/opt/desk-presence/hands-venv}"
+MODELS="${DESK_MODELS_DIR:-/opt/desk-presence/models}"
 # Change this when the package list below changes, so every Pi installs it afresh.
 STAMP="$VENV/.installed-2"
 # MediaPipe 1.5 has 64-bit Raspberry Pi builds for any Python 3; these versions work
@@ -35,25 +35,31 @@ if ! python3 -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3,
 fi
 
 if [ ! -f "$STAMP" ]; then
-    echo "Installing hand tracking (MediaPipe). This takes a few minutes..."
-    rm -rf "$VENV.new"
-    # PIP_CONFIG_FILE=/dev/null: only the official package index, which has the 64-bit builds.
-    if python3 -m venv "$VENV.new" &&
-        PIP_CONFIG_FILE=/dev/null "$VENV.new/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir --only-binary=:all: \
-            "${PACKAGES[@]:1}" &&
-        PIP_CONFIG_FILE=/dev/null "$VENV.new/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir --only-binary=:all: \
-            --no-deps "${PACKAGES[0]}" &&
-        MPLCONFIGDIR=/tmp "$VENV.new/bin/python" -c 'from mediapipe.tasks.python import vision' 2>/dev/null; then
-        touch "$VENV.new/.installed-2"
-        rm -rf "$VENV.old"
-        [ -e "$VENV" ] && mv "$VENV" "$VENV.old"
-        mv "$VENV.new" "$VENV"
-        rm -rf "$VENV.old"
-        sync
-    else
-        rm -rf "$VENV.new"
-        echo "Couldn't install hand tracking (is the Pi online?). Gestures will use the body points only."
+    # Debian/Ubuntu minimal images ship venv without ensurepip until python3-venv is installed.
+    if ! python3 -c 'import ensurepip' >/dev/null 2>&1; then
+        echo "Hand tracking needs python3-venv (run: sudo apt-get install -y python3-venv). Gestures will use the body points only."
         FAILED=yes
+    else
+        echo "Installing hand tracking (MediaPipe). This takes a few minutes..."
+        rm -rf "$VENV.new"
+        # PIP_CONFIG_FILE=/dev/null: only the official package index, which has the 64-bit builds.
+        if python3 -m venv "$VENV.new" &&
+            PIP_CONFIG_FILE=/dev/null "$VENV.new/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+                "${PACKAGES[@]:1}" &&
+            PIP_CONFIG_FILE=/dev/null "$VENV.new/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+                --no-deps "${PACKAGES[0]}" &&
+            MPLCONFIGDIR=/tmp "$VENV.new/bin/python" -c 'from mediapipe.tasks.python import vision' 2>/dev/null; then
+            touch "$VENV.new/.installed-2"
+            rm -rf "$VENV.old"
+            [ -e "$VENV" ] && mv "$VENV" "$VENV.old"
+            mv "$VENV.new" "$VENV"
+            rm -rf "$VENV.old"
+            sync
+        else
+            rm -rf "$VENV.new"
+            echo "Couldn't install hand tracking (is the Pi online?). Gestures will use the body points only."
+            FAILED=yes
+        fi
     fi
 fi
 

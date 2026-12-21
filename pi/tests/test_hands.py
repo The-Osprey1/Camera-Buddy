@@ -263,3 +263,99 @@ def test_hand_tracking_stopping_is_noted_and_it_stops_with_buddy(tmp_path):
     assert [e.get("reason") for e in events(tmp_path) if e["event"] == "hand_tracking_off"] == ["no mediapipe"]
     app.run(iter([]))
     assert tracker.stopped
+
+
+def test_ready_clears_previous_error_note(tmp_path):
+    script = tmp_path / "ready_worker.py"
+    script.write_text('print(\'{"ready": true}\', flush=True)\n')
+    tracker = HandTracker([sys.executable, str(script)])
+    tracker.why_not = "stale error"
+    tracker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not tracker._ready.is_set() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert tracker._ready.is_set()
+        assert tracker.why_not == ""
+    finally:
+        tracker.stop()
+
+
+def test_hand_worker_isolates_stdout_from_library_chatter(tmp_path):
+    import json
+    import os
+    import subprocess
+    from pathlib import Path
+
+    # Fake mediapipe package that spams both Python stdout and raw fd 1.
+    mp_pkg = tmp_path / "mediapipe"
+    tasks_py = mp_pkg / "tasks" / "python"
+    processors = tasks_py / "components" / "processors"
+    processors.mkdir(parents=True)
+    (mp_pkg / "__init__.py").write_text(
+        "import os\n"
+        "print('import noise', end='', flush=True)\n"
+        "os.write(1, b'raw import noise')\n"
+        "class ImageFormat:\n"
+        "    SRGB = 1\n"
+        "class Image:\n"
+        "    def __init__(self, image_format, data):\n"
+        "        self.data = data\n"
+    )
+    (mp_pkg / "tasks" / "__init__.py").write_text("")
+    (tasks_py / "__init__.py").write_text(
+        "class BaseOptions:\n"
+        "    def __init__(self, model_asset_path): self.path = model_asset_path\n"
+        "class _Pt:\n"
+        "    def __init__(self, x, y): self.x = x; self.y = y\n"
+        "class _Gest:\n"
+        "    category_name = 'Thumb_Up'\n"
+        "    score = 0.9\n"
+        "class _Result:\n"
+        "    hand_landmarks = [[_Pt(0.5, 0.4)] * 10]\n"
+        "    gestures = [[_Gest()]]\n"
+        "class _Recognizer:\n"
+        "    def recognize_for_video(self, image, millis):\n"
+        "        import os\n"
+        "        print('frame noise', end='', flush=True)\n"
+        "        os.write(1, b'raw frame noise')\n"
+        "        return _Result()\n"
+        "class vision:\n"
+        "    class RunningMode:\n"
+        "        VIDEO = 1\n"
+        "    class GestureRecognizerOptions:\n"
+        "        def __init__(self, **kw): pass\n"
+        "    class GestureRecognizer:\n"
+        "        @staticmethod\n"
+        "        def create_from_options(_opts):\n"
+        "            import os\n"
+        "            os.write(1, b'create noise')\n"
+        "            return _Recognizer()\n"
+    )
+    (tasks_py / "components" / "__init__.py").write_text("")
+    (processors / "__init__.py").write_text(
+        "class ClassifierOptions:\n"
+        "    def __init__(self, **kw): pass\n"
+    )
+    package_parent = str(Path(__file__).resolve().parents[1])
+    env = dict(os.environ, PYTHONPATH=str(tmp_path) + os.pathsep + package_parent)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "desk_presence.hand_worker", "fake.task"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+    )
+    try:
+        hands.write_frame(proc.stdin, np.zeros((16, 16, 3), dtype=np.uint8), 100)
+        proc.stdin.close()
+        out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    lines = [line for line in out.decode("utf-8").splitlines() if line.strip()]
+    assert proc.returncode == 0, err.decode("utf-8", "replace")
+    assert len(lines) == 2
+    assert json.loads(lines[0]) == {"ready": True}
+    decoded = hands.decode_hands(lines[1])
+    assert decoded is not None and decoded[0] == 100 and decoded[1][0].sign == "thumbs_up"
+    err_text = err.decode("utf-8", "replace")
+    assert "import noise" in err_text and "raw frame noise" in err_text

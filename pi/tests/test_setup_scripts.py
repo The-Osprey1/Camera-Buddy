@@ -15,6 +15,7 @@ SETUP = Path(__file__).resolve().parents[1] / "setup"
 UPDATE_SH = SETUP / "update.sh"
 GET_MODELS_SH = SETUP / "get-models.sh"
 FIRSTBOOT_SH = SETUP / "firstboot.sh"
+GET_HANDS_SH = SETUP / "get-hands.sh"
 
 def _find_bash() -> str | None:
     candidates = [shutil.which("bash")]
@@ -494,3 +495,37 @@ def test_firstboot_stops_when_install_fails(tmp_path):
     assert apt_wait.exists()
     record = (tmp_path / "record.log").read_text()
     assert "SHUTDOWN" not in record
+
+
+# --- get-hands.sh ---
+
+
+def test_get_hands_reports_missing_python3_venv(tmp_path):
+    bin_dir = _make_bin(tmp_path)
+    _write_exec(bin_dir / "uname", 'echo aarch64')
+    _write_exec(
+        bin_dir / "python3",
+        'if [[ "${1:-}" == "-c" && "${2:-}" == *"ensurepip"* ]]; then exit 1; fi\n'
+        'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
+        'if [[ "${1:-}" == "-V" ]]; then echo "Python 3.13.0"; exit 0; fi\n'
+        'exit 1',
+    )
+    _write_exec(
+        bin_dir / "sha256sum",
+        'IFS= read -r line || exit 1\npath="${line#*  }"\n[ -f "$path" ]',
+    )
+    _write_exec(
+        bin_dir / "curl",
+        'out=""\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done\n'
+        'printf "MODEL" > "$out"',
+    )
+    venv = tmp_path / "hands-venv"
+    models = tmp_path / "models"
+    done = subprocess.run(
+        [BASH, str(GET_HANDS_SH)],
+        env=_env(bin_dir, DESK_HANDS_VENV=venv.as_posix(), DESK_MODELS_DIR=models.as_posix()),
+        capture_output=True, text=True,
+    )
+    assert done.returncode != 0
+    assert "python3-venv" in done.stdout
+    assert not venv.exists()

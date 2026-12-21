@@ -11,6 +11,7 @@ what went wrong. Pictures stay in memory and are dropped as soon as they're read
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 from desk_presence.hands import SIGNS, Hand, encode_hands, read_frame
@@ -46,47 +47,54 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: python -m desk_presence.hand_worker MODEL", file=sys.stderr)
         return 2
-    out = sys.stdout
+    # Keep the JSON protocol pipe isolated from stray Python/C++ stdout chatter.
+    proto_fd = os.dup(1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    out = os.fdopen(proto_fd, "w", encoding="utf-8", buffering=1)
     try:
-        import mediapipe as mp
-        from mediapipe.tasks.python import BaseOptions, vision
-        from mediapipe.tasks.python.components.processors import ClassifierOptions
-
-        recognizer = vision.GestureRecognizer.create_from_options(vision.GestureRecognizerOptions(
-            base_options=BaseOptions(model_asset_path=argv[0]),
-            running_mode=vision.RunningMode.VIDEO,
-            num_hands=2,
-            min_hand_detection_confidence=MIN_HAND,
-            min_hand_presence_confidence=MIN_HAND,
-            min_tracking_confidence=MIN_TRACK,
-            canned_gesture_classifier_options=ClassifierOptions(score_threshold=MIN_SIGN),
-        ))
-    except Exception as e:  # missing packages or model: say so, and stop
-        out.write(json.dumps({"error": f"{type(e).__name__}: {e}"}) + "\n")
-        out.flush()
-        return 1
-    out.write(json.dumps({"ready": True}) + "\n")
-    out.flush()
-
-    inp = sys.stdin.buffer
-    last = -1
-    while True:
-        got = read_frame(inp)
-        if got is None:
-            return 0
-        image, millis = got
-        millis = max(millis, last + 1)
-        last = millis
-        rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image  # BGR to RGB
         try:
-            result = recognizer.recognize_for_video(
-                mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)
-            hands = hands_from(result)
-        except Exception as e:
-            out.write(json.dumps({"warning": f"{type(e).__name__}: {e}"}) + "\n")
-            hands = []
-        out.write(encode_hands(millis, hands) + "\n")
+            import mediapipe as mp
+            from mediapipe.tasks.python import BaseOptions, vision
+            from mediapipe.tasks.python.components.processors import ClassifierOptions
+
+            recognizer = vision.GestureRecognizer.create_from_options(vision.GestureRecognizerOptions(
+                base_options=BaseOptions(model_asset_path=argv[0]),
+                running_mode=vision.RunningMode.VIDEO,
+                num_hands=2,
+                min_hand_detection_confidence=MIN_HAND,
+                min_hand_presence_confidence=MIN_HAND,
+                min_tracking_confidence=MIN_TRACK,
+                canned_gesture_classifier_options=ClassifierOptions(score_threshold=MIN_SIGN),
+            ))
+        except Exception as e:  # missing packages or model: say so, and stop
+            out.write(json.dumps({"error": f"{type(e).__name__}: {e}"}) + "\n")
+            out.flush()
+            return 1
+        out.write(json.dumps({"ready": True}) + "\n")
         out.flush()
+
+        inp = sys.stdin.buffer
+        last = -1
+        while True:
+            got = read_frame(inp)
+            if got is None:
+                return 0
+            image, millis = got
+            millis = max(millis, last + 1)
+            last = millis
+            rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image  # BGR to RGB
+            try:
+                result = recognizer.recognize_for_video(
+                    mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)
+                hands = hands_from(result)
+            except Exception as e:
+                out.write(json.dumps({"warning": f"{type(e).__name__}: {e}"}) + "\n")
+                hands = []
+            out.write(encode_hands(millis, hands) + "\n")
+            out.flush()
+    finally:
+        out.close()
 
 
 if __name__ == "__main__":

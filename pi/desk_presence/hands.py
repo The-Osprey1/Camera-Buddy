@@ -235,6 +235,7 @@ class HandTracker:
             if not line:
                 continue
             if line.startswith("{\"ready\""):
+                self.why_not = ""
                 self._ready.set()
                 log.info("Hand tracking ready")
                 continue

@@ -390,3 +390,43 @@ def test_live_wrong_pin_stops_after_one_try(tmp_path):
     assert pc.pressed.count("PIN") == 1
     assert protocol.UNLOCK_FAILED in pc.sent
     assert app.unlock.pin is None
+
+
+def test_async_face_check_result_discarded_after_pause(tmp_path):
+    import concurrent.futures
+
+    class ManualExecutor:
+        def __init__(self):
+            self.futures = []
+
+        def submit(self, _fn, *_args):
+            fut = concurrent.futures.Future()
+            self.futures.append(fut)
+            return fut
+
+    s, engine, fp = desk(tmp_path)
+    helper = FakeHelper()
+    app = DeskPresence(s, PracticeKeyboard(), helper, EventLog(s.event_log), face_engine=engine, faceprint=fp)
+    executor = ManualExecutor()
+    app._executor = executor
+    # Establish a practice lock so unlock.wants_faces() turns True once seated again.
+    t = play(app, 0, 2, [person()])
+    t = play(app, t, 8, [])
+    t = play(app, t, 1.0, [person()])
+    assert len(executor.futures) == 1
+    assert app._pending_future is executor.futures[0]
+    # Pause while the in-flight check is running, resolve it with a strong match, then resume.
+    app.toggle_pause()
+    from desk_presence.faces import FaceCheck
+
+    executor.futures[0].set_result((FaceCheck(True, 0.99, False, True, 2.0), None))
+    f1 = frame(t, [person()])
+    f1.image = IMAGE
+    app.handle(f1)
+    assert app.unlock.streak == []
+    assert app._face_hint == ("", 0.0)
+    app.toggle_pause()
+    f2 = frame(t + 0.1, [person()])
+    f2.image = IMAGE
+    app.handle(f2)
+    assert app.unlock.streak == []
