@@ -18,7 +18,7 @@ from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
 from .pause import PauseSwitch
 from .policy import LockPolicy
-from .pose import Frame
+from .pose import Frame, merged, same_person
 from .presence import Observation, PresenceTracker, State
 from .unlock import UnlockPolicy, type_pin
 
@@ -189,7 +189,12 @@ class DeskPresence:
         paused; nothing works in the dark."""
         present = obs.state in (State.SEATED, State.STOOD_UP)
         bodies = self.tracker.bodies(frame) if present else []
-        gesture = self.gestures.update(bodies[0] if bodies else None, frame.time)
+        person = None
+        if bodies:
+            score = self.settings.presence.min_keypoint_score
+            copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+            person = merged(bodies[0], copies)
+        gesture = self.gestures.update(person, frame.time)
         if gesture is None:
             return
         self.events.write("gesture", name=gesture)

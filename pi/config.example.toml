@@ -95,6 +95,10 @@ hold_seconds = 1.0
 lock_hold_seconds = 2.0
 # Nothing else happens for this long after a gesture.
 cooldown_seconds = 3.0
+# Wrists and elbows count from this score (lower than the rest: they're harder to see).
+min_arm_score = 0.2
+# A hand or shoulder that drops out of view for up to this long still counts.
+grace_seconds = 0.4
 # Switch single gestures off (waving can't be: it does nothing but say hello).
 lock = true
 phone = true

@@ -92,6 +92,11 @@ class GestureSettings:
     lock_hold_seconds: float = 2.0
     # Nothing fires for this long after a gesture.
     cooldown_seconds: float = 3.0
+    # Wrists and elbows are the camera's least sure points, so they count from this
+    # score (the holds and swings above keep a stray guess from firing anything).
+    min_arm_score: float = 0.2
+    # A point or pose that drops out for up to this long is taken as still there.
+    grace_seconds: float = 0.4
     # Turn single gestures off.
     lock: bool = True
     phone: bool = True

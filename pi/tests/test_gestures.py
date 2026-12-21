@@ -113,7 +113,45 @@ def test_quiet_after_a_gesture():
 
 def test_nobody_resets_everything():
     up = [body(left=(0.35, 0.2), right=(0.65, 0.2))]
-    assert play(detector(), up * 6 + [None] + up * 6) == []
+    assert play(detector(), up * 6 + [None] * 6 + up * 6) == []
+
+
+def dropped(p, *indexes):
+    """The same body with the camera unsure of some points this frame."""
+    pts = list(p.keypoints)
+    for i in indexes:
+        pts[i] = (pts[i][0], pts[i][1], 0.1)
+    return Person(pts)
+
+
+def test_points_flickering_out_for_a_frame_dont_restart_the_hold():
+    # Seen on the real Pi: a hand at the ear held for 2 s never fired because a shoulder
+    # dipped below the score every two or three frames.
+    phone = body(right=(0.58, 0.42))
+    flicker = [dropped(phone, 5) if i % 3 == 2 else phone for i in range(12)]
+    assert play(detector(), flicker) == [(1.0, "phone")]
+    up = body(left=(0.35, 0.2), right=(0.65, 0.2))
+    gaps = [None if i % 4 == 3 else dropped(up, 9) if i % 4 == 1 else up for i in range(12)]
+    assert play(detector(), gaps) == [(1.0, "hands_up")]
+
+
+def test_a_wave_survives_a_lost_wrist_frame():
+    frames_ = [dropped(p, 10, 8) if i % 3 == 1 else p for i, p in enumerate(waving())]
+    assert [g for _, g in play(detector(), frames_)] == ["wave"]
+
+
+def test_unsure_wrists_still_count():
+    weak = [Person([(x, y, 0.25) if i in (7, 8, 9, 10) else (x, y, s) for i, (x, y, s) in enumerate(p.keypoints)]) for p in waving()]
+    assert [g for _, g in play(detector(), weak)] == ["wave"]
+    assert play(detector(min_arm_score=0.3), weak) == []
+
+
+def test_a_missing_shoulder_is_estimated_from_the_ears():
+    # Sitting close, the shoulders sit on the picture's bottom edge.
+    frames_ = [dropped(p, 5, 6) for p in waving()]
+    assert [g for _, g in play(detector(), frames_)] == ["wave"]
+    up = dropped(body(right=(0.58, 0.42)), 6)
+    assert play(detector(), [up] * 12) == [(1.0, "phone")]
 
 
 def test_hold_progress_for_the_screen():
@@ -182,6 +220,22 @@ def test_hand_at_ear_asks_the_pc_for_play_pause(tmp_path):
     for f in frames([body(right=(0.58, 0.42))], 1.0, 1.5):
         app.handle(f)
     assert sent(helper) == [protocol.MEDIA_PLAY_PAUSE]
+
+
+def test_arm_points_on_a_copy_of_you_still_count(tmp_path):
+    # The pose model often reports one person two to four times; the waving arm can
+    # land on a smaller copy.
+    app, helper, _ = buddy(tmp_path)
+
+    def people(t):
+        waving_body = body(right=(0.75 + 0.1 * math.sin(2 * math.pi * 1.5 * t), 0.35))
+        main = dropped(waving_body, 8, 10)  # the biggest copy lost the arm
+        arm = Person([p if i in (6, 8, 10) else (0.0, 0.0, 0.0) for i, p in enumerate(waving_body.keypoints)])
+        return [main, arm]
+
+    for f in frames(people, 1.0, 2.0):
+        app.handle(f)
+    assert protocol.GESTURE_WAVE in sent(helper)
 
 
 def test_raised_hand_locks_without_face_unlock(tmp_path):

@@ -7,6 +7,8 @@ stretch or a scratch from setting one off:
 
 - each pose has to be held for a moment (a wave has to swing back and forth),
 - only the person nearest the camera counts,
+- a point that flickers out for a moment (the camera often loses a wrist or a shoulder
+  for a frame or two) is taken as still where it was, for `grace_seconds`,
 - after a gesture, nothing fires for `cooldown_seconds`, and the same gesture can't fire
   again until you've lowered your hands.
 
@@ -26,6 +28,7 @@ from .config import GestureSettings
 from .pose import LEFT_EAR, LEFT_SHOULDER, NOSE, RIGHT_EAR, RIGHT_SHOULDER, Person
 
 LEFT_ELBOW, RIGHT_ELBOW, LEFT_WRIST, RIGHT_WRIST = 7, 8, 9, 10
+ARMS = (LEFT_ELBOW, RIGHT_ELBOW, LEFT_WRIST, RIGHT_WRIST)
 SIDES = ((LEFT_WRIST, LEFT_ELBOW, LEFT_SHOULDER, LEFT_EAR), (RIGHT_WRIST, RIGHT_ELBOW, RIGHT_SHOULDER, RIGHT_EAR))
 
 # A wave: this many changes of direction, each a swing of at least WAVE_SWING shoulder
@@ -37,6 +40,11 @@ WAVE_SECONDS = 3.0
 EAR_REACH = 0.4
 # A still raised hand moves less than this many shoulder widths while held.
 STILL = 0.3
+# Shoulder width is about this many times the distance between the ears, and the
+# shoulders sit about this many shoulder widths below the nose. Used when the camera
+# misses a shoulder (sitting close, they're often at the picture's bottom edge).
+EARS_TO_SHOULDERS = 2.5
+NOSE_TO_SHOULDERS = 0.67
 
 
 def _point(p: Person, i: int, score: float) -> tuple[float, float] | None:
@@ -48,13 +56,18 @@ def pose_of(p: Person, score: float) -> tuple[str | None, float | None, list]:
     """The held pose ("hands_up", "phone", "lock" or None), the shoulder width, and for
     each side the raised wrist's x (or None), for the wave."""
     ls, rs = _point(p, LEFT_SHOULDER, score), _point(p, RIGHT_SHOULDER, score)
-    if ls is None or rs is None:
+    le, re = _point(p, LEFT_EAR, score), _point(p, RIGHT_EAR, score)
+    nose = _point(p, NOSE, score)
+    if ls is not None and rs is not None:
+        width = math.dist(ls, rs)
+        shoulder_y = (ls[1] + rs[1]) / 2
+    elif le is not None and re is not None and (ls or rs or nose):
+        width = EARS_TO_SHOULDERS * math.dist(le, re)
+        shoulder_y = (ls or rs)[1] if (ls or rs) else nose[1] + NOSE_TO_SHOULDERS * width
+    else:
         return None, None, [None, None]
-    width = math.dist(ls, rs)
     if width < 0.03:
         return None, None, [None, None]  # side-on, or too far away to judge
-    shoulder_y = (ls[1] + rs[1]) / 2
-    nose = _point(p, NOSE, score)
     head_y = nose[1] if nose else shoulder_y - 0.6 * width
 
     raised, above_head, at_ear = [], [], 0
@@ -93,6 +106,9 @@ class GestureDetector:
         self.pose_xs: list[float] = []  # the raised wrist's x while holding "lock"
         self.fired_pose: str | None = None  # held pose that already fired; lower hands to rearm
         self.quiet_until = float("-inf")
+        self.pose_seen = float("-inf")  # last frame the held pose was really seen
+        self.person_seen = float("-inf")
+        self.points: dict[int, tuple[float, float, float]] = {}  # index: (x, y, when seen)
         # For the wave, per side: recent turns, and the swing in progress.
         self.turns: list[deque[float]] = [deque(), deque()]
         self.extreme: list[float | None] = [None, None]
@@ -103,14 +119,21 @@ class GestureDetector:
         if not self.s.enabled:
             return None
         if person is None:
-            self._reset_pose(None, now)
-            self.fired_pose = None
-            for side in (0, 1):
-                self._reset_wave(side)
+            if now - self.person_seen > self.s.grace_seconds:
+                self._reset_pose(None, now)
+                self.fired_pose = None
+                self.points.clear()
+                for side in (0, 1):
+                    self._reset_wave(side)
             return None
-        pose, width, raised = pose_of(person, self.score)
+        self.person_seen = now
+        pose, width, raised = pose_of(self._steady(person, now), self.score)
         if width is None:
             return None
+        if pose == self.pose:
+            self.pose_seen = now
+        elif pose is None and now - self.pose_seen <= self.s.grace_seconds:
+            pose = self.pose  # dropped out for a frame or two: still holding
 
         waved = any(self._swing(side, x, width, now) for side, x in enumerate(raised))
         if now < self.quiet_until:
@@ -147,6 +170,21 @@ class GestureDetector:
         hold = self.s.lock_hold_seconds if self.pose == "lock" else self.s.hold_seconds
         return self.pose, min(1.0, (now - self.pose_since) / hold)
 
+    def _steady(self, person: Person, now: float) -> Person:
+        """The person with the points the camera just lost for a moment put back where
+        they were last seen, and arm points counted from the lower arm score."""
+        points = []
+        for i, (x, y, s) in enumerate(person.keypoints):
+            needed = self.s.min_arm_score if i in ARMS else self.score
+            if s >= needed:
+                self.points[i] = (x, y, now)
+                points.append((x, y, max(s, self.score)))
+            elif i in self.points and now - self.points[i][2] <= self.s.grace_seconds:
+                points.append((self.points[i][0], self.points[i][1], self.score))
+            else:
+                points.append((x, y, 0.0))
+        return Person(points)
+
     def _fire(self, gesture: str, now: float) -> str:
         self.quiet_until = now + self.s.cooldown_seconds
         for side in (0, 1):
@@ -155,7 +193,7 @@ class GestureDetector:
         return gesture
 
     def _reset_pose(self, pose: str | None, now: float) -> None:
-        self.pose, self.pose_since, self.pose_xs = pose, now, []
+        self.pose, self.pose_since, self.pose_xs, self.pose_seen = pose, now, [], now
 
     def _reset_wave(self, side: int) -> None:
         self.turns[side].clear()
