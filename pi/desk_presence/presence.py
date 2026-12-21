@@ -30,6 +30,7 @@ class PresenceTracker:
         self.s = second
         # Your usual seated shoulder height, learned while you sit.
         self.seated_shoulder_y: float | None = None
+        self._away_since: float | None = None
 
     def bodies(self, frame: Frame) -> list[Person]:
         """The people in view, biggest first, each counted once."""
@@ -48,8 +49,13 @@ class PresenceTracker:
 
         bodies = self.bodies(frame)
         if not bodies:
-            self.seated_shoulder_y = None
+            if self._away_since is None:
+                self._away_since = frame.time
+            elif frame.time - self._away_since > self.p.return_confirm_seconds:
+                self.seated_shoulder_y = None
             return Observation(frame.time, State.AWAY)
+
+        self._away_since = None
 
         score = self.p.min_keypoint_score
         you = bodies[0]

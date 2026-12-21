@@ -87,6 +87,44 @@ def test_second_person_off():
     assert run([SEATED] * 20, policy=policy, second=True) == []
 
 
+def test_second_person_does_not_disarm_or_spend_cooldown_while_paused_or_locked():
+    for kwargs in ({"paused": True}, {"pc_locked": True}):
+        policy = LockPolicy(PresenceSettings(), SecondPersonSettings(action="lock"))
+        # See you seated first while unlocked and unpaused so the policy is armed.
+        assert policy.step(Observation(0.0, SEATED), pc_locked=False, paused=False) == []
+        assert policy.step(Observation(0.5, SEATED), pc_locked=False, paused=False) == []
+        assert policy.armed
+        for i in range(6):
+            obs = Observation(1.0 + i * 0.5, SEATED, second_person=True)
+            assert policy.step(obs, pc_locked=kwargs.get("pc_locked", False), paused=kwargs.get("paused", False)) == []
+        assert policy.armed
+        assert policy.last_warning is None
+        assert policy.second_since is None
+        # Returning to active watching must still wait the full dwell before warning/locking.
+        assert policy.step(Observation(4.0, SEATED, second_person=True), pc_locked=False, paused=False) == []
+        actions = [
+            d.action
+            for d in policy.step(Observation(6.0, SEATED, second_person=True), pc_locked=False, paused=False)
+        ]
+        assert actions == ["warn_second_person", "lock"]
+        assert policy.last_lock == 6.0
+
+
+def test_second_person_lock_clears_dimmed_and_records_last_lock():
+    policy = LockPolicy(PresenceSettings(), SecondPersonSettings(action="lock"))
+    timeline = [(SEATED, None)] * 4 + [(AWAY, None)] * 7 + [(SEATED, None)]
+    for i, (s, age) in enumerate(timeline):
+        policy.step(Observation(i * 0.5, s, second_person=(s is SEATED and i >= 11)), False, False, age)
+    assert policy.dimmed
+    actions = [
+        d.action
+        for d in policy.step(Observation(7.5, SEATED, second_person=True), False, False, None)
+    ]
+    assert actions == ["warn_second_person", "lock"]
+    assert not policy.dimmed
+    assert policy.last_lock == 7.5
+
+
 def feed(policy, timeline, pc_locked=False, paused=False):
     """timeline: (state, seconds since keys or mouse were used or None), one per half second."""
     out = []

@@ -54,7 +54,7 @@ is required in these four connections for a compatible display module.
 enabled = true
 i2c_bus = 1
 address = 0x3c # Use 0x3d if that is your module's configured address.
-rotate = 0    # Use 180 for an upside-down mount.
+rotate = 180  # Camera Buddy's screen sits upside down; set 0 if yours reads upside down.
 ```
 
 Defaults apply even when an older config has no display section. The installer

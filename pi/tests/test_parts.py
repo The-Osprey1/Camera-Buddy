@@ -196,3 +196,58 @@ def test_the_pis_own_keys_dont_count_as_typing(tmp_path):
     now[0] = 110.0
     helper.input_age = 1.0  # you typed after that
     assert app.input_age() == 1.0
+
+
+def test_helper_link_send_ignores_closed_port():
+    class ClosingPort:
+        def write(self, _data):
+            raise ValueError("I/O operation on closed file")
+
+    link = HelperLink("unused", on_pause=lambda: None, clock=lambda: 0.0)
+    link._port = ClosingPort()
+    link.send(protocol.PAUSED)  # must not crash the caller thread
+
+
+def test_helper_link_send_is_serialized_across_threads():
+    import threading
+    import time
+
+    active = 0
+    max_active = 0
+    seen = []
+    guard = threading.Lock()
+
+    class RecordingPort:
+        def write(self, data):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.005)
+            with guard:
+                seen.append(data)
+                active -= 1
+
+    link = HelperLink("unused", on_pause=lambda: None, clock=lambda: 0.0)
+    link._port = RecordingPort()
+    threads = [threading.Thread(target=link.send, args=(protocol.PAUSED,)) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert max_active == 1
+    assert len(seen) == 6
+
+
+def test_event_log_rotates_and_summarize_handles_backups_and_corrupt_lines(tmp_path):
+    log_path = tmp_path / "events.jsonl"
+    log = EventLog(str(log_path), max_bytes=120, backup_count=2)
+    for i in range(6):
+        log.write("would_lock", step=i)
+    assert log_path.exists()
+    assert log_path.with_name("events.jsonl.1").exists()
+    assert not log_path.with_name("events.jsonl.3").exists()
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write("{truncated\nnull\n{}\n")
+    text = summarize(str(log_path))
+    assert "would_lock: 6" in text

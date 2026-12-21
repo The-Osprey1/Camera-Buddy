@@ -47,6 +47,7 @@ class UnlockPolicy:
         self.locked_at: float | None = None  # when the Pi locked the PC (or would have)
         self.off_until_hand_unlock = False
         self.last_status: str | None = None
+        self.saw_lock_screen = False
         self._new_return()
 
     def _new_return(self) -> None:
@@ -99,11 +100,15 @@ class UnlockPolicy:
         helper_silent_for: float | None = 0.0,
     ) -> list[UnlockDecision]:
         now = obs.time
-        came_unlocked = status == protocol.UNLOCKED and self.last_status in (protocol.LOCKED, protocol.LOCK_SCREEN)
+        if status == protocol.LOCK_SCREEN:
+            self.saw_lock_screen = True
+        came_unlocked = status == protocol.UNLOCKED and self.saw_lock_screen
         self.last_status = status if status is not None else self.last_status
         if came_unlocked:
-            # Unlocked, by you or by the Pi: nothing left to unlock, and a hand unlock
-            # turns auto-unlock back on.
+            # Unlocked from the real lock screen, by you or by the Pi: nothing left to
+            # unlock, and a hand unlock turns auto-unlock back on. Dismissing an admin
+            # prompt (LOCKED -> UNLOCKED) does not count.
+            self.saw_lock_screen = False
             self.off_until_hand_unlock = False
             if self.live:
                 self.forget_lock()

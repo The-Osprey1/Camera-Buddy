@@ -28,7 +28,7 @@ from typing import Callable, Iterator, TextIO
 import numpy as np
 
 from . import faces
-from .check import OK, PROBLEM, WARNING, CameraFeed, CameraProblem, Result, show
+from .check import CAMERA_STALL_SECONDS, OK, PROBLEM, WARNING, CameraFeed, CameraProblem, Result, show
 from .config import Settings
 from .pose import Frame
 from .presence import Observation, PresenceTracker, State
@@ -107,10 +107,14 @@ def watch(
     """Counts down, beeps, then looks at the picture for the step's length."""
     out.write(f"\n{label}  {step.say}\n")
     start = clock()
+    last_frame = start
     while (left := step.ready - (clock() - start)) > 0:
         frame = next(frames)
         if frame is not None:
+            last_frame = clock()
             tracker.update(frame)
+        elif clock() - last_frame > CAMERA_STALL_SECONDS:
+            raise CameraProblem("it stopped sending results partway through.")
         show(out, f"Starting in {math.ceil(left)}...")
     out.write("\a")
     tally = Tally()
@@ -118,10 +122,16 @@ def watch(
     policy.note_lock(0.0)
     score = settings.presence.min_keypoint_score
     start = clock()
+    last_frame = start
     last = float("-inf")
     while (left := step.seconds - (clock() - start)) > 0:
         frame = next(frames)
-        if frame is None or frame.image is None:
+        if frame is None:
+            if clock() - last_frame > CAMERA_STALL_SECONDS:
+                raise CameraProblem("it stopped sending results partway through.")
+            continue
+        last_frame = clock()
+        if frame.image is None:
             continue
         obs = tracker.update(frame)
         check = None

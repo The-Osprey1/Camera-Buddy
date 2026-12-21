@@ -275,3 +275,82 @@ def test_gestures_while_paused_do_nothing_and_note_nothing(tmp_path):
     assert protocol.MEDIA_PLAY_PAUSE not in sent(helper)
     assert app._display_action[0] == "PAUSED"
     assert [e for e in events(tmp_path) if e["event"] == "gesture"] == []
+
+
+def test_wave_survives_brief_drop_below_shoulder():
+    frames_ = [body() if i % 4 == 2 else p for i, p in enumerate(waving())]
+    assert [g for _, g in play(detector(), frames_)] == ["wave"]
+
+
+def test_single_ghost_wrist_does_not_reset_motion_wave():
+    from test_motion import armless, waving as motion_waving
+
+    d = detector()
+    no_wrists = armless(body())
+    ghost = body(right=(0.75, 0.35))
+    found = []
+    for i, img in enumerate(motion_waving()):
+        person = ghost if i == 6 else no_wrists
+        g = d.update(person, round(i * 0.1, 3), img)
+        if g:
+            found.append(g)
+    assert found == ["wave"]
+
+
+def test_disabled_gesture_shows_no_hold_progress():
+    d = detector(phone=False)
+    for i in range(6):
+        d.update(body(right=(0.58, 0.42)), i * 0.1)
+    assert d.progress(0.5) is None
+
+
+def test_wave_keeps_phone_quiet_during_cooldown():
+    found = play(detector(), waving(1.5) + [body(right=(0.58, 0.42))] * 12)
+    assert [g for _, g in found] == ["wave"]
+
+
+def test_wave_started_reports_early_feedback():
+    d = detector()
+    started = False
+    for i, p in enumerate(waving()):
+        t = round(i * 0.1, 3)
+        if d.update(p, t) == "wave":
+            break
+        if d.wave_started(t):
+            started = True
+    assert started
+
+
+def test_wave_cancels_dim_and_lock_countdown(tmp_path):
+    app, helper, kb = buddy(tmp_path)
+    # Trigger a dim while away, then wave before the lock fires.
+    for f in frames([], 1.0, 3.5):
+        app.handle(f)
+    assert app.policy.dimmed
+    assert protocol.DIM in sent(helper)
+    for f in frames(lambda t: [body(right=(0.75 + 0.1 * math.sin(2 * math.pi * 1.5 * t), 0.35))], 4.5, 1.5):
+        app.handle(f)
+    assert protocol.GESTURE_WAVE in sent(helper)
+    assert protocol.UNDIM in sent(helper)
+    assert not app.policy.dimmed
+    assert kb.would_have_pressed == []
+
+
+def test_wants_images_persists_across_brief_away_flicker(tmp_path):
+    app, _, _ = buddy(tmp_path)
+    assert app.wants_images
+    # One frame with a body, tracker overridden to AWAY -> still wants images.
+    app.tracker.update = lambda f, real=app.tracker.update: replace(real(f), state=State.AWAY)
+    app.handle(Frame(2.0, [body()], 100.0))
+    assert app.wants_images
+    # Once no body is detected at all, stop requesting full images.
+    app.handle(Frame(2.1, [], 100.0))
+    assert not app.wants_images
+
+
+def test_gesture_status_formatter_runs_without_hardware():
+    from desk_presence.__main__ import format_gesture_status
+
+    d = detector()
+    line = format_gesture_status(body(right=(0.7, 0.2)), d, 0.5, fired="wave")
+    assert "wrists=(" in line and "motion=(" in line and "FIRED=wave" in line
