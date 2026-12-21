@@ -36,6 +36,8 @@ And if it does lock by mistake: it's just Windows + L. Type your PIN as usual.
 
 ## Setting up the Pi
 
+**Camera the right way up?** Camera Buddy's ribbon cable only fits with the camera upside down, so the software turns the picture over by default (`camera_rotate = 180`). If your camera is mounted the right way up, set `camera_rotate = 0` in `~/desk-presence/config.toml`. If it's wrong, `desk-check` won't see you sitting and says so.
+
 1. Install Raspberry Pi OS (Bookworm or newer) and connect the AI Camera.
 2. Copy this repository onto the Pi, then from the `pi` folder run:
 

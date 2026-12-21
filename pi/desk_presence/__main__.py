@@ -80,7 +80,7 @@ def run_camera(settings, command, display) -> None:
     # Called only after the display worker starts, including during model upload.
     from .camera import PoseCamera
 
-    camera = PoseCamera(settings.camera_model)
+    camera = PoseCamera(settings.camera_model, rotate=settings.camera_rotate)
     if command == "camera-test":
         from .display import observed
         from .presence import PresenceTracker

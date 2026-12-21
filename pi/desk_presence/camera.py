@@ -19,7 +19,8 @@ MODEL_SIZE_H_W = (480, 640)
 
 
 class PoseCamera:
-    def __init__(self, model_path: str, detection_threshold: float = 0.3):
+    def __init__(self, model_path: str, detection_threshold: float = 0.3, rotate: int = 180):
+        from libcamera import Transform
         from picamera2 import Picamera2
         from picamera2.devices.imx500 import IMX500, NetworkIntrinsics
         from picamera2.devices.imx500.postprocess_highernet import postprocess_higherhrnet
@@ -32,8 +33,11 @@ class PoseCamera:
         intrinsics.update_with_defaults()
         self.picam2 = Picamera2(self.imx500.camera_num)
         # BGR in OpenCV's terms (picamera2 calls it RGB888), at the size the pose results use.
+        # A camera mounted upside down is turned the right way up by the sensor itself, so
+        # the pose model, the face check and the keypoints all see you upright.
         config = self.picam2.create_preview_configuration(
             main={"format": "RGB888", "size": (MODEL_SIZE_H_W[1], MODEL_SIZE_H_W[0])},
+            transform=Transform(hflip=1, vflip=1) if rotate == 180 else Transform(),
             controls={"FrameRate": intrinsics.inference_rate},
             buffer_count=12,
         )

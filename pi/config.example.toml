@@ -8,6 +8,10 @@ practice_mode = true
 
 event_log = "~/desk-presence/events.jsonl"
 
+# 180 if the camera is mounted upside down (Camera Buddy's ribbon cable only fits
+# that way), 0 if it's the right way up. desk-check tells you if it looks wrong.
+camera_rotate = 180
+
 # How long the pause switch (Ctrl+Alt+P on the PC, or the optional button) pauses for.
 pause_seconds = 3600
 
