@@ -62,7 +62,7 @@ FROM_PI = {
 MAX_LINE = 32
 
 
-def parse(line: bytes | str, allowed: set[str]) -> str | None:
+def _decode(line: bytes | str) -> str | None:
     if isinstance(line, bytes):
         if len(line) > MAX_LINE + 2:
             return None
@@ -70,37 +70,27 @@ def parse(line: bytes | str, allowed: set[str]) -> str | None:
             line = line.decode("ascii")
         except UnicodeDecodeError:
             return None
-    message = line.strip()
+    return line.strip()
+
+
+def parse(line: bytes | str, allowed: set[str]) -> str | None:
+    message = _decode(line)
     return message if message in allowed else None
 
 
 def parse_pin(line: bytes | str) -> str | None:
     """The PIN from a "PIN 1234" line, or None if the line isn't one."""
-    if isinstance(line, bytes):
-        if len(line) > MAX_LINE + 2:
-            return None
-        try:
-            line = line.decode("ascii")
-        except UnicodeDecodeError:
-            return None
-    line = line.strip()
-    if not line.startswith(PIN_PREFIX):
+    text = _decode(line)
+    if text is None or not text.startswith(PIN_PREFIX):
         return None
-    pin = line[len(PIN_PREFIX):]
+    pin = text[len(PIN_PREFIX):]
     return pin if PIN_PATTERN.fullmatch(pin) else None
 
 
 def parse_input(line: bytes | str) -> float | None:
     """The seconds from an "INPUT 12" line, or None if the line isn't one."""
-    if isinstance(line, bytes):
-        if len(line) > MAX_LINE + 2:
-            return None
-        try:
-            line = line.decode("ascii")
-        except UnicodeDecodeError:
-            return None
-    line = line.strip()
-    if not line.startswith(INPUT_PREFIX):
+    text = _decode(line)
+    if text is None or not text.startswith(INPUT_PREFIX):
         return None
-    seconds = line[len(INPUT_PREFIX):]
+    seconds = text[len(INPUT_PREFIX):]
     return float(seconds) if INPUT_PATTERN.fullmatch(seconds) else None

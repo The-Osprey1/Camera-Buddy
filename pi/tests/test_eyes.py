@@ -134,6 +134,12 @@ def test_extras_match_the_moment():
     assert choose(seen(action="THUMBS UP", action_until=20), 10).extra == "heart"
 
 
+def test_sleep_without_explicit_extra_still_shifts_eyes_for_zzz():
+    with_extra = draw(Look("sleep", extra="zzz"), 0.0, 0.0, now=0.5)
+    without_extra = draw(Look("sleep"), 0.0, 0.0, now=0.5)
+    assert with_extra.tobytes() == without_extra.tobytes()
+
+
 def test_looks_first_then_reacts():
     eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
     eyes.render(seen(), 10.0)

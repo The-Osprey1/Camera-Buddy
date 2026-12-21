@@ -143,3 +143,13 @@ def test_turning_reports_progress_after_first_swing():
         if m.turning(t):
             saw_turning_before_fire = True
     assert saw_turning_before_fire
+
+
+def test_shrink_matches_float_mean_for_bgr_and_grey():
+    from desk_presence.motion import STEP, shrink
+
+    bgr = rng.integers(0, 256, (120, 160, 3), dtype=np.uint8)
+    expected = bgr[::STEP, ::STEP].mean(axis=2).astype(np.int16)
+    assert np.array_equal(shrink(bgr), expected)
+    grey = bgr[:, :, 0]
+    assert np.array_equal(shrink(grey), grey[::STEP, ::STEP].astype(np.int16))

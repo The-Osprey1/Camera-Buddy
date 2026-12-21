@@ -51,10 +51,12 @@ PAUSE = 0.6
 
 
 def shrink(image: np.ndarray) -> np.ndarray:
-    """A small grey copy of a BGR picture."""
+    """A small grey copy of a BGR picture, using integer math to skip float64."""
     small = image[::STEP, ::STEP]
+    if small.ndim == 3 and small.shape[2] >= 3:
+        return (small[:, :, 0].astype(np.int16) + small[:, :, 1] + small[:, :, 2]) // 3
     if small.ndim == 3:
-        small = small[:, :, :3].mean(axis=2)
+        return small[:, :, :3].mean(axis=2).astype(np.int16)
     return small.astype(np.int16)
 
 

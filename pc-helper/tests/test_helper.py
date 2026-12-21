@@ -536,3 +536,35 @@ def test_every_sound_is_short_distinct_and_used():
             assert (w.getnchannels(), w.getsampwidth()) == (1, 2)
         shapes.add(tuple(desk_helper.SOUNDS[name][1]))
     assert len(shapes) == len(desk_helper.SOUNDS)
+
+
+def test_play_pause_waits_for_known_unlocked_state(monkeypatch):
+    pc = FakePC(monkeypatch)
+    pressed = []
+    monkeypatch.setattr(desk_helper, "press_play_pause", lambda: pressed.append(1))
+    helper = desk_helper.Helper(None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer())
+    # Before first check_pc(), lock state is unknown (None): must not press media key.
+    helper.on_message("MEDIA PLAY_PAUSE")
+    assert pressed == []
+    helper.check_pc()
+    helper.on_message("MEDIA PLAY_PAUSE")
+    assert pressed == [1]
+
+
+def test_run_flushes_pending_lock_grading_on_stop(tmp_path, monkeypatch):
+    history = tmp_path / "history.jsonl"
+    stop = threading.Event()
+    stop.set()
+    monkeypatch.setattr(desk_helper, "watch_hotkey", lambda _fn: None)
+    helper = desk_helper.Helper(None, stop=stop, clock=lambda: 100.0, history=history)
+    helper.grading = {"at": 99.0, "practice": True, "input_age": 12.0, "dimmed": False, "wrong": False}
+    helper.run()
+    entries = desk_helper.read_history(history)
+    assert len(entries) == 1 and entries[0]["kind"] == "lock" and entries[0]["when"] == 99.0
+
+
+def test_read_history_tolerates_invalid_utf8(tmp_path):
+    history = tmp_path / "history.jsonl"
+    history.write_bytes(b'\xff\xfe{"at": 1, "kind": "bad"}\n{"at": 2, "kind": "held"}\n')
+    entries = desk_helper.read_history(history)
+    assert entries == [{"at": 2, "kind": "held"}]
