@@ -21,6 +21,10 @@ FROM_PC = {LOCKED, LOCK_SCREEN, UNLOCKED, PAUSE}
 # the lock status. Whole seconds, capped at 999999.
 INPUT_PREFIX = "INPUT "
 INPUT_PATTERN = re.compile(r"[0-9]{1,6}")
+# "TIME 20261221 135302": the PC's local date and time, sent every minute. The Pi has no
+# network and no clock battery, so its habit history takes the date from this.
+TIME_PREFIX = "TIME "
+TIME_PATTERN = re.compile(r"(\d{4})(\d{2})(\d{2}) (\d{2})(\d{2})(\d{2})")
 # "PIN 1234": your Windows PIN, typed into the helper's prompt. The Pi keeps it in memory only.
 PIN_PREFIX = "PIN "
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
@@ -46,6 +50,12 @@ LOCK_HELD = "LOCK_HELD TYPING"
 # Gestures: you waved (Buddy waves back), and a hand at your ear (play or pause music).
 GESTURE_WAVE = "GESTURE WAVE"
 MEDIA_PLAY_PAUSE = "MEDIA PLAY_PAUSE"
+# Habits: at the desk too long without a break, and slouched or leaning for a while.
+BREAK_DUE = "BREAK_DUE"
+SIT_UP = "SIT_UP"
+# "DAY 20261221 192 4 82 52": today's totals (minutes at the desk, breaks, upright percent
+# or "-", longest stretch in minutes), every few minutes, for the helper's daily summaries.
+DAY_PATTERN = re.compile(r"DAY \d{8} \d{1,4} \d{1,3} (\d{1,3}|-) \d{1,4}")
 # What the camera sees (by presence.State value), for the helper's log.
 CAMERA = {
     "seated": "CAMERA SEATED",
@@ -56,8 +66,13 @@ CAMERA = {
 FROM_PI = {
     PAUSED, RESUMED, WARN_SECOND_PERSON, LOCKING, WOULD_LOCK,
     UNLOCKING, WOULD_UNLOCK, UNLOCK_FAILED, FACE_REFUSED, NOT_RECOGNIZED, NEED_PIN, PIN_OK,
-    DIM, UNDIM, LOCK_HELD, GESTURE_WAVE, MEDIA_PLAY_PAUSE, *CAMERA.values(),
+    DIM, UNDIM, LOCK_HELD, GESTURE_WAVE, MEDIA_PLAY_PAUSE, BREAK_DUE, SIT_UP, *CAMERA.values(),
 }
+
+
+def sendable(message: str) -> bool:
+    """A fixed Pi -> PC message, or a well-formed DAY line."""
+    return message in FROM_PI or (len(message) <= MAX_LINE and DAY_PATTERN.fullmatch(message) is not None)
 
 MAX_LINE = 32
 
@@ -94,3 +109,19 @@ def parse_input(line: bytes | str) -> float | None:
         return None
     seconds = text[len(INPUT_PREFIX):]
     return float(seconds) if INPUT_PATTERN.fullmatch(seconds) else None
+
+
+def parse_time(line: bytes | str):
+    """The PC's local time from a "TIME 20261221 135302" line, as a datetime, or None."""
+    from datetime import datetime
+
+    text = _decode(line)
+    if text is None or not text.startswith(TIME_PREFIX):
+        return None
+    match = TIME_PATTERN.fullmatch(text[len(TIME_PREFIX):])
+    if match is None:
+        return None
+    try:
+        return datetime(*(int(g) for g in match.groups()))
+    except ValueError:
+        return None

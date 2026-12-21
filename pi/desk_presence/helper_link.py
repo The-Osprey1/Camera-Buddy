@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Callable
 
 from . import protocol
@@ -35,6 +36,7 @@ class HelperLink:
         self._heard_at: float | None = None
         self._input_age: float | None = None
         self._input_at: float | None = None
+        self._pc_time: tuple[datetime, float] | None = None
         self._port = None
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
@@ -68,7 +70,22 @@ class HelperLink:
         with self._lock:
             return None if self._heard_at is None else self.clock() - self._heard_at
 
+    def local_time(self) -> datetime | None:
+        """The PC's local date and time now, or None if the helper hasn't said yet. Counted
+        on from the last TIME message with the Pi's steady clock, so it stays right while
+        the helper is away."""
+        with self._lock:
+            if self._pc_time is None:
+                return None
+            told, at = self._pc_time
+            return told + timedelta(seconds=self.clock() - at)
+
     def handle(self, line: bytes | str) -> None:
+        told = protocol.parse_time(line)
+        if told is not None:
+            with self._lock:
+                self._pc_time = (told, self.clock())
+            return
         pin = protocol.parse_pin(line)
         if pin is not None:
             if self.on_pin is not None:
@@ -90,7 +107,7 @@ class HelperLink:
             self._heard_at = self.clock()
 
     def send(self, message: str) -> None:
-        assert message in protocol.FROM_PI
+        assert protocol.sendable(message)
         with self._write_lock:
             port = self._port
             if port is None:

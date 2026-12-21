@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log|habits`."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ def main() -> None:
         help="auto (the default) enrolls you if you aren't yet, then tests",
     )
     sub.add_parser("log", help="summarize the event log")
+    habits = sub.add_parser("habits", help="your desk time, breaks and posture, day by day")
+    habits.add_argument("days", nargs="?", type=int, default=7, help="how many days (7 if not given)")
     args = parser.parse_args()
 
     # The check talks to you on screen, so it keeps the camera's own messages quiet.
@@ -37,6 +39,12 @@ def main() -> None:
 
     if args.command == "log":
         print(events.summarize(settings.event_log))
+        return
+
+    if args.command == "habits":
+        from .habits import report
+
+        print(report(settings.habits, max(1, args.days)))
         return
 
     if args.command == "oled-test":

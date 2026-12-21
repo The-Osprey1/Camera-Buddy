@@ -107,7 +107,7 @@ motion_wave = true
 # which works where the camera can't see your wrists. Install it once with
 #   sudo /opt/desk-presence/setup/get-hands.sh
 # (desk-check and updates do it for you). Hand signs, each held a moment:
-#   Thumbs up, 1 second: Buddy is pleased. Does nothing else.
+#   Thumbs up, 1 second: Buddy is pleased, and shows your day so far.
 #   Open palm held still, 1.5 seconds (a "stop" sign): pause or resume.
 #   Index finger pointing up, still, 2 seconds: lock the PC now (like the raised arm).
 #   Peace sign, 1 second: music Play/Pause (like the hand at your ear).
@@ -126,3 +126,34 @@ thumbs_up = true
 palm = true
 point = true
 victory = true
+
+[habits]
+# Memory and habits: Buddy keeps a running history of your desk time, breaks and posture
+# (numbers only, one small file a day; never a picture) and shows daily summaries:
+# yesterday's when you first sit down each day, today's so far when you come back from a
+# break or give a thumbs up. See it all with
+#   cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml habits
+# The date comes from the PC helper (the Pi has no clock battery).
+enabled = true
+folder = "~/desk-presence/habits"
+keep_days = 90
+# The day starts at 4 AM, so a late night counts with the evening before.
+day_starts_hour = 4
+# Away at least this many minutes is a break; a quicker trip doesn't end your stretch.
+break_minutes = 3.0
+# After this long at the desk without a break, Buddy says it's time for one (0 = never),
+# then again every remind_again_minutes.
+remind_after_minutes = 50.0
+remind_again_minutes = 15.0
+# Posture while you sit, against your own upright (learned as you sit).
+posture = true
+# Slouched: head this share lower above your shoulders than your upright (0.2 = 20%).
+slouch_drop = 0.2
+# Leaning: shoulders tilted this many degrees or more.
+lean_degrees = 12.0
+# Slouched or leaning this many seconds: a nudge to sit up (0 = never), at most every
+# posture_nudge_again_minutes.
+posture_nudge_seconds = 120.0
+posture_nudge_again_minutes = 10.0
+# Seconds a daily summary stays on the screen.
+summary_seconds = 8.0
