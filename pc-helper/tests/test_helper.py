@@ -552,9 +552,12 @@ def test_play_pause_waits_for_known_unlocked_state(monkeypatch):
 
 
 def test_run_flushes_pending_lock_grading_on_stop(tmp_path, monkeypatch):
+    import types
+
     history = tmp_path / "history.jsonl"
     stop = threading.Event()
     stop.set()
+    monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(SerialException=Exception))
     monkeypatch.setattr(desk_helper, "watch_hotkey", lambda _fn: None)
     helper = desk_helper.Helper(None, stop=stop, clock=lambda: 100.0, history=history)
     helper.grading = {"at": 99.0, "practice": True, "input_age": 12.0, "dimmed": False, "wrong": False}
