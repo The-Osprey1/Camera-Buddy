@@ -154,7 +154,7 @@ def _apply(target, values: dict, where: str) -> None:
         if isinstance(value, dict):
             _apply(current, value, f"{where}{key}.")
         else:
-            if isinstance(current, float) and isinstance(value, int):
+            if isinstance(current, float) and isinstance(value, int) and not isinstance(value, bool):
                 value = float(value)
             if type(value) is not type(current):
                 raise ValueError(

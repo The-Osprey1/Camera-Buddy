@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import logging
+import threading
 import time
 from dataclasses import replace
 from typing import Iterable
@@ -74,7 +75,10 @@ class DeskPresence:
         self.async_faces = async_faces
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1) if async_faces else None
         self._pending_future: concurrent.futures.Future | None = None
+        self._pending_gen = 0
+        self._face_generation = 0
         self.display = display
+        self._display_lock = threading.Lock()
         self._display_snapshot: Snapshot | None = None
         self._display_action = ("", 0.0)
         self._face_result = ("", 0.0)
@@ -117,15 +121,18 @@ class DeskPresence:
 
     def toggle_pause(self) -> None:
         paused = self.pause.toggle(self.clock())
+        until = self.pause.until
         if paused:
+            self._face_generation += 1
             minutes = round(self.settings.pause_seconds / 60)
             self.events.write("paused", minutes=minutes)
             self.helper.send(protocol.PAUSED)
         else:
             self.events.write("resumed")
             self.helper.send(protocol.RESUMED)
-        if self._display_snapshot is not None:
-            self._publish_display(replace(self._display_snapshot, pause_until=self.pause.until))
+        with self._display_lock:
+            if self._display_snapshot is not None:
+                self._publish_display_locked(replace(self._display_snapshot, pause_until=until))
 
     def handle(self, frame: Frame) -> None:
         obs = self.tracker.update(frame)
@@ -175,7 +182,6 @@ class DeskPresence:
             self._display_action = ("WOULD LOCK", now + RESULT_SECONDS)
             self.events.write("would_lock", reason=reason, pc_locked=pc_locked)
             self.helper.send(protocol.WOULD_LOCK)
-            self.typed_at = self.clock()
             self.keyboard.lock_pc()
             if face_unlock:
                 self.unlock.note_lock(now)
@@ -261,28 +267,34 @@ class DeskPresence:
     def handle_unlock(self, frame: Frame, obs: Observation, paused: bool) -> None:
         status = self.helper.status
         check = None
+        want_faces = not paused and self.unlock.wants_faces(obs, status)
         if self._executor is not None:
+            if not want_faces:
+                self._face_generation += 1
             if self._pending_future is not None and self._pending_future.done():
-                try:
-                    check, _ = self._pending_future.result()
-                except Exception as e:
-                    self._face_hint = ("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
-                    if not self.face_error_logged:
-                        log.exception("Face check failed: %s", e)
-                        self.face_error_logged = True
+                future, gen = self._pending_future, self._pending_gen
                 self._pending_future = None
+                if gen == self._face_generation and want_faces:
+                    try:
+                        check, _ = future.result()
+                    except Exception as e:
+                        self._face_hint = ("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
+                        if not self.face_error_logged:
+                            log.exception("Face check failed: %s", e)
+                            self.face_error_logged = True
 
             if (
                 self._pending_future is None
                 and frame.image is not None
                 and frame.time - self.last_look >= LOOK_EVERY
-                and self.unlock.wants_faces(obs, status)
+                and want_faces
             ):
                 self.last_look = frame.time
                 bodies = self.tracker.bodies(frame)
                 if bodies:
                     score = self.settings.presence.min_keypoint_score
                     img = frame.image.copy()
+                    self._pending_gen = self._face_generation
                     self._pending_future = self._executor.submit(
                         faces.look, self.face_engine, img, bodies[0], score, self.faceprint
                     )
@@ -290,7 +302,7 @@ class DeskPresence:
             if (
                 frame.image is not None
                 and frame.time - self.last_look >= LOOK_EVERY
-                and self.unlock.wants_faces(obs, status)
+                and want_faces
             ):
                 self.last_look = frame.time
                 bodies = self.tracker.bodies(frame)
@@ -351,11 +363,12 @@ class DeskPresence:
         if pin is None:
             return
         self.helper.send(protocol.UNLOCKING)
-        if self._display_snapshot is not None:
-            self._publish_display(replace(
-                self._display_snapshot, face="UNLOCKING", action="UNLOCKING",
-                action_until=self.clock() + 12.0, face_result="", face_until=0.0,
-            ))
+        with self._display_lock:
+            if self._display_snapshot is not None:
+                self._publish_display_locked(replace(
+                    self._display_snapshot, face="UNLOCKING", action="UNLOCKING",
+                    action_until=self.clock() + 12.0, face_result="", face_until=0.0,
+                ))
         self.typed_at = self.clock()
         try:
             result = type_pin(self.keyboard, lambda: self.helper.status, pin, self.sleep, self.clock)
@@ -382,7 +395,7 @@ class DeskPresence:
             self.events.write("unlock_failed", reason="still locked after typing the PIN", **details)
             self.helper.send(protocol.UNLOCK_FAILED)
 
-    def _publish_display(self, snapshot: Snapshot) -> None:
+    def _publish_display_locked(self, snapshot: Snapshot) -> None:
         self._display_snapshot = snapshot
         if self.display is not None:
             try:
@@ -391,6 +404,10 @@ class DeskPresence:
                 # Even a broken display adapter must not interfere with policy.
                 log.exception("OLED status publishing failed; disabling the display")
                 self.display = None
+
+    def _publish_display(self, snapshot: Snapshot) -> None:
+        with self._display_lock:
+            self._publish_display_locked(snapshot)
 
     def face_status(self, obs: Observation, paused: bool) -> str:
         """Read policy progress without changing its decisions or retaining images."""

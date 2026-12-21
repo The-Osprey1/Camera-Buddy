@@ -167,7 +167,7 @@ service with `sudo systemctl restart desk-presence`:
 enabled = true
 i2c_bus = 1
 address = 0x3c # Set 0x3d if that is your module's address.
-rotate = 0    # Set 180 for upside-down mounting.
+rotate = 180  # Camera Buddy's screen sits upside down; set 0 if yours reads upside down.
 ```
 
 Set `enabled = false` to disable display access. This does not disable the Pi's

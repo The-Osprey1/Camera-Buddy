@@ -7,7 +7,7 @@ Defaults in `pi/config.example.toml` keep Camera Buddy safe out of the box: `pra
 ## 1. Pre-flight gates (before cutting V1)
 
 - [ ] **Hardware ready:** USB-C power and data splitter wired (5V/3A supply into power, data line into PC). Do not rely on a power-only cable.
-- [ ] **Open PRs resolved:** PR #17 (`hand-tracking`), PR #18 (`code-cleanup-and-optimizations`), and any follow-up fixes queued after PR #17 are reviewed and merged by the owner into `main` with green CI.
+- [ ] **Open PRs resolved:** PRs #17 (`hand-tracking`), #18 (`code-cleanup-and-optimizations`), and #19 (`setup-tests-and-v1-runbook`) are merged; confirm any post-merge follow-up PR is merged into `main` with green CI.
 - [ ] **Local tests clean:**
   ```sh
   python -m pytest -q pi/tests pc-helper/tests
@@ -62,7 +62,7 @@ Run the guided checks first (`desk-check` and `desk-face` stop `desk-presence`, 
    sudo systemctl start desk-presence
    ```
    Check waving (`HELLO` + `curious` eye hint), both hands up (pause/resume), hand at ear (Play/Pause), and one arm straight up (would lock).
-4. **Hand tracking (once PR #17 is merged):**
+4. **Hand tracking:**
    ```sh
    sudo /opt/desk-presence/setup/get-hands.sh
    sudo systemctl stop desk-presence
