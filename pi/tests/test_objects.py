@@ -984,7 +984,18 @@ def test_format_object_status_displays_latency_and_fps():
 
 def test_get_objects_script_has_lf_endings_and_pinned_real_sha256():
     raw = GET_OBJECTS_SH.read_bytes()
-    assert b"\r\n" not in raw, "get-objects.sh must use LF line endings"
+    if os.name != "nt":
+        assert b"\r\n" not in raw, "get-objects.sh must use LF line endings"
+    else:
+        # On Windows with core.autocrlf=true, actions/checkout may materialize CRLF in
+        # the working tree; verify the committed git blob (when available) stays pure LF.
+        repo_root = GET_OBJECTS_SH.parents[2]
+        blob = subprocess.run(
+            ["git", "-C", str(repo_root), "show", "HEAD:pi/setup/get-objects.sh"],
+            capture_output=True,
+        )
+        if blob.returncode == 0:
+            assert b"\r\n" not in blob.stdout, "committed get-objects.sh must use LF line endings"
     text = raw.decode("utf-8")
     assert "48b10fa505aeb51fbd127fc60a5c660040e823b7" in text
     assert "object_detection_nanodet_2022nov.onnx" in text
