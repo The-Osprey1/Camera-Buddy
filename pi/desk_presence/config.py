@@ -76,6 +76,9 @@ class Settings:
     helper_device: str = "/dev/ttyGS0"
     event_log: str = "~/desk-presence/events.jsonl"
     camera_model: str = "/usr/share/imx500-models/imx500_network_higherhrnet_coco.rpk"
+    # 180 for a camera mounted upside down (as in Camera Buddy, where the ribbon cable
+    # only fits that way), 0 for one mounted the right way up.
+    camera_rotate: int = 180
     # How long the pause switch pauses for.
     pause_seconds: float = 3600.0
     # Raspberry Pi pin number (BCM numbering) for an optional pause button. 0 means no button.
@@ -113,6 +116,8 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("second_person.action must be 'warn', 'lock' or 'off'")
     if settings.unlock.mode not in ("practice", "on", "off"):
         raise ValueError("unlock.mode must be 'practice', 'on' or 'off'")
+    if settings.camera_rotate not in (0, 180):
+        raise ValueError("camera_rotate must be 0 or 180 degrees")
     if settings.display.i2c_bus < 0:
         raise ValueError("display.i2c_bus must be nonnegative")
     if settings.display.address not in (0x3C, 0x3D):

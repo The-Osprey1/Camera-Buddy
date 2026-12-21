@@ -58,6 +58,16 @@ def test_config_loads_and_rejects_typos(tmp_path):
         config.load(f)
 
 
+def test_camera_rotation_defaults_to_upside_down(tmp_path):
+    assert config.Settings().camera_rotate == 180
+    f = tmp_path / "c.toml"
+    f.write_text("camera_rotate = 0\n")
+    assert config.load(f).camera_rotate == 0
+    f.write_text("camera_rotate = 90\n")
+    with pytest.raises(ValueError):
+        config.load(f)
+
+
 def test_example_config_is_valid():
     from pathlib import Path
 

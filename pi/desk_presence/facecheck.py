@@ -15,6 +15,7 @@ Enrolling keeps 128 numbers per look at you in ~/desk-presence/face.npz, never a
 
 from __future__ import annotations
 
+import functools
 import math
 import statistics
 import sys
@@ -309,6 +310,8 @@ def main(
     results: list[Result] = []
     try:
         out.write("Starting the camera. The first start after switching on can take a minute...\n")
+        if camera is CameraFeed:
+            camera = functools.partial(CameraFeed, rotate=settings.camera_rotate)
         frames = camera(settings.camera_model, images=True).frames()
         start = clock()
         while next(frames) is None:

@@ -9,6 +9,7 @@ PROBLEM for each part, with what to change, and saves the results in
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import queue
@@ -110,7 +111,7 @@ class CameraFeed:
     """Starts the camera and reads its results in the background, so the check can
     keep counting down, and can tell when the camera stops."""
 
-    def __init__(self, model_path: str, images: bool = False):
+    def __init__(self, model_path: str, images: bool = False, rotate: int = 180):
         # libcamera's progress messages would bury the instructions.
         os.environ.setdefault("LIBCAMERA_LOG_LEVELS", "*:ERROR")
         try:
@@ -123,13 +124,13 @@ class CameraFeed:
             raise CameraProblem("the Pi can't find the camera. " + RESEAT_CABLE)
         self._results: queue.Queue[Frame] = queue.Queue()
         self._error: Exception | None = None
-        threading.Thread(target=self._run, args=(model_path, images), daemon=True).start()
+        threading.Thread(target=self._run, args=(model_path, images, rotate), daemon=True).start()
 
-    def _run(self, model_path: str, images: bool) -> None:
+    def _run(self, model_path: str, images: bool, rotate: int) -> None:
         try:
             from .camera import PoseCamera
 
-            for frame in PoseCamera(model_path).frames(wants_images=lambda: images):
+            for frame in PoseCamera(model_path, rotate=rotate).frames(wants_images=lambda: images):
                 self._results.put(frame)
         except Exception as e:
             self._error = e
@@ -310,7 +311,9 @@ def judge_sitting(samples: list[Sample], settings: Settings) -> Result:
     seen = share(samples, State.SEATED, State.STOOD_UP)
     hint = aim_hint(samples)
     if seen < 0.6 or lock_after(samples, settings) is not None:
-        return Result(PROBLEM, name, f"it only saw you {percent(seen)} of the time. {hint or 'Point the camera at your chair.'}")
+        return Result(PROBLEM, name, f"it only saw you {percent(seen)} of the time. {hint or 'Point the camera at your chair.'} "
+                      f"If the camera sees you upside down, set camera_rotate = {180 - settings.camera_rotate} "
+                      "in ~/desk-presence/config.toml.")
     if seen < 0.9:
         return Result(WARNING, name, f"it saw you {percent(seen)} of the time. {hint or 'Point the camera straight at your chair.'}")
     return Result(OK, name, f"it saw you {percent(seen)} of the time. {hint}".strip())
@@ -525,6 +528,8 @@ def main(
     seen: dict[str, list[Sample]] = {}
     try:
         out.write("Starting the camera. The first start after switching on can take a minute...\n")
+        if camera is CameraFeed:
+            camera = functools.partial(CameraFeed, rotate=settings.camera_rotate)
         frames = camera(settings.camera_model).frames()
         start = clock()
         while next(frames) is None:
