@@ -47,6 +47,14 @@ def test_save_faceprint_cleans_up_temp_file_on_write_error(tmp_path, monkeypatch
     assert not path.with_suffix(".tmp.npz").exists()
 
 
+def test_load_faceprint_returns_none_for_damaged_file(tmp_path):
+    bad = tmp_path / "face.npz"
+    bad.write_bytes(b"not a zip file")
+    assert faces.load_faceprint(bad) is None
+    np.savez(bad, vectors=np.ones((2, 128), dtype=np.float32), widths=np.ones((1,), dtype=np.float32))
+    assert faces.load_faceprint(bad) is None
+
+
 def test_face_must_sit_on_the_body():
     body = person()  # nose at (0.5, 0.4), shoulders 0.3 apart
     assert faces.fits_body(face_box(), body, 0.3, None)

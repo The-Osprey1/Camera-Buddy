@@ -14,14 +14,18 @@ Enrolling keeps only those numbers in ~/desk-presence/face.npz, never a picture.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from .pose import LEFT_EAR, LEFT_EYE, LEFT_SHOULDER, NOSE, RIGHT_EAR, RIGHT_EYE, RIGHT_SHOULDER, Person
+
+log = logging.getLogger(__name__)
 
 # The files setup/get-models.sh downloads (and checks) into the models folder.
 DETECTOR = "face_detection_yunet_2023mar.onnx"
@@ -150,9 +154,14 @@ def load_faceprint(path: str | Path) -> Faceprint | None:
     p = Path(path).expanduser()
     if not p.exists():
         return None
-    with np.load(p, allow_pickle=False) as data:
-        vectors, widths = data["vectors"], data["widths"]
-    if len(vectors) == 0:
+    try:
+        with np.load(p, allow_pickle=False) as data:
+            vectors, widths = data["vectors"], data["widths"]
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+        log.warning("Could not read enrolled face at %s (%s); run desk-face to re-enroll", p, e)
+        return None
+    if vectors.ndim != 2 or widths.ndim != 1 or len(vectors) == 0 or len(vectors) != len(widths):
+        log.warning("Enrolled face at %s looks damaged; run desk-face to re-enroll", p)
         return None
     return Faceprint(np.stack([normalized(v) for v in vectors]), widths)
 
