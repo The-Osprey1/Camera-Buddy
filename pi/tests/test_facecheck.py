@@ -211,6 +211,14 @@ def test_model_mismatch_reports_re_enroll_cleanly(tmp_path):
     code, text = run(s, "test", eng128)
     assert code == 1 and "desk-face enroll" in text
 
+    # Plain `desk-face` (action="auto") must also fail fast without opening the camera.
+    def no_camera(*_a, **_k):
+        raise AssertionError("auto with mismatched faceprint must not open the camera")
+
+    out = io.StringIO()
+    code_auto = facecheck.main(s, "auto", out, no_camera, lambda _: eng128)
+    assert code_auto == 1 and "desk-face enroll" in out.getvalue()
+
 
 def test_bench_runs_offline_without_camera(tmp_path):
     s = settings(tmp_path)

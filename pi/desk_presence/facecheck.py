@@ -472,7 +472,7 @@ def main(
     engine_dim = getattr(engine, "embedding_dim", None)
     engine_model = getattr(engine, "model_name", None)
     if faceprint is not None and engine_dim is not None and faceprint.embedding_dim != engine_dim:
-        if action in ("test", "photo-test", "add"):
+        if action in ("auto", "test", "photo-test", "add"):
             out.write(
                 report(
                     [

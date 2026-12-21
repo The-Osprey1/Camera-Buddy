@@ -91,9 +91,21 @@ def _fake_tools(bin_dir: Path, log_file: Path, *, uid: int = 0, bad_model: str =
 
 
 def test_face_shell_scripts_use_lf_and_pinned_hashes():
+    repo_root = Path(__file__).resolve().parents[2]
     for script in (GET_FACE_MODELS_SH, DESK_FACE):
-        raw = script.read_bytes()
-        assert b"\r" not in raw, f"{script.name} contains CRLF"
+        if os.name != "nt":
+            raw = script.read_bytes()
+            assert b"\r" not in raw, f"{script.name} contains CRLF"
+        else:
+            # Windows CI (actions/checkout with core.autocrlf=true) checks out LF blobs
+            # as CRLF in the working tree; verify the committed/indexed git blob is LF.
+            rel = script.relative_to(repo_root).as_posix()
+            res = subprocess.run(
+                ["git", "-C", str(repo_root), "show", f"HEAD:{rel}"],
+                capture_output=True,
+            )
+            if res.returncode == 0:
+                assert b"\r" not in res.stdout, f"git blob HEAD:{rel} contains CRLF"
 
     text = GET_FACE_MODELS_SH.read_text(encoding="utf-8")
     # Confirm every model entry has a 64-hex SHA-256 and pinned 40-hex commit URLs.
@@ -104,9 +116,12 @@ def test_face_shell_scripts_use_lf_and_pinned_hashes():
 
 
 @pytest.mark.skipif(BASH is None, reason="needs bash")
-def test_face_shell_scripts_pass_bash_syntax_check():
+def test_face_shell_scripts_pass_bash_syntax_check(tmp_path):
     for script in (GET_FACE_MODELS_SH, DESK_FACE):
-        res = subprocess.run([BASH, "-n", str(script)], capture_output=True, text=True)
+        # Strip CR if Windows autocrlf checked out CRLF so bash -n tests the script's syntax reliably.
+        clean = tmp_path / script.name
+        clean.write_bytes(script.read_bytes().replace(b"\r\n", b"\n"))
+        res = subprocess.run([BASH, "-n", str(clean)], capture_output=True, text=True)
         assert res.returncode == 0, res.stderr
 
 
