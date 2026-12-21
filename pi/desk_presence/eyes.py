@@ -80,8 +80,9 @@ def choose(s, now: float, mirror: bool = False) -> Look:
         return Look("calm", you, caption=line)
     if action == "RESUMED":
         return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
-    if s.holding in HOLDING and not paused or s.holding == "hands_up":
-        return Look("focused", you, caption=HOLDING[s.holding], progress=s.hold)
+    if s.holding == "hands_up" or (s.holding in HOLDING and not paused):
+        caption = "HOLD TO RESUME" if s.holding == "hands_up" and paused else HOLDING[s.holding]
+        return Look("focused", you, caption=caption, progress=s.hold)
     if paused:
         return Look("happy", caption=f"PAUSED {math.ceil((s.pause_until - now) / 60)} MIN")
     if action == "PLAY/PAUSE":

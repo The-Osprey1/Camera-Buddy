@@ -265,3 +265,13 @@ def test_no_gestures_in_the_dark(tmp_path):
         f.lux = 0.5
         app.handle(f)
     assert protocol.MEDIA_PLAY_PAUSE not in sent(helper)
+
+
+def test_gestures_while_paused_do_nothing_and_note_nothing(tmp_path):
+    app, helper, kb = buddy(tmp_path)
+    app.toggle_pause()
+    for f in frames([body(right=(0.58, 0.42))], 1.0, 1.5):
+        app.handle(f)
+    assert protocol.MEDIA_PLAY_PAUSE not in sent(helper)
+    assert app._display_action[0] == "PAUSED"
+    assert [e for e in events(tmp_path) if e["event"] == "gesture"] == []

@@ -198,16 +198,17 @@ class DeskPresence:
         gesture = self.gestures.update(person, frame.time)
         if gesture is None:
             return
-        self.events.write("gesture", name=gesture)
         now = frame.time
+        if paused and gesture not in ("wave", "hands_up"):
+            self._display_action = ("PAUSED", now + RESULT_SECONDS)
+            return  # nothing happened, so nothing to note down
+        self.events.write("gesture", name=gesture)
         if gesture == "wave":
             self._display_action = ("HELLO", now + HELLO_SECONDS)
             self.helper.send(protocol.GESTURE_WAVE)
         elif gesture == "hands_up":
             self.toggle_pause()
             self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
-        elif paused:
-            self._display_action = ("PAUSED", now + RESULT_SECONDS)
         elif gesture == "phone":
             self._display_action = ("PLAY/PAUSE", now + RESULT_SECONDS)
             self.helper.send(protocol.MEDIA_PLAY_PAUSE)
