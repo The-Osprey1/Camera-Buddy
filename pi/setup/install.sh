@@ -103,6 +103,16 @@ systemctl daemon-reload
 systemctl enable desk-presence-gadget.service desk-presence.service
 # If it's already running, switch it over to the new copy.
 systemctl try-restart desk-presence.service
+# Advisory checks only: flag broken unit edits or a failed service without failing the install.
+if command -v systemd-analyze >/dev/null 2>&1; then
+    systemd-analyze verify /etc/systemd/system/desk-presence.service /etc/systemd/system/desk-presence-gadget.service ||
+        echo "Warning: systemd-analyze reported issues with the service files (see above)."
+fi
+for unit in desk-presence-gadget.service desk-presence.service; do
+    if systemctl is-failed --quiet "$unit" 2>/dev/null; then
+        echo "Warning: $unit is in a failed state. Check: journalctl -u $unit -b"
+    fi
+done
 # Reconnect the USB link now if it isn't up (does nothing to a working link).
 if [ -d /sys/class/udc ] && [ -n "$(ls /sys/class/udc 2>/dev/null)" ]; then
     /opt/desk-presence/setup/usb-gadget.sh >/dev/null 2>&1 || true
