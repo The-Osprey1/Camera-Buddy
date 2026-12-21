@@ -84,8 +84,21 @@ See the [wiring diagram and pin-by-pin guide](docs/wiring.md) and the
 Camera-Buddy supports a **0.96-inch, 128x64 SSD1306 OLED with four I2C pins**.
 Mount it just beneath the camera, facing you, without covering the lens or putting
 strain on the camera ribbon. Keep the back of the display insulated from exposed
-contacts. This is a monochrome text status screen; it does not show or store camera
-pictures, faceprints, or your Windows PIN.
+contacts. It shows animated eyes, or a text status screen; it does not show or store
+camera pictures, faceprints, or your Windows PIN.
+
+### The eyes
+
+![Buddy's eyes: looking at you, worried during the lock countdown, curious while you type, asleep while the PC is locked, happy when it recognizes you, surprised by someone behind you](docs/oled-eyes.png)
+
+By default (`style = "eyes"` under `[display]`) the screen shows a pair of eyes. They look
+at you while you sit and up at you when you stand, glance about when nobody's there, turn
+worried toward the door during the lock countdown, and sleep while the PC is locked. They
+blink every few seconds. A caption under them says what's happening when it matters: the
+countdown, a lock held because you're typing, someone behind you, a face-unlock result or a
+problem (on a lit bar). Starting up, camera problems and `desk-check` still use the text
+screen. If the eyes look away from you rather than at you, set `eyes_mirror = true`. For
+the text status screen all the time, set `style = "status"`.
 
 Switch the Pi off before wiring. Check the module's specifications confirm **3.3 V
 power support**. Connect by the labels printed on the module: different boards put
