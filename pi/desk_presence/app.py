@@ -17,6 +17,7 @@ from .eyes import HELLO_SECONDS
 from .gestures import GestureDetector
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
+from .media_hid import MediaController, MediaHid
 from .pause import PauseSwitch
 from .policy import LockPolicy
 from .pose import Frame, merged, same_person
@@ -51,6 +52,7 @@ class DeskPresence:
         async_faces: bool = False,
         display=None,
         hands=None,
+        media: MediaHid | None = None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -88,6 +90,9 @@ class DeskPresence:
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
         self._hand_note = ""
         self.last_had_body = False
+        media_practice = settings.practice_mode or settings.media.practice_mode
+        self.media_hid = media if media is not None else MediaHid(settings.media.device, practice_mode=media_practice)
+        self.media = MediaController(settings.media, self.media_hid, global_practice_mode=settings.practice_mode)
 
     @property
     def wants_images(self) -> bool:
@@ -164,7 +169,18 @@ class DeskPresence:
                 self.events.write("second_person", reason=decision.reason)
                 self.helper.send(protocol.WARN_SECOND_PERSON)
             elif decision.action == "lock":
+                if obs.state is State.AWAY and self.media.on_leave(frame.time, decision.reason, self.events):
+                    self.typed_at = self.clock()
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
+
+        confirmed_seated = (
+            self.policy.armed
+            and obs.state is State.SEATED
+            and not paused
+            and pc_locked is not True
+        )
+        if self.media.on_return(confirmed_seated, self.events):
+            self.typed_at = self.clock()
 
         self.handle_gesture(frame, obs, paused, pc_locked)
 
@@ -244,7 +260,8 @@ class DeskPresence:
             self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
         elif gesture in ("phone", "victory"):
             self._display_action = ("PLAY/PAUSE", now + RESULT_SECONDS)
-            self.helper.send(protocol.MEDIA_PLAY_PAUSE)
+            if self.media.gesture_play_pause(self.helper, self.events):
+                self.typed_at = self.clock()
         elif gesture in ("lock", "point"):
             if pc_locked is True:
                 return
