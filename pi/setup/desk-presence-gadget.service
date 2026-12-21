@@ -1,15 +1,30 @@
 [Unit]
 Description=Desk presence: USB keyboard and helper link
 After=systemd-modules-load.service sys-kernel-config.mount
+Wants=sys-kernel-config.mount
+Before=desk-presence.service
 # Keep trying if the USB-C controller is slow to appear after a power cut.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+SyslogIdentifier=desk-presence-gadget
 ExecStart=/opt/desk-presence/setup/usb-gadget.sh
+# Bound startup above usb-gadget.sh's 30 s UDC wait so boot/restarts never hang forever.
+TimeoutStartSec=60
+TimeoutStopSec=10
+# Supported for Type=oneshot on systemd >= 244 (Bookworm 252, Trixie 257).
 Restart=on-failure
 RestartSec=10
+
+# Safe offline/privilege hardening without creating a private mount namespace.
+# PrivateTmp/ProtectSystem/ProtectHome are omitted so a fallback configfs mount
+# performed by usb-gadget.sh stays visible in the host mount namespace.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target
