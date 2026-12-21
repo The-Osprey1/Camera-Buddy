@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -108,6 +109,26 @@ class GestureSettings:
     hand_model: str = "/opt/desk-presence/models/gesture_recognizer.task"
     # Pictures a second for hand tracking (more is smoother, and uses more processor).
     hand_fps: float = 10.0
+    # Longest side in pixels sent to MediaPipe (smaller is faster on a Pi 4).
+    hand_input_size: int = 256
+    # Only run hand tracking at full speed when body pose shows a raised wrist (or
+    # shortly after a hand was seen), cutting idle processor load on the Pi 4.
+    hand_pose_gate: bool = True
+    # When body pose can't see your wrists (common on Camera Buddy, which looks up):
+    # "probe" checks slowly at hand_idle_fps and speeds up as soon as a hand appears;
+    # "allow" runs at full hand_fps; "skip" waits for a raised wrist.
+    hand_missing_wrist_mode: str = "probe"
+    # Pictures a second used to check for raised hands while wrists aren't in pose.
+    hand_idle_fps: float = 2.0
+    # Keep running at full hand_fps for this long after a hand was last seen.
+    hand_gate_grace_seconds: float = 2.0
+    # Crop around the last hand box between frames for faster inference, then check
+    # the full picture again every hand_roi_refresh_frames (or straight away on a miss).
+    hand_roi_enabled: bool = True
+    hand_roi_padding: float = 0.5
+    hand_roi_refresh_frames: int = 10
+    # Number of recent frames used to smooth hand signs and finger counts (1 = off).
+    hand_smooth_window: int = 5
     # A hand sign counts once the recognizer is at least this sure of it (0 to 1).
     min_sign_score: float = 0.6
     # An open palm held still this long pauses or resumes (longer than hold_seconds,
@@ -160,6 +181,8 @@ def _apply(target, values: dict, where: str) -> None:
                 raise ValueError(
                     f"Setting '{where}{key}' should be {type(current).__name__}, got {value!r}"
                 )
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"Setting '{where}{key}' must be a finite number, got {value!r}")
             setattr(target, key, value)
 
 
@@ -182,6 +205,20 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("display.style must be 'eyes' or 'status'")
     if settings.gestures.hand_fps <= 0:
         raise ValueError("gestures.hand_fps must be more than 0")
+    if not (64 <= settings.gestures.hand_input_size <= 1920):
+        raise ValueError("gestures.hand_input_size must be between 64 and 1920")
+    if settings.gestures.hand_missing_wrist_mode not in ("probe", "allow", "skip"):
+        raise ValueError("gestures.hand_missing_wrist_mode must be 'probe', 'allow' or 'skip'")
+    if settings.gestures.hand_idle_fps <= 0:
+        raise ValueError("gestures.hand_idle_fps must be more than 0")
+    if settings.gestures.hand_gate_grace_seconds < 0:
+        raise ValueError("gestures.hand_gate_grace_seconds must be nonnegative")
+    if not (0.0 <= settings.gestures.hand_roi_padding <= 3.0):
+        raise ValueError("gestures.hand_roi_padding must be between 0 and 3")
+    if settings.gestures.hand_roi_refresh_frames < 1:
+        raise ValueError("gestures.hand_roi_refresh_frames must be at least 1")
+    if not (1 <= settings.gestures.hand_smooth_window <= 30):
+        raise ValueError("gestures.hand_smooth_window must be between 1 and 30")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     return settings

@@ -116,6 +116,24 @@ hand_tracking = true
 hand_python = "/opt/desk-presence/hands-venv/bin/python"
 hand_model = "/opt/desk-presence/models/gesture_recognizer.task"
 hand_fps = 10.0
+# Longest side in pixels sent to MediaPipe (256 shrinks 640x480 to 256x192 for faster Pi 4 tracking).
+hand_input_size = 256
+# Only run hand tracking at full speed when body pose shows a raised wrist (or right after a hand was seen).
+hand_pose_gate = true
+# What to do when body pose can't see your wrists (common when the camera looks up from the desk):
+#   "probe" checks slowly at hand_idle_fps and speeds up as soon as a hand appears (default),
+#   "allow" runs at full hand_fps, "skip" waits for a raised wrist.
+hand_missing_wrist_mode = "probe"
+hand_idle_fps = 2.0
+# Keep running at full hand_fps for this long after a hand was last seen.
+hand_gate_grace_seconds = 2.0
+# Crop around the last detected hand between frames for faster inference; checks the full picture
+# again every hand_roi_refresh_frames (or immediately on a miss) so a second hand is never missed.
+hand_roi_enabled = true
+hand_roi_padding = 0.5
+hand_roi_refresh_frames = 10
+# Frames used for majority smoothing of hand signs and finger counts (1 turns smoothing off).
+hand_smooth_window = 5
 min_sign_score = 0.6
 palm_hold_seconds = 1.5
 # Switch single gestures off (waving can't be: it does nothing but say hello).
