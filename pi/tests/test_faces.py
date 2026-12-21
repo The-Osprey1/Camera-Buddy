@@ -28,7 +28,23 @@ def test_faceprint_keeps_numbers_only_and_round_trips(tmp_path):
         assert sorted(data.files) == ["vectors", "widths"]
     back = faces.load_faceprint(path)
     assert back.vectors.shape == (3, 128) and abs(back.usual_width - 0.12) < 1e-6
+    assert not path.with_suffix(".tmp.npz").exists()
     assert faces.load_faceprint(tmp_path / "missing.npz") is None
+
+
+def test_save_faceprint_cleans_up_temp_file_on_write_error(tmp_path, monkeypatch):
+    path = tmp_path / "face.npz"
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(faces.np, "savez", boom)
+    try:
+        faces.save_faceprint(path, faceprint())
+    except RuntimeError:
+        pass
+    assert not path.exists()
+    assert not path.with_suffix(".tmp.npz").exists()
 
 
 def test_face_must_sit_on_the_body():

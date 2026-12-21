@@ -109,15 +109,41 @@ def similarity(vector: np.ndarray, faceprint: Faceprint) -> float:
     return float(np.mean(best))
 
 
+def _fsync_dir(path: Path) -> None:
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def save_faceprint(path: str | Path, faceprint: Faceprint) -> None:
     p = Path(path).expanduser()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp.npz")
-    np.savez(tmp, vectors=faceprint.vectors.astype(np.float32), widths=faceprint.widths.astype(np.float32))
-    os.chmod(tmp, 0o600)
-    with open(tmp, "rb") as f:  # on the card before the swap, in case the power goes
-        os.fsync(f.fileno())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            np.savez(f, vectors=faceprint.vectors.astype(np.float32), widths=faceprint.widths.astype(np.float32))
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), 0o600)
+            f.flush()
+            os.fsync(f.fileno())  # on the card before the swap, in case the power goes
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     os.replace(tmp, p)
+    _fsync_dir(p.parent)
 
 
 def load_faceprint(path: str | Path) -> Faceprint | None:

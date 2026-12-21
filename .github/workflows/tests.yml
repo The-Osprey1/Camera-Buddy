@@ -23,5 +23,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest pyserial
-      - run: python -m pytest -q pc-helper/tests
+      - run: pip install pytest pyserial numpy pillow
+      - run: python -m pytest -q pc-helper/tests pi/tests --ignore=pi/tests/test_usb_gadget.py

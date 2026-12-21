@@ -76,3 +76,20 @@ def test_you_split_in_two_count_once():
     seen = frame(0, [left, right])
     assert len(t.bodies(seen)) == 1
     assert not t.update(seen).second_person
+
+
+def test_brief_dropout_while_standing_keeps_seated_baseline():
+    t = tracker()
+    assert t.update(frame(0.0, [person(0.6)])).state is State.SEATED
+    assert t.update(frame(0.1, [person(0.35)])).state is State.STOOD_UP
+    # Single missed frame (0.2s) must not reset seated height to standing height.
+    assert t.update(frame(0.2, [])).state is State.AWAY
+    assert t.update(frame(0.3, [person(0.35)])).state is State.STOOD_UP
+
+
+def test_long_absence_resets_seated_baseline():
+    t = tracker()
+    assert t.update(frame(0.0, [person(0.6)])).state is State.SEATED
+    assert t.update(frame(0.1, [])).state is State.AWAY
+    assert t.update(frame(1.0, [])).state is State.AWAY
+    assert t.seated_shoulder_y is None
