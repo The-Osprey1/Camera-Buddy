@@ -363,3 +363,10 @@ def test_config_accepts_valid_boundary_values(tmp_path):
     s = config.load(f)
     assert s.presence.dim_seconds == 0.0 and s.presence.min_lux == 0.0
     assert s.presence.min_upper_body_points == 7 and s.unlock.real_face_threshold == -0.5
+
+
+def test_setup_turns_on_fast_i2c_for_the_oled():
+    from pathlib import Path
+
+    install = (Path(__file__).resolve().parents[1] / "setup" / "install.sh").read_text()
+    assert "dtparam=i2c_arm_baudrate=400000" in install

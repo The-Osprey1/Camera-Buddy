@@ -107,6 +107,11 @@ class DisplaySettings:
     style: str = "eyes"
     # If the eyes look away from you rather than at you, set this to true.
     eyes_mirror: bool = False
+    # Pictures a second for the eyes (5 to 60). Needs the I2C bus at 400 kHz, which
+    # setup turns on; at the Pi's default 100 kHz the screen manages about 10.
+    fps: int = 30
+    # A small mouth under the eyes that changes with the mood.
+    mouth: bool = True
 
 
 @dataclass
@@ -325,6 +330,8 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("habits.lean_degrees must be between 0 and 90")
     if h.posture_nudge_seconds < 0 or h.posture_nudge_again_minutes <= 0 or h.summary_seconds <= 0:
         raise ValueError("habits.posture_nudge_seconds must be 0 or more, and the other times more than 0")
+    if not 5 <= settings.display.fps <= 60:
+        raise ValueError("display.fps must be between 5 and 60")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     _check_ranges(settings)

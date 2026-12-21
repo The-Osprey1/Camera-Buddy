@@ -31,6 +31,10 @@ rotate = 180 # Camera Buddy's screen sits upside down; set 0 if yours reads upsi
 style = "eyes"
 # Set true if the eyes look away from you instead of at you.
 eyes_mirror = false
+# Pictures a second for the eyes (5 to 60). Setup puts the I2C bus at 400 kHz so 30 is smooth.
+fps = 30
+# A small mouth under the eyes that changes with the mood.
+mouth = true
 
 [presence]
 # Your body must be out of view this long before the PC locks.

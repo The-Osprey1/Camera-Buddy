@@ -28,9 +28,12 @@ from dataclasses import dataclass, replace
 from .presence import State
 
 # Where the eyes sit on the 128 x 64 screen, and how far they can look.
-LEFT_X, RIGHT_X, EYES_Y = 40, 88, 25
-EYE_W, EYE_H, RADIUS = 34, 34, 8
-REACH_X, REACH_Y = 13, 7
+LEFT_X, RIGHT_X, EYES_Y = 46, 82, 22
+EYE_W, EYE_H, RADIUS = 25, 30, 7
+REACH_X, REACH_Y = 13, 6
+# The mouth sits centred under the eyes; it follows the gaze a little less than they do.
+MOUTH_Y = 44
+MOUTH_FOLLOW = 0.7
 CAPTION_Y = 55
 BLINK_SECONDS = 0.16
 # A new mood waits this long while the eyes turn toward its cause: look first, then react.
@@ -49,21 +52,24 @@ class Shape:
     closed: float = 0.0  # 1: a shut line (asleep)
     lean: float = 0.0  # the eye on the side looked at grows by this share, the other shrinks
     tilt: float = 0.0  # pixels the left eye sits higher than the right (a head tilt)
+    smile: float = 0.45  # the mouth: 1 a smile, 0 straight, -1 a frown
+    gape: float = 0.0  # how open the mouth is (0 shut, 1 a round "o")
+    mw: float = 14.0  # mouth width in pixels
 
 
 SHAPES = {
     "calm": Shape(),
-    "happy": Shape(bottom=0.5),
-    "worried": Shape(top=0.12, slant=0.35, h=EYE_H - 2),
-    "sleepy": Shape(top=0.62, slant=0.12),
-    "sleep": Shape(closed=1.0),
-    "surprised": Shape(w=EYE_W + 6, h=EYE_H + 7),
-    "focused": Shape(top=0.3, bottom=0.22),
-    "curious": Shape(lean=0.16, tilt=4.0),
-    "annoyed": Shape(top=0.38, slant=-0.5),
-    "sad": Shape(top=0.25, slant=0.55, h=EYE_H - 4, bottom=0.0),
+    "happy": Shape(bottom=0.5, smile=1.0, gape=0.6, mw=18),
+    "worried": Shape(top=0.12, slant=0.35, h=EYE_H - 2, smile=-0.35, gape=0.0, mw=11),
+    "sleepy": Shape(top=0.62, slant=0.12, smile=0.0, mw=10),
+    "sleep": Shape(closed=1.0, smile=0.0, gape=0.3, mw=6),
+    "surprised": Shape(w=EYE_W + 3, h=EYE_H + 4, smile=0.0, gape=1.0, mw=9),
+    "focused": Shape(top=0.3, bottom=0.22, smile=0.0, mw=10),
+    "curious": Shape(lean=0.16, tilt=4.0, smile=0.25, gape=0.3, mw=9),
+    "annoyed": Shape(top=0.38, slant=-0.5, smile=-0.6, mw=12),
+    "sad": Shape(top=0.25, slant=0.55, h=EYE_H - 4, bottom=0.0, smile=-1.0, mw=14),
 }
-FIELDS = ("w", "h", "top", "slant", "bottom", "closed", "lean", "tilt")
+FIELDS = ("w", "h", "top", "slant", "bottom", "closed", "lean", "tilt", "smile", "gape", "mw")
 
 
 @dataclass(frozen=True)
@@ -195,9 +201,12 @@ class EyeAnimator:
     """Turns Looks into frames, with springy blends, blinks, breathing, glances and a
     drifting mood. Works on numbers only: no pictures."""
 
-    def __init__(self, rng: random.Random | None = None, mirror: bool = False, clock=time.localtime):
+    def __init__(self, rng: random.Random | None = None, mirror: bool = False, clock=time.localtime,
+                 mouth: bool = True):
         self.rng = rng or random.Random()
         self.mirror = mirror
+        self.mouth = mouth
+        self.next_grin = 0.0
         self.clock = clock  # for the hour of the day
         self.last: float | None = None
         self.parts = {f: Spring(getattr(SHAPES["calm"], f), 140.0, 0.62) for f in FIELDS}
@@ -242,11 +251,17 @@ class EyeAnimator:
         mood, bounce = self.mood, look.bounce
         if mood == "calm" and now < self.greet_until:
             mood, bounce = "happy", True
+        elif mood == "calm" and self.cheer > 0.65 and now >= self.next_grin:
+            # In a good mood: a quick grin now and then.
+            if self.next_grin:
+                self.greet_until = now + 0.8
+            self.next_grin = now + self.rng.uniform(8.0, 16.0)
         shape = SHAPES.get(mood, SHAPES["calm"])
         if mood == "calm":
             t = self.clock()
             energy = energy_at(t.tm_hour + t.tm_min / 60)
-            shape = replace(shape, bottom=max(0.0, (self.cheer - 0.5) * 0.6), top=(1 - energy) * 0.55)
+            shape = replace(shape, bottom=max(0.0, (self.cheer - 0.5) * 0.6), top=(1 - energy) * 0.55,
+                            smile=0.2 + 0.6 * self.cheer)
         return mood, shape, bounce
 
     def render(self, snapshot, now: float):
@@ -285,9 +300,12 @@ class EyeAnimator:
         stretch = min(4.0, 0.0625 * math.hypot(self.gaze[0].speed * REACH_X, self.gaze[1].speed * REACH_Y))
 
         openness = self._blink(now, shape)
-        breath = 1.0 + 0.03 * math.sin(now * 2 * math.pi / 4.0)  # one slow breath in 4 s
-        shape = replace(shape, h=shape.h * breath)
-        return draw_shape(look, shape, x, y, openness, now, stretch=stretch, bounce=bounce)
+        breath = math.sin(now * 2 * math.pi / 4.0)  # one slow breath in 4 s
+        shape = replace(shape, h=shape.h * (1.0 + 0.03 * breath))
+        if look.extra == "hand":  # saying hi: the mouth chatters
+            shape = replace(shape, gape=0.25 + 0.6 * abs(math.sin(now * 11)))
+        return draw_shape(look, shape, x, y + 0.08 * breath, openness, now, stretch=stretch, bounce=bounce,
+                          mouth=self.mouth)
 
     def _blink(self, now: float, shape: Shape) -> float:
         """1 open, 0 shut. Shuts quickly, opens a little slower; sometimes blinks twice."""
@@ -389,8 +407,27 @@ def _eye(d, box: tuple[float, float, float, float], shape: Shape, side: int) -> 
         d.ellipse((left - 6, bottom - rise, right + 6, bottom + h), fill=0)
 
 
+def _mouth(d, shape: Shape, cx: float, cy: float) -> None:
+    """A small mouth: a curve that smiles or frowns, filled in when it's open."""
+    half = max(2.0, shape.mw / 2)
+    depth = 4.0 * shape.smile  # the middle sits this far below the corners
+    roundish = max(0.0, 1.0 - abs(shape.smile))  # an open straight mouth is an "o"
+    steps = [i / 8 - 1 for i in range(17)]  # -1 to 1 across the mouth
+
+    def bow(u):
+        return max(0.0, 1 - u * u)
+
+    lower = [(cx + u * half, cy + depth * bow(u) + 5.5 * shape.gape * bow(u) ** 0.6) for u in steps]
+    if shape.gape < 0.15:  # shut: a curved band two pixels thick
+        d.polygon(lower + [(px, py - 2.2) for px, py in reversed(lower)], fill=1)
+        return
+    upper = [(cx + u * half, cy + 0.35 * depth * bow(u) - 3 * shape.gape * roundish * bow(u) ** 0.5)
+             for u in reversed(steps)]
+    d.polygon(lower + upper, fill=1)
+
+
 def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1.0, now: float = 0.0,
-               stretch: float = 0.0, bounce: bool | None = None):
+               stretch: float = 0.0, bounce: bool | None = None, mouth: bool = True):
     """A new 128 x 64 one-bit Pillow image of the eyes, extras and caption."""
     from PIL import Image, ImageDraw
 
@@ -421,6 +458,8 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         box = (cx + dx - w / 2, cy - h / 2, cx + dx + w / 2, cy + h / 2)
         _eye(d, box, shape, side)
         right_edge, eye_top = max(right_edge, round(box[2])), round(box[1])
+    if mouth:
+        _mouth(d, shape, (LEFT_X + RIGHT_X) / 2 + dx * MOUTH_FOLLOW, MOUTH_Y + dy * MOUTH_FOLLOW - 0.4 * stretch)
 
     if extra == "hand":
         _hand(d, now)

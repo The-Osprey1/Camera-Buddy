@@ -19,7 +19,6 @@ from .presence import State
 log = logging.getLogger(__name__)
 REFRESH_SECONDS = 0.25
 # The eyes redraw faster, so blinks and turns look smooth.
-EYES_REFRESH_SECONDS = 0.1
 RETRY_SECONDS = 30.0
 STALE_SECONDS = 15.0
 RESULT_SECONDS = 3.0
@@ -396,7 +395,7 @@ class Display:
         self._last_pixels = None
         self._clear = True
         self._eyes = None
-        self.refresh = EYES_REFRESH_SECONDS if settings.style == "eyes" else REFRESH_SECONDS
+        self.refresh = 1.0 / settings.fps if settings.style == "eyes" else REFRESH_SECONDS
 
     def publish(self, snapshot: Snapshot) -> None:
         with self._lock:
@@ -415,7 +414,8 @@ class Display:
     def _tick(self, now: float) -> None:
         if not self.settings.enabled or now < self._next_tick:
             return
-        self._next_tick = now + self.refresh
+        # Keep a steady beat; after a hiccup, start again from now rather than rushing.
+        self._next_tick = max(self._next_tick + self.refresh, now + self.refresh * 0.5)
         if now < self._retry_at:
             return
         try:
@@ -448,7 +448,7 @@ class Display:
             if self._eyes is None:
                 from .eyes import EyeAnimator
 
-                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror)
+                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror, mouth=self.settings.mouth)
             return self._eyes.render(snapshot, now)
         return render(snapshot, now)
 
@@ -464,7 +464,9 @@ class Display:
         try:
             while not self._stop.is_set():
                 self._tick(self.clock())
-                self._stop.wait(self.refresh)
+                # Wait only until the next picture is due, so drawing and sending time
+                # doesn't slow the frame rate.
+                self._stop.wait(max(0.002, self._next_tick - self.clock()))
         finally:
             if not self._clear and self._device is not None:
                 try:

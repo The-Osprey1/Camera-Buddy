@@ -104,7 +104,7 @@ asleep, a "?" or "!". Buddy is cheerier for a while after you come back or wave,
 drowsier late at night (by the Pi's clock). A caption under them says what's happening when it matters: the
 countdown, a lock held because you're typing, someone behind you, a face-unlock result or a
 problem (on a lit bar). Starting up, camera problems and `desk-check` still use the text
-screen. If the eyes look away from you rather than at you, set `eyes_mirror = true`. For
+screen. A small mouth under the eyes smiles, frowns, gapes and chatters with the mood (`mouth = false` hides it). The eyes run at 30 pictures a second (`fps`); setup switches the I2C bus to 400 kHz for that, since the Pi's default 100 kHz caps this screen at about 10 (it takes effect after a restart). If the eyes look away from you rather than at you, set `eyes_mirror = true`. For
 the text status screen all the time, set `style = "status"`.
 
 Switch the Pi off before wiring. Check the module's specifications confirm **3.3 V
