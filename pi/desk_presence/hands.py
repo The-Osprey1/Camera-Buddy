@@ -55,10 +55,15 @@ MAGIC = b"HF"
 SHRINK = 2
 # Results older than this are stale (the worker fell behind or stopped).
 FRESH_SECONDS = 0.5
-# After the worker stops on its own, wait this long before starting it again, and
-# give up after this many tries (the log says why).
+# After the worker stops on its own, wait this long before starting it again (twice
+# as long after each further stop), and give up after this many tries, or after it
+# has died twice before it was ready (it won't start on this Pi). The log says why.
 RESTART_SECONDS = 30.0
 MAX_STARTS = 5
+MAX_EARLY_DEATHS = 2
+# A worker killed by an illegal instruction: a MediaPipe build for newer processors
+# (the Pi 4 has no Arm encryption instructions, which MediaPipe 1.x needs).
+ILLEGAL_INSTRUCTION = (132, -4)
 
 
 @dataclass(frozen=True)
@@ -147,6 +152,8 @@ class HandTracker:
         self.proc: subprocess.Popen | None = None
         self.starts = 0
         self.stopped_at = float("-inf")
+        self.retry_after = RESTART_SECONDS
+        self.early_deaths = 0
         self.why_not = ""  # why it isn't running, for the log and desk-check
         self._lock = threading.Lock()
         self._busy = False
@@ -162,7 +169,7 @@ class HandTracker:
     def start(self) -> bool:
         if self.running:
             return True
-        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < RESTART_SECONDS:
+        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < self.retry_after:
             return False
         program = self.command[0]
         if os.sep in program and not Path(program).exists():
@@ -214,7 +221,9 @@ class HandTracker:
         try:
             write_frame(self.proc.stdin, small, millis)
         except (BrokenPipeError, OSError, ValueError, AttributeError):
-            self._gone()
+            # The worker has gone; its reader thread notes why and when.
+            with self._lock:
+                self._busy = False
 
     def hands(self, now: float | None = None) -> list[Hand] | None:
         """The hands in the latest picture, [] for none, or None when hand tracking
@@ -230,12 +239,14 @@ class HandTracker:
         return hands
 
     def _read(self, proc: subprocess.Popen) -> None:
+        became_ready = False
         for raw in proc.stdout:
             line = raw.decode("utf-8", "replace").strip()
             if not line:
                 continue
             if line.startswith("{\"ready\""):
                 self.why_not = ""
+                became_ready = True
                 self._ready.set()
                 log.info("Hand tracking ready")
                 continue
@@ -259,6 +270,15 @@ class HandTracker:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        if proc.returncode in ILLEGAL_INSTRUCTION:
+            self.why_not = (
+                "the hand worker crashed: its MediaPipe build doesn't run on this processor "
+                "(run sudo /opt/desk-presence/setup/get-hands.sh to install one that does)"
+            )
+        elif proc.returncode not in (0, 1) and not self.why_not:
+            self.why_not = f"the hand worker crashed (exit code {proc.returncode})"
+        if not became_ready and proc is self.proc:
+            self.early_deaths += 1
         self._gone()
 
     def _gone(self) -> None:
@@ -271,7 +291,12 @@ class HandTracker:
                 self._busy = False
                 if not self.why_not:
                     self.why_not = "the hand worker stopped"
-                log.warning("Hand tracking stopped (%s); will try again in %.0f s", self.why_not, RESTART_SECONDS)
+                self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
+                if self.early_deaths >= MAX_EARLY_DEATHS or self.starts >= MAX_STARTS:
+                    self.starts = MAX_STARTS
+                    log.warning("Hand tracking off (%s); gestures use the body points", self.why_not)
+                else:
+                    log.warning("Hand tracking stopped (%s); will try again in %.0f s", self.why_not, self.retry_after)
 
     def stop(self) -> None:
         proc, self.proc = self.proc, None

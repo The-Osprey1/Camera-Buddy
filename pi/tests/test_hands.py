@@ -359,3 +359,36 @@ def test_hand_worker_isolates_stdout_from_library_chatter(tmp_path):
     assert decoded is not None and decoded[0] == 100 and decoded[1][0].sign == "thumbs_up"
     err_text = err.decode("utf-8", "replace")
     assert "import noise" in err_text and "raw frame noise" in err_text
+
+
+def test_a_worker_that_crashes_on_start_is_given_up_after_two_tries(tmp_path):
+    # MediaPipe 1.x builds die with an illegal instruction on a Pi 4.
+    script = tmp_path / "sigill.py"
+    # Windows has no such signal: there, exit as a shell reports it (128 + 4).
+    script.write_text(
+        "import os, signal\n"
+        "os.kill(os.getpid(), signal.SIGILL) if os.name == 'posix' else os._exit(132)\n"
+    )
+    now = [1000.0]
+    tracker = HandTracker([sys.executable, str(script)], clock=lambda: now[0])
+    picture = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    def crash_once():
+        tracker.show(picture)
+        proc = tracker.proc
+        deadline = time.monotonic() + 10
+        while proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        while tracker.stopped_at != now[0] and time.monotonic() < deadline:
+            time.sleep(0.02)  # the reader thread notes the stop, then why
+
+    crash_once()
+    assert "doesn't run on this processor" in tracker.why_not
+    assert tracker.early_deaths == 1 and tracker.starts == 1
+    assert not tracker.start()  # waits before trying again
+    now[0] += hands.RESTART_SECONDS + 1
+    crash_once()
+    assert tracker.early_deaths == 2
+    now[0] += 10_000
+    assert not tracker.start()  # given up: gestures use the body points
+    assert tracker.hands() is None
