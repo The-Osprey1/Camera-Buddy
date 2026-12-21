@@ -72,8 +72,9 @@ class DisplaySettings:
     enabled: bool = True
     i2c_bus: int = 1
     address: int = 0x3C
-    # Degrees, rather than luma's quarter-turn numbering.
-    rotate: int = 0
+    # Degrees, rather than luma's quarter-turn numbering. 180 suits Camera Buddy,
+    # where the screen sits upside down; 0 for one mounted the right way up.
+    rotate: int = 180
     # "eyes": animated eyes that follow you, with a caption when something happens.
     # "status": the text status screen. Starting up, camera problems and desk-check
     # always use the status screen.
