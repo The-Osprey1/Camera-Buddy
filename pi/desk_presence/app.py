@@ -78,6 +78,7 @@ class DeskPresence:
         self.last_look = float("-inf")
         self.last_pin_ask = float("-inf")
         self.face_error_logged = False
+        self._temporal_spoof = faces.TemporalAntiSpoof()
         self.async_faces = async_faces
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1) if async_faces else None
         self._pending_future: concurrent.futures.Future | None = None
@@ -142,6 +143,7 @@ class DeskPresence:
         until = self.pause.until
         if paused:
             self._face_generation += 1
+            self._temporal_spoof.reset()
             minutes = round(self.settings.pause_seconds / 60)
             self.events.write("paused", minutes=minutes)
             self.helper.send(protocol.PAUSED)
@@ -373,6 +375,8 @@ class DeskPresence:
             self._face_generation += 1
             self._face_hint = ("PHONE IN VIEW", frame.time + RESULT_SECONDS)
             want_faces = False
+        if not want_faces:
+            self._temporal_spoof.reset()
         if self._executor is not None:
             if not want_faces:
                 self._face_generation += 1
@@ -400,8 +404,10 @@ class DeskPresence:
                     score = self.settings.presence.min_keypoint_score
                     img = frame.image.copy()
                     self._pending_gen = self._face_generation
+                    spoof_gen = self._temporal_spoof.generation
                     self._pending_future = self._executor.submit(
-                        faces.look, self.face_engine, img, bodies[0], score, self.faceprint
+                        faces.look, self.face_engine, img, bodies[0], score, self.faceprint,
+                        True, self.settings.unlock, self._temporal_spoof, frame.time, spoof_gen,
                     )
         else:
             if (
@@ -414,7 +420,10 @@ class DeskPresence:
                 if bodies:
                     score = self.settings.presence.min_keypoint_score
                     try:
-                        check, _ = faces.look(self.face_engine, frame.image, bodies[0], score, self.faceprint)
+                        check, _ = faces.look(
+                            self.face_engine, frame.image, bodies[0], score, self.faceprint,
+                            True, self.settings.unlock, self._temporal_spoof, frame.time,
+                        )
                     except Exception as e:  # a face model choking on one picture: skip it
                         self._face_hint = ("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
                         if not self.face_error_logged:
@@ -428,6 +437,10 @@ class DeskPresence:
                 hint = "FACE TOO DARK"
             elif not check.fits_body:
                 hint = "FACE OFF BODY"
+            elif not check.facing_screen:
+                hint = "FACE SCREEN"
+            elif check.model_mismatch:
+                hint = "FACE RE-ENROLL"
             elif not check.usable:
                 hint = "FACE UNAVAILABLE"
             elif check.similarity < self.settings.unlock.match_threshold:
@@ -596,15 +609,31 @@ def load_faces(settings: Settings, events: EventLog):
     """The face models and your enrolled face, or (None, None) if face unlock is off."""
     if settings.unlock.mode == "off":
         return None, None
-    faceprint = faces.load_faceprint(settings.unlock.face_file)
+    faceprint, load_error = faces.load_faceprint_status(settings.unlock.face_file)
     if faceprint is None:
-        log.info("Face unlock: no face enrolled yet (run desk-face)")
+        if load_error is not None:
+            events.write("face_unlock_off", reason=f"{load_error}; run desk-face enroll")
+            log.warning("Face unlock is off (%s); run desk-face enroll", load_error)
+        else:
+            log.info("Face unlock: no face enrolled yet (run desk-face)")
         return None, None
     try:
-        engine = faces.FaceEngine(settings.unlock.models_dir)
+        engine = faces.FaceEngine(
+            settings.unlock.models_dir,
+            unlock=settings.unlock,
+            preferred_model=faceprint.model_name,
+        )
     except faces.FaceModelsMissing as e:
         events.write("face_unlock_off", reason=str(e))
         log.warning("Face unlock is off: %s", e)
+        return None, None
+    if engine.embedding_dim != faceprint.embedding_dim:
+        reason = (
+            f"enrolled face uses {faceprint.model_name} ({faceprint.embedding_dim} numbers) "
+            f"but active model is {engine.model_name} ({engine.embedding_dim} numbers); run desk-face enroll"
+        )
+        events.write("face_unlock_off", reason=reason)
+        log.warning("Face unlock is off: %s", reason)
         return None, None
     return engine, faceprint
 

@@ -2,9 +2,9 @@
 Description=Desk presence: lock the PC when you walk away
 After=desk-presence-gadget.service
 Wants=desk-presence-gadget.service
-# Stop rapid crash loops while leaving room for transient boot/camera retries.
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# Never give up: the camera sometimes isn't ready at boot, and nobody is there to start
+# it by hand. RestartSec below keeps a repeated failure slow.
+StartLimitIntervalSec=0
 
 [Service]
 # Future follow-up: switch to Type=notify (and WatchdogSec=) once app.py emits READY=1 / WATCHDOG=1.

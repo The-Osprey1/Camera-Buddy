@@ -66,6 +66,31 @@ class UnlockSettings:
     # looks fake on fake_frames checks turns auto-unlock off until you unlock by hand.
     real_face_threshold: float = 0.0
     fake_frames: int = 3
+    # Face model: "auto" uses the optional stronger model (w600k_mbf.onnx, downloaded by
+    # setup/get-face-models.sh) when installed and matching your enrolled face, otherwise SFace.
+    # Set "sface" or "w600k_mbf" to pick one explicitly.
+    face_model: str = "auto"
+    # Compare against the best match_top_k enrolled looks (1 = single closest look; 3 blends
+    # the closest look with the top 3 so different lighting or angles still match cleanly).
+    match_top_k: int = 3
+    # Maximum number of diverse enrolled looks kept in face.npz (numbers only).
+    max_enrolled_looks: int = 200
+    # Ignore faces turned away from the screen so glancing sideways doesn't cause false
+    # rejections or pollute enrollment.
+    facing_check: bool = True
+    # How far sideways your head may turn (0 to 1, nose shift relative to eye spacing).
+    max_yaw_ratio: float = 0.35
+    # How far your head may tilt sideways, in degrees (0 to 90).
+    max_roll_degrees: float = 25.0
+    # Vertical head angle range (0 to 1; ~0.5 is straight ahead, lower = looking up,
+    # higher = looking down).
+    min_pitch_ratio: float = 0.22
+    max_pitch_ratio: float = 0.78
+    # Stronger offline fake-face check: test both a tight face crop and a wider context
+    # crop, and include the optional multi-scale SilentFAS models when installed.
+    anti_spoof_multicrop: bool = True
+    # Minimum face sharpness while enrolling (skips motion-blurred frames; 0 turns it off).
+    min_enroll_sharpness: float = 15.0
 
 
 @dataclass
@@ -350,6 +375,20 @@ def _check_ranges(settings: Settings) -> None:
         raise ValueError("unlock.max_hours must be more than 0")
     if u.fake_frames < 1:
         raise ValueError("unlock.fake_frames must be at least 1")
+    if u.face_model not in ("auto", "sface", "w600k_mbf"):
+        raise ValueError("unlock.face_model must be 'auto', 'sface' or 'w600k_mbf'")
+    if u.match_top_k < 1:
+        raise ValueError("unlock.match_top_k must be at least 1")
+    if not (20 <= u.max_enrolled_looks <= 2000):
+        raise ValueError("unlock.max_enrolled_looks must be between 20 and 2000")
+    if not (0.0 < u.max_yaw_ratio <= 1.0):
+        raise ValueError("unlock.max_yaw_ratio must be between 0 and 1")
+    if not (0.0 < u.max_roll_degrees <= 90.0):
+        raise ValueError("unlock.max_roll_degrees must be between 0 and 90")
+    if not (0.0 <= u.min_pitch_ratio < u.max_pitch_ratio <= 1.0):
+        raise ValueError("unlock.min_pitch_ratio must be less than unlock.max_pitch_ratio, both in [0, 1]")
+    if u.min_enroll_sharpness < 0:
+        raise ValueError("unlock.min_enroll_sharpness must be nonnegative")
     if g.hold_seconds <= 0:
         raise ValueError("gestures.hold_seconds must be more than 0")
     if g.lock_hold_seconds <= 0:

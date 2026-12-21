@@ -82,6 +82,31 @@ max_hours = 4.0
 real_face_threshold = 0.0
 # A matching face that looks fake this many times turns auto-unlock off until you unlock by hand.
 fake_frames = 3
+# Face recognition model: "auto" uses the optional stronger model (w600k_mbf.onnx from
+# setup/get-face-models.sh) when installed and matching your enrolled face, otherwise SFace.
+# Set "sface" or "w600k_mbf" to pick one explicitly.
+face_model = "auto"
+# Match against the best match_top_k enrolled looks (1 = closest single look; 3 blends the
+# closest look with the top 3 so evening light or a slight head angle still matches well).
+match_top_k = 3
+# Maximum number of diverse enrolled looks kept in face.npz (numbers only, never pictures).
+max_enrolled_looks = 200
+# Ignore faces turned away from the screen, so glancing sideways doesn't cause false
+# failures or pollute enrollment.
+facing_check = true
+# How far sideways your head may turn (0 to 1, nose shift compared with eye spacing).
+max_yaw_ratio = 0.35
+# How far your head may tilt sideways, in degrees (0 to 90).
+max_roll_degrees = 25.0
+# Vertical head angle range (0 to 1; around 0.5 is straight ahead, lower = looking up,
+# higher = looking down).
+min_pitch_ratio = 0.22
+max_pitch_ratio = 0.78
+# Stronger offline fake-face check: check both a close face crop and a wider view around
+# the face, plus the optional multi-scale SilentFAS models when installed.
+anti_spoof_multicrop = true
+# Skip motion-blurred faces while enrolling (higher is stricter; 0 turns the check off).
+min_enroll_sharpness = 15.0
 
 [gestures]
 # Whole-arm gestures the camera can see. Each has to be held a moment.

@@ -61,6 +61,9 @@ bash /opt/desk-presence/setup/get-models.sh || echo "Face unlock will work once 
 echo "Setting up hand tracking..."
 bash /opt/desk-presence/setup/get-hands.sh || echo "Gestures will use the body points only until hand tracking installs (it tries again at the next update)."
 
+echo "Setting up desk object detection..."
+bash /opt/desk-presence/setup/get-objects.sh || echo "Desk objects (phone, cup) stay off until the model downloads (it tries again at the next update)."
+
 echo "Turning on USB keyboard mode on the USB-C port..."
 BOOT_CONFIG=/boot/firmware/config.txt
 [ -f "$BOOT_CONFIG" ] || BOOT_CONFIG=/boot/config.txt

@@ -66,7 +66,7 @@ def main() -> None:
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
     face.add_argument(
-        "action", nargs="?", default="auto", choices=["auto", "enroll", "add", "test", "photo-test", "forget"],
+        "action", nargs="?", default="auto", choices=["auto", "enroll", "add", "test", "photo-test", "bench", "forget"],
         help="auto (the default) enrolls you if you aren't yet, then tests",
     )
     sub.add_parser("log", help="summarize the event log")

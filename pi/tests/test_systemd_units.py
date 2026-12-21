@@ -163,10 +163,9 @@ def test_desk_presence_service_offline_hardening_and_safety():
         assert forbidden not in svc, f"{forbidden} should stay omitted for Pi hardware compatibility"
 
     # Start limit directives belong in [Unit], not [Service] (systemd >= 230).
-    assert "StartLimitIntervalSec" in unit and "StartLimitIntervalSec" not in svc
-    assert "StartLimitBurst" in unit and "StartLimitBurst" not in svc
-    assert _parse_seconds(unit["StartLimitIntervalSec"]) >= 60
-    assert 3 <= int(unit["StartLimitBurst"]) <= 10
+    # Never gives up: a camera that isn't ready at boot must not leave the Pi off for good.
+    assert unit["StartLimitIntervalSec"] == "0" and "StartLimitIntervalSec" not in svc
+    assert "StartLimitBurst" not in unit and "StartLimitBurst" not in svc
 
     assert svc["Restart"] == "on-failure"
     assert 5 <= _parse_seconds(svc["RestartSec"]) <= 60
