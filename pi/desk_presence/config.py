@@ -66,6 +66,12 @@ class DisplaySettings:
     address: int = 0x3C
     # Degrees, rather than luma's quarter-turn numbering.
     rotate: int = 0
+    # "eyes": animated eyes that follow you, with a caption when something happens.
+    # "status": the text status screen. Starting up, camera problems and desk-check
+    # always use the status screen.
+    style: str = "eyes"
+    # If the eyes look away from you rather than at you, set this to true.
+    eyes_mirror: bool = False
 
 
 @dataclass
@@ -117,6 +123,8 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("display.i2c_bus must be nonnegative")
     if settings.display.address not in (0x3C, 0x3D):
         raise ValueError("display.address must be 0x3c or 0x3d")
+    if settings.display.style not in ("eyes", "status"):
+        raise ValueError("display.style must be 'eyes' or 'status'")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     return settings

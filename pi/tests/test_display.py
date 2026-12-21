@@ -190,7 +190,7 @@ class FakeBackend:
 
 def test_worker_throttles_and_uses_latest_snapshot():
     device = FakeBackend(None)
-    d = Display(config.DisplaySettings(), backend=lambda s: device)
+    d = Display(config.DisplaySettings(style="status"), backend=lambda s: device)
     d._tick(0)
     assert len(device.shown) == 1
     d.publish(watching(state=State.AWAY, frame_time=0))

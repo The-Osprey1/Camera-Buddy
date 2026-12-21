@@ -18,6 +18,8 @@ from .presence import State
 
 log = logging.getLogger(__name__)
 REFRESH_SECONDS = 0.25
+# The eyes redraw faster, so blinks and turns look smooth.
+EYES_REFRESH_SECONDS = 0.1
 RETRY_SECONDS = 30.0
 STALE_SECONDS = 15.0
 RESULT_SECONDS = 3.0
@@ -43,16 +45,26 @@ class Snapshot:
     face_until: float = 0.0
     instruction: str = ""
     step_seconds: float | None = None
+    # Where your head is in the picture (0 to 1), for the eyes to look at.
+    look_x: float | None = None
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
     """Copy only display-safe measurements from an already interpreted frame."""
     bodies = tracker.bodies(frame)
-    points = bodies[0].upper_body_points(tracker.p.min_keypoint_score) if bodies else 0
+    score = tracker.p.min_keypoint_score
+    points = bodies[0].upper_body_points(score) if bodies else 0
+    look_x = None
+    if bodies:
+        you = bodies[0]
+        if you.visible(0, score):  # the nose
+            look_x = you.keypoints[0][0]
+        elif (middle := you.middle(score)) is not None:
+            look_x = middle[0]
     return Snapshot(
         practice=practice, phase="watching", frame_time=frame.time, state=obs.state,
         people=len(bodies), upper_points=points, lux=frame.lux,
-        second_person=obs.second_person, **status,
+        second_person=obs.second_person, look_x=look_x, **status,
     )
 
 
@@ -328,6 +340,8 @@ class Display:
         self._warning_logged = False
         self._last_pixels = None
         self._clear = True
+        self._eyes = None
+        self.refresh = EYES_REFRESH_SECONDS if settings.style == "eyes" else REFRESH_SECONDS
 
     def publish(self, snapshot: Snapshot) -> None:
         with self._lock:
@@ -346,7 +360,7 @@ class Display:
     def _tick(self, now: float) -> None:
         if not self.settings.enabled or now < self._next_tick:
             return
-        self._next_tick = now + REFRESH_SECONDS
+        self._next_tick = now + self.refresh
         if now < self._retry_at:
             return
         try:
@@ -355,7 +369,7 @@ class Display:
                 self._last_pixels = None
             with self._lock:
                 snapshot = self._latest
-            image = render(snapshot, now)
+            image = self.picture(snapshot, now)
             pixels = image.tobytes()
             if pixels != self._last_pixels:
                 self._device.show(image)
@@ -370,6 +384,17 @@ class Display:
             self._dispose(clear=False)
             self._retry_at = now + RETRY_SECONDS
 
+    def picture(self, snapshot: Snapshot, now: float):
+        """The eyes while watching, if chosen; the status screen otherwise and for problems."""
+        if (self.settings.style == "eyes" and snapshot.phase == "watching" and not snapshot.instruction
+                and snapshot.frame_time is not None and now - snapshot.frame_time < STALE_SECONDS):
+            if self._eyes is None:
+                from .eyes import EyeAnimator
+
+                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror)
+            return self._eyes.render(snapshot, now)
+        return render(snapshot, now)
+
     def _dispose(self, clear=True) -> None:
         device, self._device = self._device, None
         if device is not None:
@@ -382,7 +407,7 @@ class Display:
         try:
             while not self._stop.is_set():
                 self._tick(self.clock())
-                self._stop.wait(REFRESH_SECONDS)
+                self._stop.wait(self.refresh)
         finally:
             if not self._clear and self._device is not None:
                 try:
