@@ -16,7 +16,25 @@ UPDATE_SH = SETUP / "update.sh"
 GET_MODELS_SH = SETUP / "get-models.sh"
 FIRSTBOOT_SH = SETUP / "firstboot.sh"
 
-pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def _find_bash() -> str | None:
+    candidates = [shutil.which("bash")]
+    if os.name == "nt":
+        candidates.append(r"C:\Program Files\Git\bin\bash.exe")
+    for candidate in candidates:
+        if not candidate or not Path(candidate).exists():
+            continue
+        try:
+            # Skip non-functional launchers such as Windows' unconfigured WSL bash.exe.
+            res = subprocess.run([candidate, "-c", "exit 0"], capture_output=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if res.returncode == 0:
+            return candidate
+    return None
+
+
+BASH = _find_bash()
+pytestmark = pytest.mark.skipif(BASH is None, reason="needs bash")
 
 
 def _write_exec(path: Path, body: str) -> Path:
@@ -39,7 +57,7 @@ def _make_bin(tmp_path: Path, uid: int = 0) -> Path:
 def _bash_path(path: Path) -> str:
     if os.name == "nt":
         out = subprocess.run(
-            ["bash", "-c", 'command -v cygpath >/dev/null && cygpath -u "$1" || printf "%s" "$1"', "_", str(path)],
+            [BASH, "-c", 'command -v cygpath >/dev/null && cygpath -u "$1" || printf "%s" "$1"', "_", str(path)],
             capture_output=True, text=True, check=True,
         )
         return out.stdout.strip()
@@ -111,7 +129,7 @@ def _fake_curl_for_update(bin_dir: Path, tarballs: dict[str, Path], log_file: Pa
 def test_update_requires_root(tmp_path):
     bin_dir = _make_bin(tmp_path, uid=1000)
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=(tmp_path / "opt").as_posix()),
         capture_output=True, text=True,
     )
@@ -127,7 +145,7 @@ def test_update_offline_keeps_installed_version(tmp_path):
     log = tmp_path / "curl.log"
     _fake_curl_for_update(bin_dir, {}, log)
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -145,7 +163,7 @@ def test_update_damaged_tarball_keeps_installed_version(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_curl_for_update(bin_dir, {"main": bad}, tmp_path / "curl.log")
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -162,7 +180,7 @@ def test_update_missing_pi_folder_keeps_installed_version(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_curl_for_update(bin_dir, {"main": tar}, tmp_path / "curl.log")
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -184,7 +202,7 @@ def test_update_installs_and_stamps_branch_and_version(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_curl_for_update(bin_dir, {"main": tar}, tmp_path / "curl.log")
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -209,7 +227,7 @@ def test_update_failed_install_exits_nonzero_without_restamping(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_curl_for_update(bin_dir, {"main": tar}, tmp_path / "curl.log")
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -232,7 +250,7 @@ def test_update_falls_back_to_main_when_branch_deleted(tmp_path):
     log = tmp_path / "curl.log"
     _fake_curl_for_update(bin_dir, {"main": tar}, log)
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -259,7 +277,7 @@ def test_update_skips_install_when_up_to_date(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_curl_for_update(bin_dir, {"main": tar}, tmp_path / "curl.log")
     done = subprocess.run(
-        ["bash", str(UPDATE_SH)],
+        [BASH, str(UPDATE_SH)],
         env=_env(bin_dir, DESK_DEST=dest.as_posix()),
         capture_output=True, text=True,
     )
@@ -299,7 +317,7 @@ def _fake_models_tools(bin_dir: Path, log_file: Path, *, bad_model: str = "", fa
 def test_get_models_requires_root(tmp_path):
     bin_dir = _make_bin(tmp_path, uid=1000)
     done = subprocess.run(
-        ["bash", str(GET_MODELS_SH)],
+        [BASH, str(GET_MODELS_SH)],
         env=_env(bin_dir, DESK_MODELS_DIR=(tmp_path / "models").as_posix()),
         capture_output=True, text=True,
     )
@@ -316,7 +334,7 @@ def test_get_models_skips_valid_and_downloads_missing(tmp_path):
     log = tmp_path / "curl.log"
     _fake_models_tools(bin_dir, log)
     done = subprocess.run(
-        ["bash", str(GET_MODELS_SH)],
+        [BASH, str(GET_MODELS_SH)],
         env=_env(bin_dir, DESK_MODELS_DIR=models.as_posix()),
         capture_output=True, text=True,
     )
@@ -338,7 +356,7 @@ def test_get_models_deletes_part_on_bad_checksum(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_models_tools(bin_dir, tmp_path / "curl.log", bad_model="face_antispoof_minifas.onnx")
     done = subprocess.run(
-        ["bash", str(GET_MODELS_SH)],
+        [BASH, str(GET_MODELS_SH)],
         env=_env(bin_dir, DESK_MODELS_DIR=models.as_posix()),
         capture_output=True, text=True,
     )
@@ -354,7 +372,7 @@ def test_get_models_deletes_part_on_curl_failure(tmp_path):
     bin_dir = _make_bin(tmp_path)
     _fake_models_tools(bin_dir, tmp_path / "curl.log", fail_model="face_recognition_sface_2021dec.onnx")
     done = subprocess.run(
-        ["bash", str(GET_MODELS_SH)],
+        [BASH, str(GET_MODELS_SH)],
         env=_env(bin_dir, DESK_MODELS_DIR=models.as_posix()),
         capture_output=True, text=True,
     )
@@ -412,7 +430,7 @@ def _setup_firstboot(tmp_path: Path, *, user_exists: bool = True, online: bool =
 
 def _run_firstboot(script: Path, bin_dir: Path, done_file: Path, apt_wait: Path, *args: str):
     return subprocess.run(
-        ["bash", str(script), *args],
+        [BASH, str(script), *args],
         env=_env(
             bin_dir,
             DESK_FIRSTBOOT_DONE=done_file.as_posix(),
