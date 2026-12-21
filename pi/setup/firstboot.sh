@@ -11,7 +11,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 BOOT="$(dirname "$HERE")"
 LOG="$BOOT/desk-presence-setup.log"
-DONE=/var/lib/desk-presence/firstboot-done
+DONE="${DESK_FIRSTBOOT_DONE:-/var/lib/desk-presence/firstboot-done}"
 
 exec >>"$LOG" 2>&1
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
@@ -31,8 +31,9 @@ USER_NAME="${1:-$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1; e
 USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)" ||
     fail "no user account '$USER_NAME' (set one up in Raspberry Pi Imager)"
 
+NET_TRIES="${DESK_NET_TRIES:-120}"
 say "Waiting for the internet..."
-for _ in $(seq 120); do
+for _ in $(seq "$NET_TRIES"); do
     getent hosts archive.raspberrypi.com >/dev/null && break
     sleep 10
 done
@@ -41,13 +42,14 @@ getent hosts archive.raspberrypi.com >/dev/null ||
 
 # The desktop's own update checker can be using the package tools at the same
 # time, so wait for it instead of failing.
-APT_WAIT=/etc/apt/apt.conf.d/90desk-presence-firstboot
+APT_WAIT="${DESK_APT_WAIT:-/etc/apt/apt.conf.d/90desk-presence-firstboot}"
 echo 'DPkg::Lock::Timeout "600";' >"$APT_WAIT"
 
 # The Pi has no clock battery. Until the time is set, the package lists look
 # like they come from the future and get refused.
+TIME_TRIES="${DESK_TIME_TRIES:-36}"
 say "Waiting for the clock to be set..."
-for _ in $(seq 36); do
+for _ in $(seq "$TIME_TRIES"); do
     [ "$(timedatectl show -p NTPSynchronized --value)" = yes ] && break
     sleep 5
 done

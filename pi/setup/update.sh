@@ -7,7 +7,7 @@
 set -uo pipefail
 
 REPO=The-Osprey1/Camera-Buddy
-DEST=/opt/desk-presence
+DEST="${DESK_DEST:-/opt/desk-presence}"
 if [ "$(id -u)" -ne 0 ]; then
     echo "Please run with sudo."
     exit 1
