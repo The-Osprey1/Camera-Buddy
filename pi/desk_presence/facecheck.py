@@ -28,13 +28,12 @@ from typing import Callable, Iterator, TextIO
 import numpy as np
 
 from . import faces
-from .check import CAMERA_STALL_SECONDS, OK, PROBLEM, WARNING, CameraFeed, CameraProblem, Result, show
+from .check import CAMERA_STALL_SECONDS, CAMERA_START_SECONDS, OK, PROBLEM, WARNING, CameraFeed, CameraProblem, Result, show
 from .config import Settings
 from .pose import Frame
 from .presence import Observation, PresenceTracker, State
 from .unlock import UnlockPolicy
 
-CAMERA_START_SECONDS = 150.0
 # One look per this many seconds while enrolling, so the looks differ a little.
 ENROLL_EVERY = 0.25
 ENOUGH_LOOKS = 20

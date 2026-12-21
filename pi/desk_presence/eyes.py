@@ -203,6 +203,7 @@ class EyeAnimator:
         self.react_at = 0.0
         self.next_blink: float | None = None
         self.blink_at = float("-inf")
+        self._blink_length = BLINK_SECONDS
         self.next_glance = 0.0
         self.glance = (0.0, 0.0)
         self.glance_until = 0.0
@@ -277,7 +278,7 @@ class EyeAnimator:
         if not dt:
             self.gaze[0].value, self.gaze[1].value = tx, ty
         # Fast eye moves stretch the eyes along the move a little.
-        stretch = min(4.0, 0.25 * math.hypot(self.gaze[0].speed * REACH_X, self.gaze[1].speed * REACH_Y) / 4)
+        stretch = min(4.0, 0.0625 * math.hypot(self.gaze[0].speed * REACH_X, self.gaze[1].speed * REACH_Y))
 
         openness = self._blink(now, shape)
         breath = 1.0 + 0.03 * math.sin(now * 2 * math.pi / 4.0)  # one slow breath in 4 s
@@ -298,13 +299,12 @@ class EyeAnimator:
                 self.next_blink = now + self.rng.uniform(2.5, 6.5)
             self._blink_length = BLINK_SECONDS * (1.6 if tired > 1.5 else 1.0)
         into = now - self.blink_at
-        length = getattr(self, "_blink_length", BLINK_SECONDS)
-        if into >= length or shape.closed > 0.9:
+        if into >= self._blink_length or shape.closed > 0.9:
             return 1.0
-        shut = length * 0.35
+        shut = self._blink_length * 0.35
         if into < shut:
             return 1.0 - (into / shut) ** 2
-        u = (into - shut) / (length - shut)
+        u = (into - shut) / (self._blink_length - shut)
         return 1.0 - (1.0 - u) ** 2
 
 
@@ -405,7 +405,8 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         else:
             stretch += 1.5  # stretched in the air
         dy -= hop
-    if look.extra in ("hand", "note", "heart", "question", "bang", "zzz"):
+    extra = look.extra or ("zzz" if look.mood == "sleep" else "")
+    if extra in ("hand", "note", "heart", "question", "bang", "zzz"):
         dx -= 8  # make room at the right edge
     right_edge, eye_top = 0, 0
     for side, cx in ((-1, LEFT_X), (1, RIGHT_X)):
@@ -417,7 +418,6 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         _eye(d, box, shape, side)
         right_edge, eye_top = max(right_edge, round(box[2])), round(box[1])
 
-    extra = look.extra or ("zzz" if look.mood == "sleep" else "")
     if extra == "hand":
         _hand(d, now)
     elif extra == "note":

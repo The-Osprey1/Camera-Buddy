@@ -289,28 +289,34 @@ def make_sound(notes) -> bytes:
     """A short WAV (16-bit, mono) of the notes, built in memory."""
     samples = array("h")
     phase = 0.0
+    phase_step = 2 * math.pi / SOUND_RATE
+    wobble_step = 2 * math.pi * 11 / SOUND_RATE
+    inv_attack = 1.0 / (SOUND_RATE * 0.006)
+    scale = 32767 * SOUND_VOLUME * 0.8
     for start, end, ms, style in notes:
         n = int(SOUND_RATE * ms / 1000)
         if style == "rest":
             samples.extend([0] * n)
             continue
-        attack, release = int(SOUND_RATE * 0.006), int(SOUND_RATE * (0.012 if style == "blip" else 0.03))
+        inv_release = 1.0 / (SOUND_RATE * (0.012 if style == "blip" else 0.03))
+        ratio = end / start
+        denom = max(1, n - 1)
+        is_wobble = style == "wobble"
+        is_buzz = style == "buzz"
+        is_blip = style == "blip"
         for i in range(n):
-            t = i / max(1, n - 1)
-            freq = start * (end / start) ** t  # slides evenly to the ear
-            if style == "wobble":
-                freq *= 1 + 0.06 * math.sin(2 * math.pi * 11 * i / SOUND_RATE)
-            phase += 2 * math.pi * freq / SOUND_RATE
-            if style == "buzz":
+            t = i / denom
+            freq = start * (ratio ** t)  # slides evenly to the ear
+            if is_wobble:
+                freq *= 1 + 0.06 * math.sin(wobble_step * i)
+            phase += phase_step * freq
+            if is_buzz:
                 wave = sum(math.sin(k * phase) / k for k in (1, 3, 5, 7)) * 0.8
             else:  # a soft, slightly electronic tone
                 wave = math.sin(phase) + 0.22 * math.sin(2 * phase) + 0.08 * math.sin(3 * phase)
-            if style == "blip":
-                level = math.exp(-5.0 * t)
-            else:
-                level = 1.0
-            level *= min(1.0, i / attack, (n - i) / release)
-            samples.append(int(32767 * SOUND_VOLUME * 0.8 * wave * level))
+            level = math.exp(-5.0 * t) if is_blip else 1.0
+            level *= min(1.0, i * inv_attack, (n - i) * inv_release)
+            samples.append(int(scale * wave * level))
     if sys.byteorder == "big":
         samples.byteswap()
     data = samples.tobytes()
@@ -742,19 +748,20 @@ class Helper:
         # A lock waiting to be graded, once it's clear whether you were still there.
         self.grading: dict | None = None
 
-    def send(self, message: str) -> None:
-        assert message in TO_PI
+    def _write(self, line: str) -> None:
         with self.write_lock:
             if self.port is not None:
-                self.port.write((message + "\n").encode("ascii"))
+                self.port.write((line + "\n").encode("ascii"))
+
+    def send(self, message: str) -> None:
+        assert message in TO_PI
+        self._write(message)
 
     def send_input(self, idle: float | None) -> None:
         """Tells the Pi how long ago the keyboard or mouse was used, so it never locks while you type."""
         if idle is None:
             return
-        with self.write_lock:
-            if self.port is not None:
-                self.port.write(f"INPUT {min(int(idle), 999999)}\n".encode("ascii"))
+        self._write(f"INPUT {min(int(idle), 999999)}")
 
     def record(self, kind: str, **details) -> None:
         """Adds one line to history.jsonl, for the scorecard."""
@@ -780,9 +787,7 @@ class Helper:
     def send_pin(self, pin: str) -> None:
         if not valid_pin(pin):
             return
-        with self.write_lock:
-            if self.port is not None:
-                self.port.write(f"PIN {pin}\n".encode("ascii"))
+        self._write(f"PIN {pin}")
 
     def offer_pin_box(self) -> None:
         """Shows the PIN box, unless one is open, you said "Not now" lately, or the PC is locked."""
@@ -837,8 +842,8 @@ class Helper:
             self.undim()
             return
         if message == "MEDIA PLAY_PAUSE":
-            if self.locked:
-                return  # nothing to play to while the PC is locked
+            if self.locked is not False:
+                return  # only press once confirmed unlocked
             press_play_pause()
         idle = seconds_since_input()
         if message == "LOCK_HELD TYPING":
@@ -898,14 +903,15 @@ class Helper:
         elif self.idle_from is not None:
             since = time.strftime("%H:%M:%S", time.localtime(self.idle_from))
             seen = self.camera.summary(self.idle_from, now)
+            unused = max(0.0, now - idle - self.idle_from)
             self.record(
-                "spell", seconds=round(now - idle - self.idle_from),
+                "spell", seconds=round(unused),
                 nobody=self.camera.seconds_of("nobody", self.idle_from, now) if self.camera.heard_at else None,
                 locked=self.last_lock_at is not None and self.last_lock_at >= self.idle_from,
             )
             log.info(
                 "Keyboard and mouse used again after %s unused%s",
-                span(now - idle - self.idle_from),
+                span(unused),
                 aside(f"since {since}", seen and f"camera: {seen}"),
             )
             self.idle_from = None
@@ -945,12 +951,14 @@ class Helper:
         import serial
 
         with serial.Serial(name, timeout=0.2, write_timeout=WRITE_TIMEOUT) as port:
-            self.port = port
+            with self.write_lock:
+                self.port = port
             log.info("Connected to the Pi on %s", name)
             try:
                 self.talk(port, serial.SerialTimeoutException)
             finally:
-                self.port = None
+                with self.write_lock:
+                    self.port = None
 
     def talk(self, port, write_timeout: type[Exception]) -> None:
         """Tells the Pi whether the PC is locked and handles what it says, until stopped."""
@@ -991,34 +999,37 @@ class Helper:
         watch_hotkey(self.request_pause)
         waiting_logged = False
         last_problem = None
-        while not self.stop.is_set():
-            name = self.port_name or find_pi_port()
-            if name is None:
-                if not waiting_logged:
-                    log.info("Waiting for the Pi to be plugged in...")
-                    waiting_logged, last_problem = True, None
-                self.stop.wait(3)
-                continue
-            waiting_logged = False
-            try:
-                self.run_connected(name)
-            except (OSError, serial.SerialException) as e:
-                if str(e) != last_problem:  # once, not every 3 seconds
-                    log.info("Lost the Pi (%s); will reconnect", e)
-                    last_problem = str(e)
-                self.stop.wait(3)
-            except Exception as e:
-                if repr(e) != last_problem:
-                    log.exception("Something went wrong; starting over")
-                    last_problem = repr(e)
-                self.stop.wait(3)
+        try:
+            while not self.stop.is_set():
+                name = self.port_name or find_pi_port()
+                if name is None:
+                    if not waiting_logged:
+                        log.info("Waiting for the Pi to be plugged in...")
+                        waiting_logged, last_problem = True, None
+                    self.stop.wait(3)
+                    continue
+                waiting_logged = False
+                try:
+                    self.run_connected(name)
+                except (OSError, serial.SerialException) as e:
+                    if str(e) != last_problem:  # once, not every 3 seconds
+                        log.info("Lost the Pi (%s); will reconnect", e)
+                        last_problem = str(e)
+                    self.stop.wait(3)
+                except Exception as e:
+                    if repr(e) != last_problem:
+                        log.exception("Something went wrong; starting over")
+                        last_problem = repr(e)
+                    self.stop.wait(3)
+        finally:
+            self.finish_grading()
         log.info("Stopped")
 
 
 def read_history(path: Path) -> list[dict]:
     entries = []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     entry = json.loads(line)
