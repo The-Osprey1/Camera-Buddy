@@ -23,17 +23,27 @@ from .pose import LEFT_EAR, NOSE, RIGHT_EAR, Person
 
 # The picture is shrunk by this much each way before comparing (640 x 480 -> 160 x 120).
 STEP = 4
+# Compare pictures at least this far apart, so 30 FPS doesn't shrink hand movement
+# between frames below the moving threshold (and to save CPU on the Pi).
+SAMPLE_INTERVAL = 0.08
 # A pixel is moving when its grey level changed by more than this (0 to 255).
-CHANGE = 25
-# A side patch: this many shoulder widths wide and tall, level with the head, its
-# middle this many shoulder widths out from the head's middle.
-PATCH = 0.8
+CHANGE = 20
+# Face patch (shoulder widths square), kept separate from the side patches.
+FACE_PATCH = 0.8
+# Side patches: slightly wider and taller, and centered a touch above the head
+# middle so natural desk waves stay inside without overlapping the face box.
+PATCH_W = 1.0
+PATCH_H = 1.1
 OUT = 0.95
-# Enough of the patch must be moving, and the face patch much less.
-MOVING = 0.06
+UP = 0.1
+# Enough moving area (relative to shoulder-width squared, so patch size and
+# edge clipping can't dilute the peaks of a wave), and the face much calmer.
+MOVING_AREA = 0.02
+MIN_MOVING_PIXELS = 12
 FACE_CALM = 0.5
-# A swing: the middle of the movement crossing this share of the patch's width.
-SWING = 0.18
+# A swing: the movement middle crossing this many shoulder widths. Measured
+# relative to the head (not patch width) so edge clipping can't fake a jump.
+SWING = 0.10
 TURNS = 2
 SECONDS = 3.0
 # A swing is forgotten after this long with no movement (a wave pauses at each end).
@@ -48,13 +58,13 @@ def shrink(image: np.ndarray) -> np.ndarray:
     return small.astype(np.int16)
 
 
-def _box(cx: float, cy: float, size: float, w: int, h: int) -> tuple[int, int, int, int] | None:
+def _box(cx: float, cy: float, width_px: float, height_px: float, w: int, h: int) -> tuple[int, int, int, int] | None:
     """Pixel box (left, top, right, bottom) in the shrunken picture, or None when
     too little of it is in view."""
-    half = size / 2
-    left, right = max(0, int(cx - half)), min(w, int(cx + half))
-    top, bottom = max(0, int(cy - half)), min(h, int(cy + half))
-    if (right - left) < size * 0.4 or (bottom - top) < size * 0.4 or right - left < 3 or bottom - top < 3:
+    half_w, half_h = width_px / 2, height_px / 2
+    left, right = max(0, int(cx - half_w)), min(w, int(cx + half_w))
+    top, bottom = max(0, int(cy - half_h)), min(h, int(cy + half_h))
+    if (right - left) < width_px * 0.35 or (bottom - top) < height_px * 0.35 or right - left < 3 or bottom - top < 3:
         return None
     return left, top, right, bottom
 
@@ -63,15 +73,20 @@ class MotionWave:
     def __init__(self, min_score: float = 0.3):
         self.score = min_score
         self.previous: np.ndarray | None = None
-        self.middle: list[float | None] = [None, None]  # smoothed middle of the movement
+        self.previous_at: float | None = None
+        self.middle: list[float | None] = [None, None]  # smoothed middle of movement (shoulder widths from head)
         self.extreme: list[float | None] = [None, None]
         self.heading = [0, 0]
         self.turns: list[deque[float]] = [deque(), deque()]
         self.last_moving = [0.0, 0.0]  # share of each side patch moving
+        self.last_face_share = 0.0
         self.moved_at = [float("-inf"), float("-inf")]
 
     def reset(self) -> None:
         self.previous = None
+        self.previous_at = None
+        self.last_moving = [0.0, 0.0]
+        self.last_face_share = 0.0
         for side in (0, 1):
             self._reset_side(side)
 
@@ -81,14 +96,24 @@ class MotionWave:
         self.heading[side] = 0
         self.turns[side].clear()
 
+    def turning(self, now: float) -> bool:
+        """True once at least one swing has been seen inside SECONDS (early feedback)."""
+        for turns in self.turns:
+            while turns and now - turns[0] > SECONDS:
+                turns.popleft()
+        return any(self.turns)
+
     def update(self, image: np.ndarray | None, person: Person, width: float, now: float) -> bool:
         """True once a hand has waved beside the head. width: shoulder width as a share of
         the picture's width."""
         if image is None:
             self.reset()
             return False
+        if self.previous is not None and self.previous_at is not None and 0 <= now - self.previous_at < SAMPLE_INTERVAL:
+            return False
         grey = shrink(image)
         previous, self.previous = self.previous, grey
+        self.previous_at = now
         if previous is None or previous.shape != grey.shape:
             return False
         h, w = grey.shape
@@ -96,27 +121,53 @@ class MotionWave:
         if head is None:
             self.reset()
             self.previous = grey
+            self.previous_at = now
             return False
-        moving = np.abs(grey - previous) > CHANGE
-
+        scale = width * w  # one shoulder width, in shrunken pixels
+        if scale < 4:
+            return False
         hx, hy = head
-        size = PATCH * width * w
-        face = _box(hx, hy, size, w, h)
-        face_share = float(moving[face[1]:face[3], face[0]:face[2]].mean()) if face else 0.0
+        face = _box(hx, hy, FACE_PATCH * scale, FACE_PATCH * scale, w, h)
+        if face is None:
+            # Can't check head stillness reliably when the head box is clipped off-frame.
+            self.last_face_share = 0.0
+            for side in (0, 1):
+                self._fade(side, now)
+                self.last_moving[side] = 0.0
+            return False
+
+        moving = np.abs(grey - previous) > CHANGE
+        unit_area = scale * scale
+        face_count = int(moving[face[1]:face[3], face[0]:face[2]].sum())
+        self.last_face_share = face_count / unit_area
+        patch_w, patch_h = PATCH_W * scale, PATCH_H * scale
+        patch_y = hy - UP * scale
         for side, sign in ((0, -1), (1, 1)):  # the picture's left, then its right
-            box = _box(hx + sign * OUT * width * w, hy, size, w, h)
+            box = _box(hx + sign * OUT * scale, patch_y, patch_w, patch_h, w, h)
             if box is None:
                 self._reset_side(side)
                 self.last_moving[side] = 0.0
                 continue
-            patch = moving[box[1]:box[3], box[0]:box[2]]
-            share = float(patch.mean())
-            self.last_moving[side] = share
-            if share < MOVING or face_share > FACE_CALM * share:
+            left, top, right, bottom = box
+            # Never let a side patch overlap the face patch.
+            if sign < 0:
+                right = min(right, face[0])
+            else:
+                left = max(left, face[2])
+            if right - left < 3 or bottom - top < 3:
+                self._reset_side(side)
+                self.last_moving[side] = 0.0
+                continue
+            patch = moving[top:bottom, left:right]
+            count = int(patch.sum())
+            area = count / unit_area
+            self.last_moving[side] = area
+            if count < MIN_MOVING_PIXELS or area < MOVING_AREA or face_count > FACE_CALM * count:
                 self._fade(side, now)
                 continue
             xs = np.nonzero(patch)[1]
-            x = float(xs.mean()) / patch.shape[1]  # 0 to 1 across the patch
+            # Head-relative horizontal position in shoulder widths.
+            x = (float(xs.mean()) + left - hx) / scale
             if self._swing(side, x, now):
                 return True
         return False
