@@ -95,8 +95,13 @@ camera pictures, faceprints, or your Windows PIN.
 
 By default (`style = "eyes"` under `[display]`) the screen shows a pair of eyes. They look
 at you while you sit and up at you when you stand, glance about when nobody's there, turn
-worried toward the door during the lock countdown, and sleep while the PC is locked. They
-blink every few seconds. A caption under them says what's happening when it matters: the
+worried toward the door during the lock countdown, and sleep while the PC is locked. Moods
+are made from eyelids (top lids that drop and slant, cheeks that push up from below) and
+blend into each other with a little springy overshoot. The eyes breathe, glance about,
+blink (sometimes twice), turn toward something before reacting to it, and add a small
+extra when it fits: a sweat drop during the countdown, a heart when it knows you, Z's while
+asleep, a "?" or "!". Buddy is cheerier for a while after you come back or wave, and
+drowsier late at night (by the Pi's clock). A caption under them says what's happening when it matters: the
 countdown, a lock held because you're typing, someone behind you, a face-unlock result or a
 problem (on a lit bar). Starting up, camera problems and `desk-check` still use the text
 screen. If the eyes look away from you rather than at you, set `eyes_mirror = true`. For

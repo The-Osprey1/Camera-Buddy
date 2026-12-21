@@ -7,7 +7,9 @@ import pytest
 
 from desk_presence import config
 from desk_presence.display import Display, Snapshot, observed, render
-from desk_presence.eyes import EyeAnimator, Look, choose, draw, toward
+import time
+
+from desk_presence.eyes import SHAPES, EyeAnimator, Look, choose, draw, energy_at, toward
 from desk_presence.presence import PresenceTracker, State
 from helpers import frame, person
 from test_display import FakeBackend
@@ -53,7 +55,7 @@ def test_eyes_look_toward_you():
 
 
 def test_every_mood_and_caption_fits_the_screen():
-    moods = ["calm", "happy", "worried", "sleepy", "sleep", "surprised", "focused", "curious"]
+    moods = list(SHAPES)
     for mood in moods:
         for x, y in ((-1, -1), (0, 0), (1, 1)):
             for caption, alert in (("", False), ("SOMEONE BEHIND YOU", True), ("TEST LOCK IN 4.9S", False)):
@@ -104,3 +106,74 @@ def test_style_setting_is_checked(tmp_path):
     path.write_text('[display]\nstyle = "googly"\n')
     with pytest.raises(ValueError):
         config.load(path)
+
+
+
+NOON = lambda: time.struct_time((2026, 12, 21, 12, 0, 0, 0, 355, 0))
+LATE = lambda: time.struct_time((2026, 12, 21, 23, 40, 0, 0, 355, 0))
+
+
+def lit(image):
+    return sum(bin(b).count("1") for b in image.tobytes())
+
+
+def test_extras_match_the_moment():
+    assert choose(seen(state=State.AWAY, lock_seconds=2.0), 10).extra == "sweat"
+    assert choose(seen(action="HELD: TYPING", action_until=20), 10).extra == "question"
+    assert choose(seen(second_person=True), 10).extra == "bang"
+    assert choose(seen(pc_status="LOCK_SCREEN"), 10).extra == "zzz"
+    assert choose(seen(face_result="WOULD UNLOCK", face_until=20), 10).extra == "heart"
+    assert choose(seen(face="FACE REFUSED"), 10).mood == "annoyed"
+    assert choose(seen(face="UNLOCK FAILED"), 10).mood == "sad"
+
+
+def test_looks_first_then_reacts():
+    eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
+    eyes.render(seen(), 10.0)
+    eyes.render(seen(second_person=True), 10.1)
+    assert eyes.mood == "calm"  # still turning toward it
+    eyes.render(seen(second_person=True), 10.4)
+    assert eyes.mood == "surprised"
+
+
+def test_moods_blend_instead_of_jumping():
+    eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
+    eyes.render(seen(), 10.0)
+    sizes = [eyes.render(seen(second_person=True), 10.0 + i * 0.05) and eyes.parts["h"].value for i in range(1, 30)]
+    steps = [b - a for a, b in zip(sizes, sizes[1:])]
+    assert max(abs(x) for x in steps) < 4  # no snap
+    assert max(sizes) > 34 + 7  # overshoots the surprised size a touch: stretch
+
+
+def test_buddy_breathes_while_you_sit():
+    eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
+    eyes.next_blink = eyes.next_glance = 1e9  # no blinks or glances
+    heights = [eyes.render(seen(), 10 + i * 0.25).getbbox() for i in range(17)]
+    assert len({b[3] - b[1] for b in heights}) > 1
+
+
+def test_drowsy_late_at_night():
+    assert energy_at(12) == 1.0 and energy_at(23.5) < 0.6 and energy_at(3) < 0.6
+    day, night = (EyeAnimator(rng=random.Random(1), clock=c) for c in (NOON, LATE))
+    for e in (day, night):
+        e.next_blink = e.next_glance = 1e9
+    assert lit(night.render(seen(), 10)) < 0.8 * lit(day.render(seen(), 10))
+
+
+def test_a_happy_hop_when_you_come_back():
+    eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
+    eyes.render(seen(state=State.AWAY, look_x=None), 10.0)
+    eyes.render(seen(), 10.1)
+    assert eyes.cheer > 0.8
+    eyes.render(seen(), 10.5)
+    assert eyes.mood == "calm" and eyes.parts["bottom"].value > 0.2  # smiling while it greets you
+
+
+def test_sometimes_blinks_twice():
+    eyes = EyeAnimator(rng=random.Random(4), clock=NOON)
+    eyes.next_glance = 1e9
+    shut = [lit(eyes.render(seen(), 10 + i * 0.04)) for i in range(1500)]
+    full = max(shut)
+    starts = [i for i, (a, b) in enumerate(zip(shut, shut[1:])) if b < 0.5 * full <= a]
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert any(g * 0.04 < 0.5 for g in gaps)  # two blinks close together
