@@ -79,7 +79,7 @@ class LockPolicy:
                 self.held = False
                 if obs.state is State.SEATED and pc_locked is not True:
                     self.armed = True
-            decisions += self._second_person(obs, now)
+            decisions += self._second_person(obs, now, pc_locked, paused)
 
         decisions += self._undim(pc_locked, paused, input_age)
         away_for = now - self.absent_since if obs.state is State.AWAY and self.absent_since is not None else None
@@ -127,8 +127,10 @@ class LockPolicy:
         reason = "paused" if paused else "you're back" if self.absent_since is None else "keys or mouse used"
         return [Decision("undim", reason)]
 
-    def _second_person(self, obs: Observation, now: float) -> list[Decision]:
-        if not obs.second_person or self.s.action == "off":
+    def _second_person(
+        self, obs: Observation, now: float, pc_locked: bool | None, paused: bool
+    ) -> list[Decision]:
+        if paused or pc_locked is True or not obs.second_person or self.s.action == "off":
             self.second_since = None
             return []
         if self.second_since is None:
@@ -141,5 +143,7 @@ class LockPolicy:
         out = [Decision("warn_second_person", "a second person is in view")]
         if self.s.action == "lock":
             self.armed = False
+            self.dimmed = False
+            self.last_lock = now
             out.append(Decision("lock", "a second person is in view"))
         return out
