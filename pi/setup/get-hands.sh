@@ -13,11 +13,13 @@ fi
 VENV=/opt/desk-presence/hands-venv
 MODELS=/opt/desk-presence/models
 # Change this when the package list below changes, so every Pi installs it afresh.
-STAMP="$VENV/.installed-1"
-# MediaPipe 0.10.18 is the newest with Raspberry Pi (64-bit) builds; it needs Python 3.9 to 3.12.
+STAMP="$VENV/.installed-2"
+# MediaPipe 1.5 has 64-bit Raspberry Pi builds for any Python 3; these versions work
+# with Python 3.11 (Bookworm) to 3.13 (Trixie). MediaPipe first, then what it needs
+# (its own list asks for the full OpenCV and a sound library it doesn't use here).
 PACKAGES=(
-    mediapipe==0.10.18 numpy==1.26.4 opencv-python-headless==4.10.0.84 matplotlib==3.9.4
-    absl-py==2.1.0 attrs==24.2.0 flatbuffers==24.3.25 protobuf==4.25.5
+    mediapipe==1.5.0 numpy==2.3.5 opencv-python-headless==5.1.0.95 matplotlib==3.11.2
+    absl-py==2.5.1 certifi==2026.11.20 flatbuffers==25.12.19
 )
 MODEL_URL=https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task
 MODEL_SUM=97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482
@@ -27,8 +29,8 @@ if [ "$(uname -m)" != aarch64 ]; then
     echo "Hand tracking needs 64-bit Raspberry Pi OS; gestures will use the body points only."
     exit 1
 fi
-if ! python3 -c 'import sys; sys.exit(not (3, 9) <= sys.version_info[:2] <= (3, 12))'; then
-    echo "Hand tracking needs Python 3.9 to 3.12 (this Pi has $(python3 -V)); gestures will use the body points only."
+if ! python3 -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))'; then
+    echo "Hand tracking needs Python 3.11 to 3.13 (this Pi has $(python3 -V)); gestures will use the body points only."
     exit 1
 fi
 
@@ -42,7 +44,7 @@ if [ ! -f "$STAMP" ]; then
         PIP_CONFIG_FILE=/dev/null "$VENV.new/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir --only-binary=:all: \
             --no-deps "${PACKAGES[0]}" &&
         MPLCONFIGDIR=/tmp "$VENV.new/bin/python" -c 'from mediapipe.tasks.python import vision' 2>/dev/null; then
-        touch "$VENV.new/.installed-1"
+        touch "$VENV.new/.installed-2"
         rm -rf "$VENV.old"
         [ -e "$VENV" ] && mv "$VENV" "$VENV.old"
         mv "$VENV.new" "$VENV"

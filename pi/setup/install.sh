@@ -16,8 +16,9 @@ USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)" || {
 }
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
+# libegl1 and libgles2: hand tracking (MediaPipe) loads them even on the processor.
 # python3-opencv and python3-munkres are needed by picamera2's decoder for the pose model's results.
-PACKAGES=(imx500-all python3-picamera2 python3-opencv python3-munkres python3-serial python3-gpiozero python3-numpy python3-luma.oled python3-pil i2c-tools python3-venv)
+PACKAGES=(imx500-all python3-picamera2 python3-opencv python3-munkres python3-serial python3-gpiozero python3-numpy python3-luma.oled python3-pil i2c-tools python3-venv libegl1 libgles2)
 MISSING=no
 for p in "${PACKAGES[@]}"; do
     dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "ok installed" || MISSING=yes
