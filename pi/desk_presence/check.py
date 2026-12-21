@@ -432,7 +432,10 @@ def judge_power(flags: int | None) -> Result:
 def read_usb(settings: Settings) -> tuple[str | None, bool]:
     """How the PC sees the Pi's USB-C port, and whether the keyboard and data line exist."""
     states = sorted(Path("/sys/class/udc").glob("*/state"))
-    state = states[0].read_text().strip() if states else None
+    try:
+        state = states[0].read_text().strip() if states else None
+    except OSError:
+        state = None
     devices = Path(settings.keyboard_device).exists() and Path(settings.helper_device).exists()
     return state, devices
 
@@ -474,7 +477,22 @@ def where_head(samples: list[Sample]) -> str:
     return f"{percent(statistics.median(tops))} down, {percent(statistics.median(xs))} across"
 
 
-def report(results: list[Result], seen: dict[str, list[Sample]], practice_mode: bool) -> str:
+def installed_version(dest: Path = Path("/opt/desk-presence")) -> str:
+    """Short commit and branch recorded by setup/update.sh, or empty if unknown."""
+    try:
+        version = (dest / "version").read_text(encoding="utf-8").strip()
+    except OSError:
+        version = ""
+    try:
+        branch = (dest / "branch").read_text(encoding="utf-8").strip()
+    except OSError:
+        branch = ""
+    if version and branch:
+        return f"{version} ({branch})"
+    return version or branch
+
+
+def report(results: list[Result], seen: dict[str, list[Sample]], practice_mode: bool, version: str = "") -> str:
     width = len(PROBLEM)
     lines = ["", "RESULTS", ""]
     for r in results:
@@ -488,6 +506,8 @@ def report(results: list[Result], seen: dict[str, list[Sample]], practice_mode: 
             f"standing {where_head(seen['stand'])}.",
             width=78,
         )
+    if version:
+        lines.append(f"Installed version: {version}")
     if practice_mode:
         lines.append("Practice mode is on: it writes down what it would do and presses nothing.")
     else:
@@ -560,7 +580,7 @@ def main(
             judge_second_person(everything),
         ]
     results.append(judge_keyboard(*read_usb(settings)))
-    text = report(results, seen, settings.practice_mode)
+    text = report(results, seen, settings.practice_mode, version=installed_version())
     folder = Path(settings.event_log).expanduser().parent / "checks"
     folder.mkdir(parents=True, exist_ok=True)
     saved = folder / time.strftime("%Y-%m-%d_%H%M%S.txt")

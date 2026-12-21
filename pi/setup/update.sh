@@ -31,6 +31,10 @@ if ! tar xzf "$TMP/code.tar.gz" -C "$TMP"; then
     exit 0
 fi
 NEW="$(echo "$TMP"/*/pi)"
+if [ ! -d "$NEW/desk_presence" ] || [ ! -d "$NEW/setup" ]; then
+    echo "The download did not contain the expected pi folder, so using the desk presence version already installed."
+    exit 0
+fi
 # GitHub's download names the commit it came from.
 VERSION="$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", "")[:7])' \
     "$TMP/code.tar.gz" 2>/dev/null)"
@@ -48,4 +52,5 @@ else
     grep "Restart the Pi" "$TMP/install.log"
     echo "Installed."
 fi
-echo "$BRANCH" >"$DEST/branch"
+printf '%s\n' "$BRANCH" >"$DEST/branch.new" && mv "$DEST/branch.new" "$DEST/branch"
+printf '%s\n' "${VERSION:-unknown}" >"$DEST/version.new" && mv "$DEST/version.new" "$DEST/version"

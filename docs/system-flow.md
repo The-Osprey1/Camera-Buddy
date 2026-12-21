@@ -68,11 +68,10 @@ until the service restarts.
 
 ## Updating an existing Pi
 
-The feature is published on `feat/ssd1306-status-display` in PR #4. To install that
-branch before it is merged, use the project's existing branch-aware updater:
+The OLED support is merged into `main` (PR #4). To update an installed Pi, run:
 
 ```sh
-sudo /opt/desk-presence/setup/update.sh feat/ssd1306-status-display
+sudo /opt/desk-presence/setup/update.sh
 sudo reboot
 ```
 
@@ -85,9 +84,11 @@ After reconnecting, run `desk-check`, then use the standalone `oled-test` descri
 in the [wiring guide](wiring.md#check-the-wiring). Verify the screen is readable in
 its final position and test both configured rotations as needed.
 
-After the feature is merged, switch the updater back to `main` explicitly:
+To test an unmerged feature branch, pass its name explicitly (and switch back
+to `main` once merged):
 
 ```sh
+sudo /opt/desk-presence/setup/update.sh <branch>
 sudo /opt/desk-presence/setup/update.sh main
 ```
 

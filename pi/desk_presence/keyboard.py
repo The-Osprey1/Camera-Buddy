@@ -54,10 +54,19 @@ class UsbKeyboard:
         flags = os.O_WRONLY | getattr(os, "O_NONBLOCK", 0)
         fd = os.open(self.device, flags)
         try:
-            self._send(fd, report(modifiers, key))
-            if hold_seconds > 0:
-                time.sleep(hold_seconds)
-            self._send(fd, RELEASE)
+            pressed = False
+            try:
+                self._send(fd, report(modifiers, key))
+                pressed = True
+                if hold_seconds > 0:
+                    time.sleep(hold_seconds)
+            finally:
+                if pressed:
+                    # Release even on SIGTERM/Ctrl+C so no modifier (Win/Shift) stays stuck.
+                    try:
+                        self._send(fd, RELEASE)
+                    except OSError:
+                        pass
         finally:
             os.close(fd)
 
