@@ -517,9 +517,9 @@ def report(settings: HabitSettings, days: int = 7, today: str | None = None) -> 
             h = (start + i) % 24
             if s.hours[h] >= 0.5:
                 out.append(f"  {h:02d}:00  {bar(s.hours[h], most)} {round(s.hours[h])}")
-        nudges = f", {s.posture_nudges} posture nudges" if s.posture_nudges else ""
-        out.append(f"  {s.reminders} break reminders, {s.long_stretches} stretches past "
-                   f"{round(settings.remind_after_minutes)} min{nudges}")
+        nudges = f". Posture nudges: {s.posture_nudges}" if s.posture_nudges else ""
+        out.append(f"  Break reminders: {s.reminders}. Stretches past "
+                   f"{round(settings.remind_after_minutes)} min: {s.long_stretches}{nudges}")
         if s.posture_seconds:
             total = s.posture_seconds
             out.append(
