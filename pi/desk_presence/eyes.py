@@ -2,7 +2,15 @@
 
 Buddy looks at you while you sit, looks up when you stand, glances about when nobody is
 there, looks worried at the door during the lock countdown, and sleeps while the PC is
-locked. It blinks every few seconds. The idea of simple pupil-less eyes with moods comes
+locked.
+
+Expressions are made from a few eyelid settings (a Shape) rather than fixed pictures: how
+far the top lids come down and how they slant, how far the cheeks push up from below, the
+eyes' size, and a lean to one side. The animator eases every setting toward the mood's
+values on a springy curve, so moods blend into each other and sizes overshoot a touch
+(squash and stretch). On top of that it adds life: slow breathing, blinks (sometimes
+double), small glances while you sit, looking toward a cause before reacting to it, and
+a mood that drifts: cheerier after you come back or wave, sleepier late at night. The idea of simple pupil-less eyes with moods comes
 from the FluxGarage RoboEyes library for these screens; the drawing here is our own.
 
 Everything here works from a display Snapshot (numbers and short labels only), so the
@@ -14,7 +22,8 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 
 from .presence import State
 
@@ -23,20 +32,51 @@ LEFT_X, RIGHT_X, EYES_Y = 40, 88, 25
 EYE_W, EYE_H, RADIUS = 34, 34, 8
 REACH_X, REACH_Y = 13, 7
 CAPTION_Y = 55
-# How quickly the eyes turn to a new target (share of the way per second).
-TURN_SPEED = 8.0
-BLINK_SECONDS = 0.18
+BLINK_SECONDS = 0.16
+# A new mood waits this long while the eyes turn toward its cause: look first, then react.
+REACT_SECONDS = 0.25
+
+
+@dataclass(frozen=True)
+class Shape:
+    """Eyelid settings, all in eye-sized units so they blend smoothly."""
+
+    w: float = EYE_W  # width in pixels
+    h: float = EYE_H  # height in pixels
+    top: float = 0.0  # top lids down this share of the eye (0 open, 1 shut)
+    slant: float = 0.0  # lids lower at the outside (+, sad or worried) or inside (-, cross)
+    bottom: float = 0.0  # cheeks push up this share from below (a smile)
+    closed: float = 0.0  # 1: a shut line (asleep)
+    lean: float = 0.0  # the eye on the side looked at grows by this share, the other shrinks
+    tilt: float = 0.0  # pixels the left eye sits higher than the right (a head tilt)
+
+
+SHAPES = {
+    "calm": Shape(),
+    "happy": Shape(bottom=0.5),
+    "worried": Shape(top=0.12, slant=0.35, h=EYE_H - 2),
+    "sleepy": Shape(top=0.62, slant=0.12),
+    "sleep": Shape(closed=1.0),
+    "surprised": Shape(w=EYE_W + 6, h=EYE_H + 7),
+    "focused": Shape(top=0.3, bottom=0.22),
+    "curious": Shape(lean=0.16, tilt=4.0),
+    "annoyed": Shape(top=0.38, slant=-0.5),
+    "sad": Shape(top=0.25, slant=0.55, h=EYE_H - 4, bottom=0.0),
+}
+FIELDS = ("w", "h", "top", "slant", "bottom", "closed", "lean", "tilt")
 
 
 @dataclass(frozen=True)
 class Look:
-    mood: str  # calm, happy, worried, sleepy, sleep, surprised, focused, curious
+    mood: str  # one of SHAPES: calm, happy, worried, sleepy, sleep, surprised, focused, ...
     x: float = 0.0  # -1 (the viewer's left) to 1 (the viewer's right)
     y: float = 0.0  # -1 up to 1 down
     caption: str = ""
     alert: bool = False  # caption on a lit bar, for problems
     wander: bool = False  # nobody to look at: glance about
-    extra: str = ""  # a little drawing beside the eyes: "hand" (waving) or "note" (music)
+    # A little drawing beside the eyes: "hand" (waving), "note" (music), "heart", "sweat",
+    # "question", "bang" (!) or "zzz".
+    extra: str = ""
     progress: float | None = None  # a bar above the caption, for a gesture being held
     bounce: bool = False  # the eyes hop, for joy
 
@@ -80,34 +120,37 @@ def choose(s, now: float, mirror: bool = False) -> Look:
     if paused:
         return Look("happy", caption=f"PAUSED {math.ceil((s.pause_until - now) / 60)} MIN")
     if face in ("FACE REFUSED", "UNLOCK FAILED", "MANUAL UNLOCK NEEDED", "UNLOCK SKIPPED"):
-        return Look("worried", you, caption=_FACE_LABELS.get(face, face), alert=True)
+        mood = {"FACE REFUSED": "annoyed", "UNLOCK FAILED": "sad"}.get(face, "worried")
+        return Look(mood, you, caption=_FACE_LABELS.get(face, face), alert=True)
     if action == "LOCK FAILED":
         return Look("worried", caption="LOCK FAILED", alert=True)
     if s.second_person:
-        return Look("surprised", caption="SOMEONE BEHIND YOU", alert=True)
+        return Look("surprised", 0.0, -0.3, caption="SOMEONE BEHIND YOU", alert=True, extra="bang")
     if s.lock_seconds is not None:
         word = "TEST LOCK" if s.practice else "LOCK"
-        return Look("worried", -1.0, 0.2, caption=f"{word} IN {max(0.0, s.lock_seconds):.1f}S")
+        return Look("worried", -1.0, 0.2, caption=f"{word} IN {max(0.0, s.lock_seconds):.1f}S", extra="sweat")
     if action == "HELLO":
         elapsed = now - (s.action_until - HELLO_SECONDS)
         line = GUIDE[int((elapsed - HELLO_WAVE) // GUIDE_LINE_SECONDS) % len(GUIDE)]
         return Look("calm", you, caption=line)
+    if action == "THUMBS UP":
+        return Look("happy", you, caption="THANKS!", extra="heart", bounce=True)
     if action == "RESUMED":
         return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
     if action == "PLAY/PAUSE":
         return Look("happy", you, caption="PLAY / PAUSE", extra="note")
     if face in ("WOULD UNLOCK", "UNLOCKED", "UNLOCKING"):
-        return Look("happy", you, caption=_FACE_LABELS.get(face, face))
+        return Look("happy", you, caption=_FACE_LABELS.get(face, face), extra="heart", bounce=True)
     if s.state is State.TOO_DARK:
-        return Look("sleepy", caption="TOO DARK TO SEE")
+        return Look("sleepy", caption="TOO DARK TO SEE", extra="zzz")
     if action == "HELD: TYPING":
-        return Look("curious", you, caption="TYPING: LOCK HELD")
+        return Look("curious", you, caption="TYPING: LOCK HELD", extra="question")
     if action in ("WOULD LOCK", "LOCK SENT"):
-        return Look("sleep", caption="TEST: WOULD LOCK" if action == "WOULD LOCK" else "LOCKED")
+        return Look("sleep", caption="TEST: WOULD LOCK" if action == "WOULD LOCK" else "LOCKED", extra="zzz")
     if locked:
         if "MATCH" in face or "CHECKING" in face:
             return Look("focused", you, caption="LOOKING FOR YOU")
-        return Look("sleep")
+        return Look("sleep", extra="zzz")
     if s.wave_hint:
         return Look("curious", you, 0.0)
     if s.state is State.STOOD_UP:
@@ -117,43 +160,152 @@ def choose(s, now: float, mirror: bool = False) -> Look:
     return Look("calm", you, 0.1)
 
 
-class EyeAnimator:
-    """Turns Looks into frames: smooth turns, blinks, and idle glances. Numbers only."""
+class Spring:
+    """A value that chases a target on a springy curve. ratio under 1 overshoots a little."""
 
-    def __init__(self, rng: random.Random | None = None, mirror: bool = False):
+    def __init__(self, value: float, stiffness: float, ratio: float):
+        self.value, self.speed = value, 0.0
+        self.k, self.c = stiffness, 2 * math.sqrt(stiffness) * ratio
+
+    def step(self, target: float, dt: float) -> float:
+        while dt > 1e-6:
+            h = min(dt, 0.02)
+            self.speed += (self.k * (target - self.value) - self.c * self.speed) * h
+            self.value += self.speed * h
+            dt -= h
+        return self.value
+
+
+def energy_at(hour: float) -> float:
+    """How awake Buddy is at this hour of the day (1 awake, lower is drowsy)."""
+    if 7 <= hour < 21:
+        return 1.0
+    if 21 <= hour < 24:
+        return 1.0 - 0.6 * (hour - 21) / 3
+    if hour < 6:
+        return 0.4
+    return 0.4 + 0.6 * (hour - 6)  # waking up between 6 and 7
+
+
+class EyeAnimator:
+    """Turns Looks into frames, with springy blends, blinks, breathing, glances and a
+    drifting mood. Works on numbers only: no pictures."""
+
+    def __init__(self, rng: random.Random | None = None, mirror: bool = False, clock=time.localtime):
         self.rng = rng or random.Random()
         self.mirror = mirror
-        self.x = self.y = 0.0
+        self.clock = clock  # for the hour of the day
         self.last: float | None = None
+        self.parts = {f: Spring(getattr(SHAPES["calm"], f), 140.0, 0.62) for f in FIELDS}
+        self.gaze = (Spring(0.0, 260.0, 0.8), Spring(0.0, 260.0, 0.8))
+        self.mood = "calm"  # the mood shown
+        self.wanted = "calm"
+        self.react_at = 0.0
         self.next_blink: float | None = None
+        self.blink_at = float("-inf")
         self.next_glance = 0.0
         self.glance = (0.0, 0.0)
+        self.glance_until = 0.0
+        self.cheer = 0.5  # drifts back to 0.5; up when you come back or wave
+        self.last_state = None
+        self.last_action = ""
+        self.greet_until = 0.0
+
+    def feel(self, snapshot, look: Look, now: float, dt: float) -> None:
+        """Mood drift: cheer rises when you come back or wave, falls on face problems."""
+        self.cheer += (0.5 - self.cheer) * min(1.0, dt / 120.0)
+        state = snapshot.state
+        if self.last_state is State.AWAY and state is State.SEATED:
+            self.cheer = min(1.0, self.cheer + 0.35)
+            self.greet_until = now + 1.6  # a happy hop to welcome you back
+        self.last_state = state
+        action = snapshot.action if snapshot.action and now < snapshot.action_until else ""
+        if action != self.last_action and action == "HELLO":
+            self.cheer = 1.0
+        self.last_action = action
+        if look.mood in ("annoyed", "sad"):
+            self.cheer = max(0.1, self.cheer - 0.3 * dt)
+
+    def target(self, look: Look, now: float) -> tuple[str, Shape, bool]:
+        """The mood to show (after the react pause) and its shape, tuned by the drift."""
+        if look.mood != self.wanted:
+            self.wanted = look.mood
+            # Look toward the cause first, unless it's falling asleep.
+            self.react_at = now + (0.0 if look.mood in ("sleep", "sleepy") else REACT_SECONDS)
+        if now >= self.react_at:
+            self.mood = self.wanted
+        mood, bounce = self.mood, look.bounce
+        if mood == "calm" and now < self.greet_until:
+            mood, bounce = "happy", True
+        shape = SHAPES.get(mood, SHAPES["calm"])
+        if mood == "calm":
+            t = self.clock()
+            energy = energy_at(t.tm_hour + t.tm_min / 60)
+            shape = replace(shape, bottom=max(0.0, (self.cheer - 0.5) * 0.6), top=(1 - energy) * 0.55)
+        return mood, shape, bounce
 
     def render(self, snapshot, now: float):
         look = choose(snapshot, now, self.mirror)
-        dt = 0.0 if self.last is None else max(0.0, min(1.0, now - self.last))
+        dt = 0.0 if self.last is None else max(0.0, min(0.5, now - self.last))
         self.last = now
+        self.feel(snapshot, look, now, dt)
+        mood, goal, bounce = self.target(look, now)
+        if dt == 0.0:  # first frame: start there
+            for f in FIELDS:
+                self.parts[f].value = getattr(goal, f)
+        shape = Shape(**{f: self.parts[f].step(getattr(goal, f), dt) for f in FIELDS})
 
+        # Where to look: the Look's target, wandering when nobody is there, and small
+        # glances now and then while you sit with a calm face.
         tx, ty = look.x, look.y
-        if look.wander:
+        if look.wander or (mood == "calm" and not look.caption):
             if now >= self.next_glance:
-                self.glance = (self.rng.uniform(-1, 1), self.rng.uniform(-0.6, 0.6))
-                self.next_glance = now + self.rng.uniform(1.5, 4.0)
-            tx, ty = self.glance
-        share = min(1.0, dt * TURN_SPEED) if dt else 1.0
-        self.x += (tx - self.x) * share
-        self.y += (ty - self.y) * share
+                if look.wander:
+                    self.glance = (self.rng.uniform(-1, 1), self.rng.uniform(-0.6, 0.6))
+                    self.glance_until = self.next_glance = now + self.rng.uniform(1.5, 4.0)
+                else:
+                    self.glance = (self.rng.uniform(-0.45, 0.45), self.rng.uniform(-0.3, 0.25))
+                    self.glance_until = now + self.rng.uniform(0.5, 1.1)
+                    self.next_glance = now + self.rng.uniform(3.0, 8.0)
+            if now < self.glance_until:
+                if look.wander:
+                    tx, ty = self.glance
+                else:
+                    tx, ty = tx + self.glance[0], ty + self.glance[1]
+        x = self.gaze[0].step(tx, dt) if dt else tx
+        y = self.gaze[1].step(ty, dt) if dt else ty
+        if not dt:
+            self.gaze[0].value, self.gaze[1].value = tx, ty
+        # Fast eye moves stretch the eyes along the move a little.
+        stretch = min(4.0, 0.25 * math.hypot(self.gaze[0].speed * REACH_X, self.gaze[1].speed * REACH_Y) / 4)
 
+        openness = self._blink(now, shape)
+        breath = 1.0 + 0.03 * math.sin(now * 2 * math.pi / 4.0)  # one slow breath in 4 s
+        shape = replace(shape, h=shape.h * breath)
+        return draw_shape(look, shape, x, y, openness, now, stretch=stretch, bounce=bounce)
+
+    def _blink(self, now: float, shape: Shape) -> float:
+        """1 open, 0 shut. Shuts quickly, opens a little slower; sometimes blinks twice."""
         if self.next_blink is None:
-            self.next_blink = now + self.rng.uniform(2.0, 6.0)
-        openness = 1.0
+            self.next_blink = now + self.rng.uniform(2.0, 5.0)
         if now >= self.next_blink:
-            into = now - self.next_blink
-            if into >= BLINK_SECONDS:
-                self.next_blink = now + self.rng.uniform(2.5, 6.5)
+            self.blink_at = self.next_blink
+            t = self.clock()
+            tired = 1.0 / max(0.4, energy_at(t.tm_hour + t.tm_min / 60))
+            if self.rng.random() < 0.22:
+                self.next_blink = now + BLINK_SECONDS + 0.12  # a double blink
             else:
-                openness = abs(into / BLINK_SECONDS * 2 - 1)  # 1 to 0 and back to 1
-        return draw(look, self.x, self.y, openness, now)
+                self.next_blink = now + self.rng.uniform(2.5, 6.5)
+            self._blink_length = BLINK_SECONDS * (1.6 if tired > 1.5 else 1.0)
+        into = now - self.blink_at
+        length = getattr(self, "_blink_length", BLINK_SECONDS)
+        if into >= length or shape.closed > 0.9:
+            return 1.0
+        shut = length * 0.35
+        if into < shut:
+            return 1.0 - (into / shut) ** 2
+        u = (into - shut) / (length - shut)
+        return 1.0 - (1.0 - u) ** 2
 
 
 def _hand(d, now: float) -> None:
@@ -178,55 +330,108 @@ def _note(d, now: float) -> None:
     d.line((116, top, 122, top + 4), fill=1, width=2)
 
 
-def draw(look: Look, x: float, y: float, openness: float = 1.0, now: float = 0.0):
-    """A new 128 x 64 one-bit Pillow image of the eyes and caption."""
+def _heart(d, now: float) -> None:
+    """A heart beating at the top right."""
+    beat = 1.0 + 0.25 * max(0.0, math.sin(now * 2 * math.pi * 1.6)) ** 4
+    cx, cy, r = 117, 9, 3.2 * beat
+    d.ellipse((cx - 2 * r, cy - r, cx, cy + r), fill=1)
+    d.ellipse((cx, cy - r, cx + 2 * r, cy + r), fill=1)
+    d.polygon([(cx - 2 * r + 0.3, cy + 0.6), (cx + 2 * r - 0.3, cy + 0.6), (cx, cy + 2.6 * r)], fill=1)
+
+
+def _sweat(d, now: float, right: int, top: int) -> None:
+    """A drop sliding down beside the right eye."""
+    fall = (now * 6) % 14
+    x, y = right + 4, top + 2 + fall
+    d.polygon([(x, y - 4), (x - 2.5, y + 1), (x + 2.5, y + 1)], fill=1)
+    d.ellipse((x - 2.5, y - 1, x + 2.5, y + 3), fill=1)
+
+
+def _zzz(d, now: float) -> None:
+    """Little Z's drifting up and away at the top right."""
+    from .display import _text
+
+    for i in range(2):
+        rise = ((now * 0.8 + i * 0.5) % 1.0)
+        _text(d, "Z", 106 + round(10 * rise), 14 - round(14 * rise))
+
+
+def _mark(d, now: float, mark: str) -> None:
+    """A bobbing ? or ! at the top right."""
+    from .display import _text
+
+    _text(d, mark, 116, 2 + round(2 * math.sin(now * 2 * math.pi)))
+
+
+def _eye(d, box: tuple[float, float, float, float], shape: Shape, side: int) -> None:
+    """One eye: a rounded block, then lids cut away from above and below."""
+    left, top, right, bottom = (round(v) for v in box)
+    h = bottom - top
+    if h < 4 or shape.closed > 0.6:
+        mid = bottom - 3 if shape.closed > 0.6 else (top + bottom) // 2
+        d.rounded_rectangle((left, mid - 1, right, mid + 1), radius=1, fill=1)
+        return
+    d.rounded_rectangle((left, top, right, bottom), radius=min(RADIUS, h // 2), fill=1)
+    # Top lid: a straight edge, lower at the outside for a positive slant.
+    lid = shape.top * h
+    tilt = shape.slant * h * 0.5
+    inner, outer = (right, left) if side < 0 else (left, right)
+    lid_inner, lid_outer = top + lid - tilt, top + lid + tilt
+    if max(lid_inner, lid_outer) > top + 0.5:
+        d.polygon([(inner, top - 2), (outer, top - 2), (outer, lid_outer), (inner, lid_inner)], fill=0)
+    # Cheeks: an arch pushed up from below leaves a smiling eye.
+    if shape.bottom > 0.02:
+        rise = shape.bottom * h
+        d.ellipse((left - 6, bottom - rise, right + 6, bottom + h), fill=0)
+
+
+def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1.0, now: float = 0.0,
+               stretch: float = 0.0, bounce: bool | None = None):
+    """A new 128 x 64 one-bit Pillow image of the eyes, extras and caption."""
     from PIL import Image, ImageDraw
 
     from .display import _text, text_width
 
     image = Image.new("1", (128, 64))
     d = ImageDraw.Draw(image)
-    dx, dy = round(x * REACH_X), round(y * REACH_Y)
-    if look.bounce:
-        dy -= round(4 * abs(math.sin(now * math.pi * 3)))
-    if look.extra:
+    x, y = max(-1.15, min(1.15, x)), max(-1.15, min(1.15, y))
+    dx, dy = x * REACH_X, y * REACH_Y
+    hop = 0.0
+    if look.bounce if bounce is None else bounce:
+        phase = (now * 1.5) % 1.0
+        hop = 5 * math.sin(phase * math.pi)  # up and down, a hop and a half a second
+        if phase < 0.12 or phase > 0.88:
+            stretch -= 3  # squashed as it lands
+        else:
+            stretch += 1.5  # stretched in the air
+        dy -= hop
+    if look.extra in ("hand", "note", "heart", "question", "bang", "zzz"):
         dx -= 8  # make room at the right edge
-    mood = look.mood
-
+    right_edge, eye_top = 0, 0
     for side, cx in ((-1, LEFT_X), (1, RIGHT_X)):
-        cx, cy = cx + dx, EYES_Y + dy
-        w, h = EYE_W, EYE_H
-        if mood == "surprised":
-            w, h = EYE_W + 6, EYE_H + 6
-        elif mood == "sleepy":
-            h = 10
-        elif mood == "focused":
-            h = 16
-        elif mood == "curious":
-            # The eye on the side it looks toward opens wider.
-            h = EYE_H + 4 if side * x > 0.2 else EYE_H - 8
-        if mood == "sleep":
-            d.rectangle((cx - w // 2, cy + 6, cx + w // 2, cy + 8), fill=1)
-            continue
-        h = max(2, round(h * openness))
-        box = (cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2)
-        d.rounded_rectangle(box, radius=min(RADIUS, h // 2), fill=1)
-        if mood == "happy" and h > 8:
-            # Cheeks push up from below, leaving smiling arches.
-            d.ellipse((box[0] - 6, cy - h // 6, box[2] + 6, box[3] + h), fill=0)
-        elif mood == "worried" and h > 8:
-            # Eyelids sloping down toward the outside, like raised inner brows.
-            inner, outer = (box[2], box[0]) if side < 0 else (box[0], box[2])
-            d.polygon([(outer, box[1] + h // 3), (outer, box[1] - 1), (inner, box[1] - 1)], fill=0)
+        grow = 1.0 + shape.lean * (1 if side * x > 0.15 else -1 if side * x < -0.15 else 0)
+        w = shape.w * grow - stretch * 0.5 + (1 - openness) * 3  # blinks squash wider
+        h = shape.h * grow * openness + stretch
+        cy = EYES_Y + dy + (-shape.tilt / 2 if side < 0 else shape.tilt / 2)
+        box = (cx + dx - w / 2, cy - h / 2, cx + dx + w / 2, cy + h / 2)
+        _eye(d, box, shape, side)
+        right_edge, eye_top = max(right_edge, round(box[2])), round(box[1])
 
-    if mood == "sleep":
-        _text(d, "Z", 108 + dx // 2, 8)
-        _text(d, "Z", 116 + dx // 2, 2)
-
-    if look.extra == "hand":
+    extra = look.extra or ("zzz" if look.mood == "sleep" else "")
+    if extra == "hand":
         _hand(d, now)
-    elif look.extra == "note":
+    elif extra == "note":
         _note(d, now)
+    elif extra == "heart":
+        _heart(d, now)
+    elif extra == "sweat":
+        _sweat(d, now, right_edge, eye_top)
+    elif extra == "zzz":
+        _zzz(d, now)
+    elif extra == "question":
+        _mark(d, now, "?")
+    elif extra == "bang":
+        _mark(d, now, "!")
     if look.progress is not None:
         d.rectangle((14, CAPTION_Y - 5, 113, CAPTION_Y - 3), outline=1)
         d.rectangle((14, CAPTION_Y - 5, 14 + round(99 * max(0.0, min(1.0, look.progress))), CAPTION_Y - 3), fill=1)
@@ -237,3 +442,8 @@ def draw(look: Look, x: float, y: float, openness: float = 1.0, now: float = 0.0
             d.rectangle((0, CAPTION_Y - 2, 127, 63), fill=1)
         _text(d, look.caption, left, CAPTION_Y, fill=0 if look.alert else 1, width=124)
     return image
+
+
+def draw(look: Look, x: float, y: float, openness: float = 1.0, now: float = 0.0):
+    """The eyes for a Look, at rest (no animation)."""
+    return draw_shape(look, SHAPES.get(look.mood, SHAPES["calm"]), x, y, openness, now)
