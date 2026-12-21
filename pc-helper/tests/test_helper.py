@@ -520,3 +520,19 @@ def test_hand_at_ear_presses_play_pause(monkeypatch, caplog):
     helper.check_pc()
     helper.on_message("MEDIA PLAY_PAUSE")
     assert pressed == [1]
+
+
+def test_every_sound_is_short_distinct_and_used():
+    import wave, io
+
+    named = {entry[1] for entry in desk_helper.FROM_PI.values() if len(entry) > 1}
+    assert named <= set(desk_helper.SOUNDS)
+    assert set(desk_helper.SOUNDS) <= named  # no sound left over
+    shapes = set()
+    for name in desk_helper.SOUNDS:
+        with wave.open(io.BytesIO(desk_helper.sound(name))) as w:
+            seconds = w.getnframes() / w.getframerate()
+            assert 0.1 < seconds < 0.6, name
+            assert (w.getnchannels(), w.getsampwidth()) == (1, 2)
+        shapes.add(tuple(desk_helper.SOUNDS[name][1]))
+    assert len(shapes) == len(desk_helper.SOUNDS)

@@ -218,7 +218,7 @@ While you hold a pose, the screen shows a bar filling up, so you can see it's be
 
 ## Setting up the PC helper (optional, recommended)
 
-Locking works without it. The helper adds the Ctrl + Alt + P pause switch and the beeps, tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
+Locking works without it. The helper adds the Ctrl + Alt + P pause switch and Buddy's sounds (a short robot chirp for each event; `py desk_helper.py --sounds` plays them all and says what each means), tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
 
 1. If the PC has no Python yet, install it from python.org (Anaconda works too).
 2. Copy the `pc-helper` folder somewhere on the PC.
@@ -263,7 +263,7 @@ The pose model keeps running on the camera's chip. Only while the PC is locked a
 3. Optional but worth it: `desk-face photo-test`, holding a photo of yourself up in front of your face. It should refuse it.
 4. Update the PC helper (copy the new `pc-helper` folder over the old one and double-click `start-helper.cmd`). It needs Python's tkinter, which python.org's installer includes.
 
-Face unlock then runs in practice: each time you come back after a "would have locked", the PC beeps twice and the log says whether it would have unlocked you, and how quickly (`would_unlock`), or that it didn't recognize you (`not_recognized`). It types nothing.
+Face unlock then runs in practice: each time you come back after a "would have locked", the PC chirps and the log says whether it would have unlocked you, and how quickly (`would_unlock`), or that it didn't recognize you (`not_recognized`). It types nothing.
 
 To switch it on for real, set `practice_mode = false` and, under `[unlock]`, `mode = "on"` in `~/desk-presence/config.toml`, then `sudo systemctl restart desk-presence`. The PC helper then pops up a box asking for your Windows PIN, which it hands to the Pi. **The Pi keeps your PIN in memory only**: not on its card, not in any log. When the Pi restarts or is unplugged, it's gone, and the helper asks again (or click "Not now", and it asks again in 8 hours).
 
