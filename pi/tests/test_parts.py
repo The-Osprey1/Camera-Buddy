@@ -311,3 +311,55 @@ def test_toggle_pause_and_display_publish_are_serialized(tmp_path):
     for t in threads:
         t.join()
     assert max_active == 1
+
+
+@pytest.mark.parametrize("snippet", [
+    "pause_seconds = -1\n",
+    "pause_button_pin = -1\n",
+    "[presence]\naway_seconds = 0\n",
+    "[presence]\naway_seconds = nan\n",
+    "[presence]\naway_seconds = inf\n",
+    "[presence]\ndim_seconds = 5.0\n",
+    "[presence]\ndim_seconds = 6.0\n",
+    "[presence]\ndim_seconds = -0.1\n",
+    "[presence]\nmin_keypoint_score = 1.1\n",
+    "[presence]\nmin_upper_body_points = 0\n",
+    "[presence]\nmin_upper_body_points = 8\n",
+    "[presence]\nstand_rise = 0.0\n",
+    "[presence]\nstand_rise = 1.0\n",
+    "[presence]\nmin_lux = -1.0\n",
+    "[presence]\ntyping_grace_seconds = -1.0\n",
+    "[second_person]\nmin_size_ratio = 0.0\n",
+    "[second_person]\nseconds = -1.0\n",
+    "[unlock]\nmatch_threshold = 0.0\n",
+    "[unlock]\nmatch_threshold = 1.2\n",
+    "[unlock]\nmatch_frames = 0\n",
+    "[unlock]\ngive_up_seconds = 0.0\n",
+    "[unlock]\nmax_hours = 0.0\n",
+    "[unlock]\nfake_frames = 0\n",
+    "[unlock]\nreal_face_threshold = nan\n",
+    "[gestures]\nhold_seconds = 0.0\n",
+    "[gestures]\nlock_hold_seconds = 0.0\n",
+    "[gestures]\npalm_hold_seconds = -1.0\n",
+    "[gestures]\ncooldown_seconds = -0.1\n",
+    "[gestures]\ngrace_seconds = -0.1\n",
+    "[gestures]\nmin_arm_score = 1.5\n",
+    "[gestures]\nmin_sign_score = -0.1\n",
+    "[gestures]\nhand_fps = inf\n",
+])
+def test_config_rejects_out_of_range_and_nonfinite_values(tmp_path, snippet):
+    f = tmp_path / "bad.toml"
+    f.write_text(snippet)
+    with pytest.raises(ValueError):
+        config.load(f)
+
+
+def test_config_accepts_valid_boundary_values(tmp_path):
+    f = tmp_path / "ok.toml"
+    f.write_text(
+        "[presence]\ndim_seconds = 0\nmin_lux = 0\nmin_upper_body_points = 7\n"
+        "[unlock]\nreal_face_threshold = -0.5\n"
+    )
+    s = config.load(f)
+    assert s.presence.dim_seconds == 0.0 and s.presence.min_lux == 0.0
+    assert s.presence.min_upper_body_points == 7 and s.unlock.real_face_threshold == -0.5

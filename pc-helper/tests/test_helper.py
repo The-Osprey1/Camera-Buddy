@@ -571,3 +571,33 @@ def test_read_history_tolerates_invalid_utf8(tmp_path):
     history.write_bytes(b'\xff\xfe{"at": 1, "kind": "bad"}\n{"at": 2, "kind": "held"}\n')
     entries = desk_helper.read_history(history)
     assert entries == [{"at": 2, "kind": "held"}]
+
+
+def test_read_history_skips_bool_and_nonfinite_timestamps(tmp_path):
+    history = tmp_path / "history.jsonl"
+    history.write_text(
+        '{"at": true, "kind": "lock"}\n'
+        '{"at": 1e309, "kind": "lock"}\n'
+        '{"at": 100.0, "kind": "held"}\n',
+        encoding="utf-8",
+    )
+    assert desk_helper.read_history(history) == [{"at": 100.0, "kind": "held"}]
+
+
+def test_scorecard_sorts_days_ignores_bad_numbers_and_rejects_zero_days():
+    import time
+
+    base = 1_700_000_000.0
+    entries = [
+        {"at": base + 86400, "kind": "lock", "wrong": False, "input_age": True},
+        {"at": base, "kind": "lock", "wrong": False, "input_age": 10.0},
+        {"at": base + 86400, "kind": "spell", "locked": False, "nobody": True},
+    ]
+    text = desk_helper.scorecard(entries, base + 2 * 86400, days=7)
+    day1 = time.strftime("%a %b %d", time.localtime(base))
+    day2 = time.strftime("%a %b %d", time.localtime(base + 86400))
+    assert text.index(day1) < text.index(day2)
+    assert "10.0 s on average" in text
+    assert "Missed breaks  0 of 2" in text
+    with pytest.raises(ValueError):
+        desk_helper.scorecard(entries, base, days=0)

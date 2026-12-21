@@ -1026,6 +1026,10 @@ class Helper:
         log.info("Stopped")
 
 
+def _is_finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def read_history(path: Path) -> list[dict]:
     entries = []
     try:
@@ -1035,7 +1039,7 @@ def read_history(path: Path) -> list[dict]:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if isinstance(entry, dict) and isinstance(entry.get("at"), (int, float)):
+                if isinstance(entry, dict) and _is_finite_number(entry.get("at")):
                     entries.append(entry)
     except OSError:
         pass
@@ -1048,24 +1052,28 @@ def percent(part: int, whole: int) -> str:
 
 def scorecard(entries: list[dict], now: float, days: int = 7) -> str:
     """Grades the last few days of locks and breaks against the goals for leaving practice mode."""
+    if days < 1:
+        raise ValueError("days must be at least 1")
     since = now - days * 86400
     rows: dict[str, Counter] = {}
     to_lock: list[float] = []
-    for e in entries:
-        if e["at"] < since:
-            continue
+    recent = sorted(
+        (e for e in entries if _is_finite_number(e.get("at")) and e["at"] >= since),
+        key=lambda e: e["at"],
+    )
+    for e in recent:
         day = time.strftime("%a %b %d", time.localtime(e["at"]))
         c = rows.setdefault(day, Counter())
         if e.get("kind") == "lock":
             c["locks"] += 1
             if e.get("wrong"):
                 c["wrong"] += 1
-            elif isinstance(e.get("input_age"), (int, float)):
+            elif _is_finite_number(e.get("input_age")) and e["input_age"] >= 0:
                 to_lock.append(e["input_age"])
         elif e.get("kind") == "held":
             c["held"] += 1
         elif e.get("kind") == "spell" and not e.get("locked"):
-            if isinstance(e.get("nobody"), (int, float)) and e["nobody"] >= MISSED_NOBODY:
+            if _is_finite_number(e.get("nobody")) and e["nobody"] >= MISSED_NOBODY:
                 c["missed"] += 1
     total = sum(rows.values(), Counter())
     out = [f"Desk presence scorecard, last {days} days", ""]
@@ -1210,6 +1218,8 @@ def main() -> int:
         play_all_sounds()
         return 0
     if args.scorecard is not None:
+        if args.scorecard < 1:
+            parser.error("--scorecard DAYS must be at least 1")
         print(scorecard(read_history(log_file().with_name(HISTORY_NAME)), time.time(), args.scorecard))
         return 0
     if args.install:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -160,6 +161,8 @@ def _apply(target, values: dict, where: str) -> None:
                 raise ValueError(
                     f"Setting '{where}{key}' should be {type(current).__name__}, got {value!r}"
                 )
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"Setting '{where}{key}' must be a finite number, got {value!r}")
             setattr(target, key, value)
 
 
@@ -184,4 +187,65 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_fps must be more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    _check_ranges(settings)
     return settings
+
+
+def _check_ranges(settings: Settings) -> None:
+    p, s, u, g = settings.presence, settings.second_person, settings.unlock, settings.gestures
+    if settings.pause_seconds < 0:
+        raise ValueError("pause_seconds must be nonnegative")
+    if settings.pause_button_pin < 0:
+        raise ValueError("pause_button_pin must be nonnegative")
+    if not 0.0 <= p.min_keypoint_score <= 1.0:
+        raise ValueError("presence.min_keypoint_score must be between 0 and 1")
+    if not 1 <= p.min_upper_body_points <= 7:
+        raise ValueError("presence.min_upper_body_points must be between 1 and 7")
+    if p.away_seconds <= 0:
+        raise ValueError("presence.away_seconds must be more than 0")
+    if p.return_confirm_seconds < 0:
+        raise ValueError("presence.return_confirm_seconds must be nonnegative")
+    if not 0.0 < p.stand_rise < 1.0:
+        raise ValueError("presence.stand_rise must be between 0 and 1")
+    if p.min_lux < 0:
+        raise ValueError("presence.min_lux must be nonnegative")
+    if p.typing_grace_seconds < 0:
+        raise ValueError("presence.typing_grace_seconds must be nonnegative")
+    if p.dim_seconds < 0:
+        raise ValueError("presence.dim_seconds must be nonnegative")
+    if p.dim_seconds >= p.away_seconds:
+        raise ValueError("presence.dim_seconds must be less than presence.away_seconds")
+    if p.min_seconds_between_locks < 0:
+        raise ValueError("presence.min_seconds_between_locks must be nonnegative")
+    if not 0.0 < s.min_size_ratio <= 1.0:
+        raise ValueError("second_person.min_size_ratio must be greater than 0 and at most 1")
+    if s.seconds < 0:
+        raise ValueError("second_person.seconds must be nonnegative")
+    if s.cooldown_seconds < 0:
+        raise ValueError("second_person.cooldown_seconds must be nonnegative")
+    if not 0.0 < u.match_threshold <= 1.0:
+        raise ValueError("unlock.match_threshold must be greater than 0 and at most 1")
+    if u.match_frames < 1:
+        raise ValueError("unlock.match_frames must be at least 1")
+    if u.match_seconds < 0:
+        raise ValueError("unlock.match_seconds must be nonnegative")
+    if u.give_up_seconds <= 0:
+        raise ValueError("unlock.give_up_seconds must be more than 0")
+    if u.max_hours <= 0:
+        raise ValueError("unlock.max_hours must be more than 0")
+    if u.fake_frames < 1:
+        raise ValueError("unlock.fake_frames must be at least 1")
+    if g.hold_seconds <= 0:
+        raise ValueError("gestures.hold_seconds must be more than 0")
+    if g.lock_hold_seconds <= 0:
+        raise ValueError("gestures.lock_hold_seconds must be more than 0")
+    if g.palm_hold_seconds <= 0:
+        raise ValueError("gestures.palm_hold_seconds must be more than 0")
+    if g.cooldown_seconds < 0:
+        raise ValueError("gestures.cooldown_seconds must be nonnegative")
+    if g.grace_seconds < 0:
+        raise ValueError("gestures.grace_seconds must be nonnegative")
+    if not 0.0 <= g.min_arm_score <= 1.0:
+        raise ValueError("gestures.min_arm_score must be between 0 and 1")
+    if not 0.0 <= g.min_sign_score <= 1.0:
+        raise ValueError("gestures.min_sign_score must be between 0 and 1")
