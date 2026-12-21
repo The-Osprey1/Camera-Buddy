@@ -103,7 +103,26 @@ grace_seconds = 0.4
 # can't make out your wrist (it often can't when it looks up at you). Uses the camera's
 # picture in memory while you're in view; nothing is saved.
 motion_wave = true
+# Hand tracking: the Pi's own processor follows your hands and fingers (MediaPipe),
+# which works where the camera can't see your wrists. Install it once with
+#   sudo /opt/desk-presence/setup/get-hands.sh
+# (desk-check and updates do it for you). Hand signs, each held a moment:
+#   Thumbs up, 1 second: Buddy is pleased. Does nothing else.
+#   Open palm held still, 1.5 seconds (a "stop" sign): pause or resume.
+#   Index finger pointing up, still, 2 seconds: lock the PC now (like the raised arm).
+#   Peace sign, 1 second: music Play/Pause (like the hand at your ear).
+# A waving hand counts as a wave too. Pictures stay in memory; nothing is saved.
+hand_tracking = true
+hand_python = "/opt/desk-presence/hands-venv/bin/python"
+hand_model = "/opt/desk-presence/models/gesture_recognizer.task"
+hand_fps = 10.0
+min_sign_score = 0.6
+palm_hold_seconds = 1.5
 # Switch single gestures off (waving can't be: it does nothing but say hello).
 lock = true
 phone = true
 hands_up = true
+thumbs_up = true
+palm = true
+point = true
+victory = true

@@ -19,6 +19,13 @@ Gestures:
 - hands_up: both hands above your head, held for a second. Pauses or resumes.
 - phone: a hand at your ear, held for a second (as when you take a call). Play/pause.
 - lock: one hand raised straight up and kept still for two seconds. Locks the PC now.
+
+With hand tracking (hands.py, on the Pi's processor) the hands themselves are seen,
+with the sign each makes, so the gestures above work without wrists, and four more:
+- thumbs_up: a thumbs up, held for a second. Buddy is pleased; nothing else happens.
+- palm: an open palm held still (a "stop" sign) for palm_hold_seconds. Pauses or resumes.
+- point: an index finger pointing up, still, for two seconds. Locks the PC now.
+- victory: a peace sign, held for a second. Play/pause, like the hand at your ear.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ import math
 from collections import deque
 
 from .config import GestureSettings
+from .hands import Hand
 from .motion import MotionWave
 from .pose import LEFT_EAR, LEFT_SHOULDER, NOSE, RIGHT_EAR, RIGHT_SHOULDER, Person
 
@@ -51,6 +59,14 @@ WRIST_TAKEOVER_SECONDS = 0.2
 # misses a shoulder (sitting close, they're often at the picture's bottom edge).
 EARS_TO_SHOULDERS = 2.5
 NOSE_TO_SHOULDERS = 0.67
+# Hand signs that are gestures, and the poses that must be held still (a moving hand
+# may be the start of a wave).
+SIGN_POSES = ("thumbs_up", "palm", "point", "victory")
+STILL_POSES = ("lock", "palm", "point")
+# A hand (its middle) this far above the head counts as "up" for hands_up, and within
+# this distance of an ear (both in shoulder widths) as at your ear.
+HAND_ABOVE_HEAD = 0.5
+HAND_EAR_REACH = 0.5
 
 
 def _point(p: Person, i: int, score: float) -> tuple[float, float] | None:
@@ -58,9 +74,9 @@ def _point(p: Person, i: int, score: float) -> tuple[float, float] | None:
     return (x, y) if s >= score else None
 
 
-def pose_of(p: Person, score: float) -> tuple[str | None, float | None, list]:
-    """The held pose ("hands_up", "phone", "lock" or None), the shoulder width, and for
-    each side the raised wrist's x (or None), for the wave."""
+def _measure(p: Person, score: float) -> tuple[float, float, float] | None:
+    """Shoulder width, the shoulders' height and the head's height, or None when the
+    body can't be measured."""
     ls, rs = _point(p, LEFT_SHOULDER, score), _point(p, RIGHT_SHOULDER, score)
     le, re = _point(p, LEFT_EAR, score), _point(p, RIGHT_EAR, score)
     nose = _point(p, NOSE, score)
@@ -71,10 +87,70 @@ def pose_of(p: Person, score: float) -> tuple[str | None, float | None, list]:
         width = EARS_TO_SHOULDERS * math.dist(le, re)
         shoulder_y = (ls or rs)[1] if (ls or rs) else nose[1] + NOSE_TO_SHOULDERS * width
     else:
-        return None, None, [None, None]
+        return None
     if width < 0.03:
-        return None, None, [None, None]  # side-on, or too far away to judge
+        return None  # side-on, or too far away to judge
     head_y = nose[1] if nose else shoulder_y - 0.6 * width
+    return width, shoulder_y, head_y
+
+
+def _side_of(p: Person, x: float, score: float) -> int:
+    """0 for the body's left side, 1 for its right, for a point at picture x."""
+    for left_i, right_i in ((LEFT_SHOULDER, RIGHT_SHOULDER), (LEFT_EAR, RIGHT_EAR)):
+        left, right = _point(p, left_i, score), _point(p, right_i, score)
+        if left is not None and right is not None and left[0] != right[0]:
+            return 0 if abs(x - left[0]) < abs(x - right[0]) else 1
+    nose = _point(p, NOSE, score)
+    middle = nose[0] if nose else 0.5
+    return 0 if x < middle else 1
+
+
+def hand_pose_of(
+    p: Person, hands: list[Hand], score: float, min_sign: float, enabled=lambda pose: True,
+) -> tuple[str | None, list, float | None]:
+    """From the tracked hands: the held pose (as pose_of, plus the hand signs), each
+    side's raised hand x (or None) for the wave, and the x of the hand making the sign."""
+    measure = _measure(p, score)
+    if measure is None or not hands:
+        return None, [None, None], None
+    width, shoulder_y, head_y = measure
+    raised: list[float | None] = [None, None]
+    best_y = [math.inf, math.inf]
+    for h in hands:
+        if h.y < shoulder_y:
+            side = _side_of(p, h.x, score)
+            if h.y < best_y[side]:
+                best_y[side], raised[side] = h.y, h.x
+    if len(hands) >= 2 and sum(h.y < head_y - HAND_ABOVE_HEAD * width for h in hands) >= 2:
+        return "hands_up", raised, None
+    ears = [e for e in (_point(p, LEFT_EAR, score), _point(p, RIGHT_EAR, score)) if e is not None]
+    at_ear = [
+        h for h in hands
+        if h.y < shoulder_y and h.sign in (None, "fist", "love")
+        and any(math.dist((h.x, h.y), e) < HAND_EAR_REACH * width for e in ears)
+    ]
+    if len(at_ear) == 1 and len(hands) == 1:
+        return "phone", raised, None
+    signs = [
+        h for h in hands
+        if h.sign in SIGN_POSES and h.score >= min_sign and enabled(h.sign)
+        and h.y < shoulder_y + 0.3 * width  # raised a little, not resting on the desk
+        and (h.sign != "point" or h.y < shoulder_y)
+    ]
+    if signs:
+        best = max(signs, key=lambda h: h.score)
+        return best.sign, raised, best.x
+    return None, raised, None
+
+
+def pose_of(p: Person, score: float) -> tuple[str | None, float | None, list]:
+    """The held pose ("hands_up", "phone", "lock" or None), the shoulder width, and for
+    each side the raised wrist's x (or None), for the wave."""
+    measure = _measure(p, score)
+    if measure is None:
+        return None, None, [None, None]
+    width, shoulder_y, head_y = measure
+    nose = _point(p, NOSE, score)
 
     raised, above_head, at_ear = [], [], 0
     for wrist_i, elbow_i, _shoulder_i, _ear_i in SIDES:
@@ -123,9 +199,12 @@ class GestureDetector:
         self.heading: list[int] = [0, 0]
         self.wave_seen: list[float] = [float("-inf"), float("-inf")]
 
-    def update(self, person: Person | None, now: float, image=None) -> str | None:
+    def update(
+        self, person: Person | None, now: float, image=None, hands: list[Hand] | None = None,
+    ) -> str | None:
         """The gesture made in this frame, if one was completed. image: the camera's
-        picture, when there is one, for the wave seen as movement."""
+        picture, when there is one, for the wave seen as movement. hands: what hand
+        tracking sees ([] for no hands), or None when hand tracking isn't running."""
         if not self.s.enabled:
             return None
         if person is None:
@@ -145,6 +224,13 @@ class GestureDetector:
             self.wrist_since = None
             self.motion.reset()
             return None
+        sign_x = None
+        if hands:
+            hand_pose, hand_raised, sign_x = hand_pose_of(
+                steady, hands, self.score, self.s.min_sign_score, lambda g: getattr(self.s, g, False))
+            raised = [arm if arm is not None else hand for arm, hand in zip(raised, hand_raised)]
+            if pose is None:
+                pose = hand_pose
         if pose == self.pose:
             self.pose_seen = now
         elif pose is None and now - self.pose_seen <= self.s.grace_seconds:
@@ -172,8 +258,11 @@ class GestureDetector:
         if pose is None:
             self.fired_pose = None
             return None
-        if pose == "lock":
-            x = next((x for x in raised if x is not None), None)
+        if pose in STILL_POSES:
+            if pose == "lock":
+                x = next((x for x in raised if x is not None), None)
+            else:
+                x = sign_x
             if x is not None:
                 self.pose_xs.append(x)
             if self.pose_xs and max(self.pose_xs) - min(self.pose_xs) > STILL * width:
@@ -183,8 +272,7 @@ class GestureDetector:
                 return None
         if pose == self.fired_pose or not getattr(self.s, pose):
             return None
-        hold = self.s.lock_hold_seconds if pose == "lock" else self.s.hold_seconds
-        if now - self.pose_since >= hold:
+        if now - self.pose_since >= self._hold(pose):
             self.fired_pose = pose
             return self._fire(pose, now)
         return None
@@ -207,8 +295,14 @@ class GestureDetector:
             or now < self.quiet_until
         ):
             return None
-        hold = self.s.lock_hold_seconds if self.pose == "lock" else self.s.hold_seconds
-        return self.pose, min(1.0, (now - self.pose_since) / hold)
+        return self.pose, min(1.0, (now - self.pose_since) / self._hold(self.pose))
+
+    def _hold(self, pose: str) -> float:
+        if pose in ("lock", "point"):
+            return self.s.lock_hold_seconds
+        if pose == "palm":
+            return self.s.palm_hold_seconds
+        return self.s.hold_seconds
 
     def _steady(self, person: Person, now: float) -> Person:
         """The person with the points the camera just lost for a moment put back where

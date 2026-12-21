@@ -49,6 +49,7 @@ class DeskPresence:
         sleep=time.sleep,
         async_faces: bool = False,
         display=None,
+        hands=None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -80,6 +81,8 @@ class DeskPresence:
         self._face_hint = ("", 0.0)
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
+        self.hands = hands  # a hands.HandTracker, or None without hand tracking
+        self._hand_note = ""
         self.last_had_body = False
 
     @property
@@ -89,10 +92,10 @@ class DeskPresence:
         if obs is None:
             return False
         g = self.settings.gestures
-        if g.enabled and g.motion_wave and obs.state is not State.TOO_DARK and (
+        if g.enabled and (g.motion_wave or self.hands is not None) and obs.state is not State.TOO_DARK and (
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
-            return True  # keep watching motion even if a raised arm briefly hides a shoulder
+            return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
@@ -204,11 +207,17 @@ class DeskPresence:
             score = self.settings.presence.min_keypoint_score
             copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
             person = merged(bodies[0], copies)
-        gesture = self.gestures.update(person, frame.time, frame.image)
+        hands = None
+        if self.hands is not None:
+            if person is not None:
+                self.hands.show(frame.image)
+            hands = self.hands.hands()
+            self._note_hands()
+        gesture = self.gestures.update(person, frame.time, frame.image, hands)
         if gesture is None:
             return
         now = frame.time
-        if paused and gesture not in ("wave", "hands_up"):
+        if paused and gesture not in ("wave", "hands_up", "palm", "thumbs_up"):
             self._display_action = ("PAUSED", now + RESULT_SECONDS)
             return  # nothing happened, so nothing to note down
         self.events.write("gesture", name=gesture)
@@ -222,17 +231,32 @@ class DeskPresence:
                     self.events.write("undimmed", reason="wave")
                     self.helper.send(protocol.UNDIM)
             self.helper.send(protocol.GESTURE_WAVE)
-        elif gesture == "hands_up":
+        elif gesture == "thumbs_up":
+            self._display_action = ("THUMBS UP", now + RESULT_SECONDS)
+        elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
             self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
-        elif gesture == "phone":
+        elif gesture in ("phone", "victory"):
             self._display_action = ("PLAY/PAUSE", now + RESULT_SECONDS)
             self.helper.send(protocol.MEDIA_PLAY_PAUSE)
-        elif gesture == "lock":
+        elif gesture in ("lock", "point"):
             if pc_locked is True:
                 return
             self.policy.armed = False  # you asked for this lock: no second one when you leave
-            self.press_lock("hand raised", now, pc_locked, face_unlock=False)
+            reason = "hand raised" if gesture == "lock" else "finger pointing up"
+            self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def _note_hands(self) -> None:
+        """Write down when hand tracking stops working, or starts again."""
+        if self.hands.starts == 0 and not self.hands.why_not:
+            return  # not asked to start yet
+        note = "" if self.hands.running else (self.hands.why_not or "not running")
+        if note != self._hand_note:
+            self._hand_note = note
+            if note:
+                self.events.write("hand_tracking_off", reason=note)
+            else:
+                self.events.write("hand_tracking_on")
 
     def handle_unlock(self, frame: Frame, obs: Observation, paused: bool) -> None:
         status = self.helper.status
@@ -430,8 +454,12 @@ class DeskPresence:
         if self.unlock.active and self.settings.unlock.mode == "on" and self.settings.practice_mode:
             unlock = "practice (it types your PIN only once practice_mode is off too)"
         self.events.write("started", practice_mode=self.settings.practice_mode, face_unlock=unlock)
-        for frame in frames:
-            self.handle(frame)
+        try:
+            for frame in frames:
+                self.handle(frame)
+        finally:
+            if self.hands is not None:
+                self.hands.stop()
 
 
 def load_faces(settings: Settings, events: EventLog):
@@ -461,9 +489,11 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_pause=lambda: holder["app"].toggle_pause(),
         on_pin=lambda pin: holder["app"].receive_pin(pin),
     )
+    from . import hands
+
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
-        display=display,
+        display=display, hands=hands.build(settings.gestures),
     )
     holder["app"] = app
     helper.start()

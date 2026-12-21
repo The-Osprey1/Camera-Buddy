@@ -208,7 +208,7 @@ must be verified on the physical Pi/display.
 
 ## Gestures
 
-Buddy reads whole-arm gestures from the same body points it uses for locking (it can't see fingers). Each one has to be held a moment, only the person nearest the camera counts, and after a gesture nothing else happens for 3 seconds.
+Buddy reads whole-arm gestures from the same body points it uses for locking, and with hand tracking (below) your hands and fingers too. Each one has to be held a moment, only the person nearest the camera counts, and after a gesture nothing else happens for 3 seconds.
 
 | Gesture | What happens |
 | --- | --- |
@@ -216,6 +216,19 @@ Buddy reads whole-arm gestures from the same body points it uses for locking (it
 | **Both hands up**, above your head, for 1 second | Pause or resume, like Ctrl + Alt + P. |
 | **One hand at your ear** for 1 second, as when you take a call | The PC helper presses the Play/Pause media key, so music or a video stops. |
 | **One arm straight up**, still, for 2 seconds | Locks the PC now. Face unlock won't undo a lock you asked for. In practice mode it only writes it down. |
+
+### Hand signs (hand tracking)
+
+The AI Camera's chip is busy with the body pose model, which has no fingers. The Pi's own processor is mostly idle, so it runs Google's MediaPipe gesture recognizer on a half-size copy of the camera's picture, about 10 times a second and only while someone is in view. It finds your hands and the sign each makes, so the gestures above work even when the camera can't see your wrists, and adds four more:
+
+| Hand sign | What happens |
+| --- | --- |
+| **Thumbs up** for 1 second | Buddy is pleased. Nothing else. |
+| **Open palm**, held still, for 1.5 seconds (a "stop" sign) | Pause or resume. A palm that waves is a wave instead. |
+| **Index finger pointing up**, still, for 2 seconds | Locks the PC now, like the raised arm. |
+| **Peace sign** for 1 second | Play/Pause, like the hand at your ear. |
+
+A sign only counts with your hand raised (not resting on the desk) and when the recognizer is fairly sure of it (`min_sign_score`). MediaPipe runs as a separate program in its own Python folder, `/opt/desk-presence/hands-venv`, so Raspberry Pi OS's own packages stay untouched and a problem there can't stop Buddy: gestures fall back to the body points, and the event log says `hand_tracking_off` with the reason. Install and updates set it up (`sudo /opt/desk-presence/setup/get-hands.sh` does it by hand; about 150 MB, needs 64-bit Raspberry Pi OS, Bookworm or Trixie). Pictures go to it through a pipe in memory and are never saved. To see what it sees, stop the service and run `python3 -m desk_presence hands-test` from `/opt/desk-presence` (`sudo systemctl stop desk-presence` first, then start it again).
 
 **Frame yourself so your raised hands are in view.** Gestures need the camera to see your wrists above your shoulders; if you sit so close that your shoulders are at the bottom edge of the picture, tilt Buddy's head down a little or sit back. On the desk robot the camera looks up at you and often can't make out wrists at all, so a hand moving back and forth beside your head also counts as a wave (`motion_wave`): Buddy compares each picture with the one before, in memory only, in two patches either side of your head. Brief dropouts are forgiven: a wrist or shoulder the camera loses for under 0.4 seconds (`grace_seconds`) counts as still there, and a missing shoulder is estimated from your ears.
 
