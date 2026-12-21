@@ -5,7 +5,7 @@
 #   sudo /opt/desk-presence/setup/get-models.sh
 set -uo pipefail
 
-DEST=/opt/desk-presence/models
+DEST="${DESK_MODELS_DIR:-/opt/desk-presence/models}"
 if [ "$(id -u)" -ne 0 ]; then
     echo "Please run with sudo."
     exit 1
