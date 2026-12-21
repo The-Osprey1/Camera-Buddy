@@ -100,10 +100,10 @@ Check first:
 findmnt /tmp
 ```
 
-If `/tmp` is already `tmpfs`, nothing is needed. If it lives on the SD card (`ext4`), add a `tmpfs` entry to `/etc/fstab` (reversible — remove the line to undo):
+If `/tmp` is already `tmpfs`, nothing is needed. If it lives on the SD card (`ext4`), add a `tmpfs` entry to `/etc/fstab` (reversible — remove the line to undo). `tmpfs` only uses RAM for what is actually stored; `size=512M` gives `get-hands.sh` (`pip` wheel unpacking for MediaPipe, OpenCV, and matplotlib) headroom during updates on an 8 GB Pi 4B:
 
 ```sh
-echo 'tmpfs /tmp tmpfs defaults,nosuid,nodev,size=128M 0 0' | sudo tee -a /etc/fstab
+echo 'tmpfs /tmp tmpfs defaults,nosuid,nodev,size=512M 0 0' | sudo tee -a /etc/fstab
 sudo systemctl daemon-reload && sudo mount -a
 findmnt /tmp
 ```
@@ -233,7 +233,7 @@ i2cdetect -y 1
 ps -eo pid,ppid,ni,pcpu,pmem,comm,args | grep -E 'desk_presence|hand_worker'
 
 # Live per-process CPU view (press 1 in top to see all 4 cores)
-top -p "$(pgrep -d, -f 'desk_presence|hand_worker')"
+pids="$(pgrep -d, -f 'desk_presence|hand_worker')" && top -p "$pids"
 ```
 
 ### Decoding `vcgencmd get_throttled`
