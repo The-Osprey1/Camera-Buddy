@@ -429,16 +429,17 @@ def _setup_firstboot(tmp_path: Path, *, user_exists: bool = True, online: bool =
     return script, boot, bin_dir, done_file, apt_wait
 
 
-def _run_firstboot(script: Path, bin_dir: Path, done_file: Path, apt_wait: Path, *args: str):
+def _run_firstboot(script: Path, bin_dir: Path, done_file: Path, apt_wait: Path, *args: str, **extra_env: str):
+    env_vars = {
+        "DESK_FIRSTBOOT_DONE": done_file.as_posix(),
+        "DESK_APT_WAIT": apt_wait.as_posix(),
+        "DESK_NET_TRIES": "3",
+        "DESK_TIME_TRIES": "2",
+    }
+    env_vars.update(extra_env)
     return subprocess.run(
         [BASH, str(script), *args],
-        env=_env(
-            bin_dir,
-            DESK_FIRSTBOOT_DONE=done_file.as_posix(),
-            DESK_APT_WAIT=apt_wait.as_posix(),
-            DESK_NET_TRIES="3",
-            DESK_TIME_TRIES="2",
-        ),
+        env=_env(bin_dir, **env_vars),
         capture_output=True, text=True,
     )
 
@@ -495,6 +496,44 @@ def test_firstboot_stops_when_install_fails(tmp_path):
     assert apt_wait.exists()
     record = (tmp_path / "record.log").read_text()
     assert "SHUTDOWN" not in record
+
+
+def test_firstboot_logs_context_and_refuses_low_disk(tmp_path):
+    script, boot, bin_dir, done_file, apt_wait = _setup_firstboot(tmp_path)
+    _write_exec(
+        bin_dir / "df",
+        'printf "Filesystem 1048576-blocks Used Available Capacity Mounted on\\n/dev/root 30000 29488 512 99%% /\\n"',
+    )
+    done = _run_firstboot(script, bin_dir, done_file, apt_wait, "alice", DESK_MIN_FREE_MB="1024")
+    log = (boot / "desk-presence-setup.log").read_text()
+    assert done.returncode == 1
+    assert "System: arch=" in log and "os=" in log and "free_root=512 MB\n" in log
+    assert "not enough free disk space on / (512 MB free, need at least 1024 MB)" in log
+    assert not done_file.exists()
+    assert not apt_wait.exists()
+    assert not (tmp_path / "record.log").exists()
+
+
+def test_firstboot_accepts_disk_at_threshold_and_skips_bad_df(tmp_path):
+    script, boot, bin_dir, done_file, apt_wait = _setup_firstboot(tmp_path)
+    _write_exec(
+        bin_dir / "df",
+        'printf "Filesystem 1048576-blocks Used Available Capacity Mounted on\\n/dev/root 30000 29488 512 99%% /\\n"',
+    )
+    done = _run_firstboot(script, bin_dir, done_file, apt_wait, "alice", DESK_MIN_FREE_MB="512")
+    log = (boot / "desk-presence-setup.log").read_text()
+    assert done.returncode == 0, log
+    assert "free_root=512 MB\n" in log
+    assert "All done." in log
+
+    sub = tmp_path / "bad-df"
+    script2, boot2, bin_dir2, done_file2, apt_wait2 = _setup_firstboot(sub)
+    _write_exec(bin_dir2 / "df", "exit 1")
+    done2 = _run_firstboot(script2, bin_dir2, done_file2, apt_wait2, "alice", DESK_MIN_FREE_MB="999999")
+    log2 = (boot2 / "desk-presence-setup.log").read_text()
+    assert done2.returncode == 0, log2
+    assert "free_root=unknown\n" in log2
+    assert "All done." in log2
 
 
 # --- get-hands.sh ---
