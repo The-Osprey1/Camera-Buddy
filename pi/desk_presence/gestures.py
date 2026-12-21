@@ -14,6 +14,8 @@ stretch or a scratch from setting one off:
 
 Gestures:
 - wave: a raised hand swinging side to side. Buddy waves back and shows what it can do.
+  When the camera reports no raised wrist (common on the desk robot, which looks up
+  at you), a hand moving back and forth beside your head counts too (motion.py).
 - hands_up: both hands above your head, held for a second. Pauses or resumes.
 - phone: a hand at your ear, held for a second (as when you take a call). Play/pause.
 - lock: one hand raised straight up and kept still for two seconds. Locks the PC now.
@@ -25,6 +27,7 @@ import math
 from collections import deque
 
 from .config import GestureSettings
+from .motion import MotionWave
 from .pose import LEFT_EAR, LEFT_SHOULDER, NOSE, RIGHT_EAR, RIGHT_SHOULDER, Person
 
 LEFT_ELBOW, RIGHT_ELBOW, LEFT_WRIST, RIGHT_WRIST = 7, 8, 9, 10
@@ -109,13 +112,15 @@ class GestureDetector:
         self.pose_seen = float("-inf")  # last frame the held pose was really seen
         self.person_seen = float("-inf")
         self.points: dict[int, tuple[float, float, float]] = {}  # index: (x, y, when seen)
+        self.motion = MotionWave(min_score)
         # For the wave, per side: recent turns, and the swing in progress.
         self.turns: list[deque[float]] = [deque(), deque()]
         self.extreme: list[float | None] = [None, None]
         self.heading: list[int] = [0, 0]
 
-    def update(self, person: Person | None, now: float) -> str | None:
-        """The gesture made in this frame, if one was completed."""
+    def update(self, person: Person | None, now: float, image=None) -> str | None:
+        """The gesture made in this frame, if one was completed. image: the camera's
+        picture, when there is one, for the wave seen as movement."""
         if not self.s.enabled:
             return None
         if person is None:
@@ -123,19 +128,26 @@ class GestureDetector:
                 self._reset_pose(None, now)
                 self.fired_pose = None
                 self.points.clear()
+                self.motion.reset()
                 for side in (0, 1):
                     self._reset_wave(side)
             return None
         self.person_seen = now
-        pose, width, raised = pose_of(self._steady(person, now), self.score)
+        steady = self._steady(person, now)
+        pose, width, raised = pose_of(steady, self.score)
         if width is None:
+            self.motion.reset()
             return None
         if pose == self.pose:
             self.pose_seen = now
         elif pose is None and now - self.pose_seen <= self.s.grace_seconds:
             pose = self.pose  # dropped out for a frame or two: still holding
 
-        waved = any(self._swing(side, x, width, now) for side, x in enumerate(raised))
+        waved = any([self._swing(side, x, width, now) for side, x in enumerate(raised)])
+        if not self.s.motion_wave or any(x is not None for x in raised):
+            self.motion.reset()  # the wrists are in view: follow those instead
+        elif self.motion.update(image, steady, width, now):
+            waved = True
         if now < self.quiet_until:
             return None
         if waved:
@@ -189,6 +201,7 @@ class GestureDetector:
         self.quiet_until = now + self.s.cooldown_seconds
         for side in (0, 1):
             self._reset_wave(side)
+            self.motion._reset_side(side)
         self._reset_pose(self.pose, now)
         return gesture
 

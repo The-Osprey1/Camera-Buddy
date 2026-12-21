@@ -97,6 +97,9 @@ class GestureSettings:
     min_arm_score: float = 0.2
     # A point or pose that drops out for up to this long is taken as still there.
     grace_seconds: float = 0.4
+    # Also see a wave as a hand moving beside your head, for when the camera reports no
+    # wrist. Needs the camera's picture on the Pi while you're in view (never saved).
+    motion_wave: bool = True
     # Turn single gestures off.
     lock: bool = True
     phone: bool = True

@@ -99,6 +99,10 @@ cooldown_seconds = 3.0
 min_arm_score = 0.2
 # A hand or shoulder that drops out of view for up to this long still counts.
 grace_seconds = 0.4
+# Also count a hand moving back and forth beside your head as a wave, for when the camera
+# can't make out your wrist (it often can't when it looks up at you). Uses the camera's
+# picture in memory while you're in view; nothing is saved.
+motion_wave = true
 # Switch single gestures off (waving can't be: it does nothing but say hello).
 lock = true
 phone = true

@@ -85,7 +85,12 @@ class DeskPresence:
     def wants_images(self) -> bool:
         """Whether the camera should hand over its picture with the next frame."""
         obs = self.last_obs
-        return obs is not None and self.unlock.wants_faces(obs, self.helper.status)
+        if obs is None:
+            return False
+        g = self.settings.gestures
+        if g.enabled and g.motion_wave and obs.state in (State.SEATED, State.STOOD_UP):
+            return True  # the wave seen as movement, when the camera gives no wrist
+        return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
         """Your PIN, from the PC helper's prompt. Kept in memory only, and never logged."""
@@ -195,7 +200,7 @@ class DeskPresence:
             score = self.settings.presence.min_keypoint_score
             copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
             person = merged(bodies[0], copies)
-        gesture = self.gestures.update(person, frame.time)
+        gesture = self.gestures.update(person, frame.time, frame.image)
         if gesture is None:
             return
         now = frame.time
