@@ -33,6 +33,15 @@ def seen(**changes):
     ({"state": State.TOO_DARK}, "sleepy", "TOO DARK TO SEE"),
     ({"second_person": True}, "surprised", "SOMEONE BEHIND YOU"),
     ({"pause_until": 10 + 30 * 60}, "happy", "PAUSED 30 MIN"),
+    ({"holding": "hands_up", "hold": 0.5}, "focused", "HOLD FOR PAUSE"),
+    ({"holding": "hands_up", "hold": 0.5, "pause_until": 100}, "focused", "HOLD TO RESUME"),
+    ({"holding": "phone", "hold": 0.5, "pause_until": 100}, "happy", "PAUSED 2 MIN"),
+    ({"action": "HELLO", "action_until": 21.0, "holding": "phone", "hold": 0.4}, "focused", "HOLD FOR MUSIC"),
+    ({"action": "HELLO", "action_until": 15.0, "second_person": True}, "surprised", "SOMEONE BEHIND YOU"),
+    ({"action": "HELLO", "action_until": 15.0, "lock_seconds": 1.2}, "worried", "TEST LOCK IN 1.2S"),
+    ({"action": "HELLO", "action_until": 15.0, "face_result": "FACE REFUSED", "face_until": 20}, "worried", "FACE REFUSED"),
+    ({"action": "HELLO", "action_until": 21.0, "pause_until": 100}, "happy", "HI THERE!"),
+    ({"wave_hint": True}, "curious", ""),
     ({"face": "MANUAL UNLOCK NEEDED"}, "worried", "UNLOCK PC MANUALLY"),
 ])
 def test_moods_follow_what_the_pi_knows(changes, mood, caption):

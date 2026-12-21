@@ -75,6 +75,18 @@ def same_person(a: Person, b: Person, min_score: float) -> bool:
     return max(gap_x, gap_y) <= 0.25 * size
 
 
+def merged(main: Person, copies: list[Person]) -> Person:
+    """One person from the pose model's copies of them: each point from whichever copy
+    saw it most surely. The model often reports one person two to four times, and an
+    arm can land on a copy rather than on the biggest one."""
+    points = list(main.keypoints)
+    for copy in copies:
+        for i, point in enumerate(copy.keypoints):
+            if point[2] > points[i][2]:
+                points[i] = point
+    return Person(points)
+
+
 @dataclass
 class Frame:
     time: float

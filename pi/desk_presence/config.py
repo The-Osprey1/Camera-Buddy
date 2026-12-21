@@ -84,6 +84,29 @@ class DisplaySettings:
 
 
 @dataclass
+class GestureSettings:
+    # Whole-arm gestures (see gestures.py). Waving is always harmless: Buddy waves back.
+    enabled: bool = True
+    # How long each held pose must be held.
+    hold_seconds: float = 1.0
+    lock_hold_seconds: float = 2.0
+    # Nothing fires for this long after a gesture.
+    cooldown_seconds: float = 3.0
+    # Wrists and elbows are the camera's least sure points, so they count from this
+    # score (the holds and swings above keep a stray guess from firing anything).
+    min_arm_score: float = 0.2
+    # A point or pose that drops out for up to this long is taken as still there.
+    grace_seconds: float = 0.4
+    # Also see a wave as a hand moving beside your head, for when the camera reports no
+    # wrist. Needs the camera's picture on the Pi while you're in view (never saved).
+    motion_wave: bool = True
+    # Turn single gestures off.
+    lock: bool = True
+    phone: bool = True
+    hands_up: bool = True
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -102,6 +125,7 @@ class Settings:
     second_person: SecondPersonSettings = field(default_factory=SecondPersonSettings)
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
+    gestures: GestureSettings = field(default_factory=GestureSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:

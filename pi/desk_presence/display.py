@@ -47,6 +47,11 @@ class Snapshot:
     step_seconds: float | None = None
     # Where your head is in the picture (0 to 1), for the eyes to look at.
     look_x: float | None = None
+    # A gesture pose being held ("hands_up", "phone", "lock"), and how far along (0 to 1).
+    holding: str = ""
+    hold: float = 0.0
+    # True once the first swing of a wave is seen, for early eye feedback.
+    wave_hint: bool = False
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
@@ -134,7 +139,7 @@ _FONT = {
     "3": "1E01010601011E", "4": "02060A121F0202", "5": "1F10101E01011E",
     "6": "0E10101E11110E", "7": "1F010204080808", "8": "0E11110E11110E",
     "9": "0E11110F01010E", " ": "00000000000000", ":": "00040400040400",
-    "/": "01010204081010", ".": "00000000000C0C", "?": "0E110102040004",
+    "/": "01010204081010", ".": "00000000000C0C", "?": "0E110102040004", "!": "04040404040004",
     "-": "0000001F000000", "+": "0004041F040400",
 }
 

@@ -503,3 +503,36 @@ def test_the_screen_dimmer_shows_and_hides():
     dimmer.hide()
     t.sleep(0.3)
     assert not dimmer.broken
+
+
+def test_hand_at_ear_presses_play_pause(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="desk_helper")
+    pc = FakePC(monkeypatch)
+    pressed = []
+    monkeypatch.setattr(desk_helper, "press_play_pause", lambda: pressed.append(1))
+    helper = desk_helper.Helper(None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer())
+    helper.check_pc()
+    helper.on_message("MEDIA PLAY_PAUSE")
+    helper.on_message("GESTURE WAVE")
+    assert pressed == [1]
+    assert caplog.messages == ["Hand at your ear: pressed Play/Pause", "You waved, and Buddy waved back"]
+    pc.locked = True
+    helper.check_pc()
+    helper.on_message("MEDIA PLAY_PAUSE")
+    assert pressed == [1]
+
+
+def test_every_sound_is_short_distinct_and_used():
+    import wave, io
+
+    named = {entry[1] for entry in desk_helper.FROM_PI.values() if len(entry) > 1}
+    assert named <= set(desk_helper.SOUNDS)
+    assert set(desk_helper.SOUNDS) <= named  # no sound left over
+    shapes = set()
+    for name in desk_helper.SOUNDS:
+        with wave.open(io.BytesIO(desk_helper.sound(name))) as w:
+            seconds = w.getnframes() / w.getframerate()
+            assert 0.1 < seconds < 0.6, name
+            assert (w.getnchannels(), w.getsampwidth()) == (1, 2)
+        shapes.add(tuple(desk_helper.SOUNDS[name][1]))
+    assert len(shapes) == len(desk_helper.SOUNDS)

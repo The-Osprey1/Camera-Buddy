@@ -4,7 +4,7 @@ Runs quietly on the PC and talks to the Pi over the same USB cable:
 - every 2 seconds (and the moment it changes) it tells the Pi whether the PC is locked,
   so the Pi never presses keys when the PC is already locked;
 - Ctrl+Alt+P pauses the Pi for an hour, or resumes it if paused;
-- it beeps for messages from the Pi (paused, resumed, someone behind you, locking, unlocking);
+- it chirps for messages from the Pi (paused, resumed, someone behind you, locking, unlocking);
 - for face unlock, it tells the Pi when the real Windows lock screen is showing (as opposed
   to an admin prompt, where the Pi must never type), and when the Pi asks, it pops up a box
   for your Windows PIN and hands it to the Pi. The PIN isn't saved or logged anywhere: the
@@ -32,6 +32,7 @@ adds the helper to your Startup apps (so it runs without a window each time you 
 and starts it. Double-click it again after an update to restart the helper.
     py desk_helper.py              runs it in this console instead
     py desk_helper.py --uninstall  stops it and takes it out of your Startup apps
+    py desk_helper.py --sounds     plays each of Buddy's sounds and says what it means
 """
 
 from __future__ import annotations
@@ -39,13 +40,16 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import platform
 import re
+import struct
 import subprocess
 import sys
 import threading
 import time
+from array import array
 from collections import Counter, deque
 from itertools import islice
 from logging.handlers import RotatingFileHandler
@@ -85,24 +89,24 @@ SIGNAL_NAME = os.environ.get("DESK_HELPER_SIGNAL", "Local\\DeskPresenceHelper")
 
 TO_PI = {"LOCKED", "LOCK_SCREEN", "UNLOCKED", "PAUSE"}
 FROM_PI = {
-    "PAUSED": ("Desk presence paused", (880, 120), (660, 120)),
-    "RESUMED": ("Desk presence resumed", (660, 120), (880, 120)),
-    "WARN SECOND_PERSON": ("Someone is standing behind you", (1200, 150), (1200, 150), (1200, 150)),
-    "LOCKING": ("Locking: you walked away", (500, 80)),
-    "WOULD_LOCK": ("Practice mode: would have locked now", (500, 60)),
-    "UNLOCKING": ("Unlocking: it recognized you", (700, 60), (1000, 60)),
-    "WOULD_UNLOCK": ("Practice mode: would have unlocked now (it recognized you)", (700, 50), (1000, 50)),
+    "PAUSED": ("Desk presence paused", "paused"),
+    "RESUMED": ("Desk presence resumed", "resumed"),
+    "WARN SECOND_PERSON": ("Someone is standing behind you", "someone_behind"),
+    "LOCKING": ("Locking: you walked away", "locking"),
+    "WOULD_LOCK": ("Practice mode: would have locked now", "would_lock"),
+    "UNLOCKING": ("Unlocking: it recognized you", "unlocking"),
+    "WOULD_UNLOCK": ("Practice mode: would have unlocked now (it recognized you)", "would_unlock"),
     "UNLOCK_FAILED": (
         "Face unlock typed your PIN but the PC stayed locked, so the Pi forgot the PIN. "
         "Unlock by hand once, and it asks for your PIN again",
-        (400, 200), (300, 300),
+        "unlock_failed",
     ),
     "FACE_REFUSED": (
         "Face unlock refused a face that looked like a photo or a screen. "
         "It's off until you unlock by hand once",
-        (1200, 150), (400, 300),
+        "face_refused",
     ),
-    # No beep: you may simply not be looking at the screen yet.
+    # No sound: you may simply not be looking at the screen yet.
     "NOT_RECOGNIZED": ("Face unlock didn't recognize you after you sat down",),
     "NEED_PIN": ("The Pi asked for your PIN, for face unlock",),
     "PIN_OK": ("The Pi has your PIN now (kept in its memory only)",),
@@ -110,6 +114,9 @@ FROM_PI = {
     "DIM": ("",),
     "UNDIM": ("",),
     "LOCK_HELD TYPING": ("The camera saw nobody, but you were using the keyboard or mouse, so no lock",),
+    "GESTURE WAVE": ("You waved, and Buddy waved back", "hello"),
+    # A hand at your ear: the helper presses the Play/Pause media key.
+    "MEDIA PLAY_PAUSE": ("Hand at your ear: pressed Play/Pause", "play_pause"),
 }
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
 # "Not now" on the PIN box: don't ask again for this long.
@@ -228,6 +235,106 @@ class CameraLog:
         if changes:
             parts.append(f"{changes} change{'' if changes == 1 else 's'}")
         return ", ".join(parts)
+
+
+# Buddy's voice: short robot chirps, made on the spot (no sound files), each one different
+# so you can tell what happened without looking. A note is (start Hz, end Hz, milliseconds,
+# style): "glide" slides smoothly, "blip" is a quick plucked note, "wobble" slides with a
+# warble, "buzz" is a rougher tone for "no", and "rest" is a short silence.
+#     py desk_helper.py --sounds   plays them all, with what each one means
+SOUND_RATE = 22050
+SOUND_VOLUME = 0.35
+SOUNDS = {
+    # name: (what it means, notes)
+    "hello": ("You waved: Buddy waves back", [
+        (880, 880, 55, "blip"), (0, 0, 25, "rest"), (1175, 1175, 55, "blip"), (0, 0, 30, "rest"),
+        (1000, 1650, 170, "wobble"),
+    ]),
+    "paused": ("Paused (both hands up, or Ctrl+Alt+P)", [
+        (900, 640, 120, "glide"), (0, 0, 30, "rest"), (640, 400, 210, "glide"),
+    ]),
+    "resumed": ("Watching again", [
+        (420, 660, 100, "glide"), (0, 0, 25, "rest"), (660, 1080, 150, "glide"),
+    ]),
+    "play_pause": ("Hand at your ear: Play/Pause", [
+        (1319, 1319, 50, "blip"), (0, 0, 35, "rest"), (988, 988, 80, "blip"),
+    ]),
+    "would_lock": ("Practice: would have locked", [
+        (720, 430, 230, "glide"),
+    ]),
+    "locking": ("Locking: you walked away", [
+        (780, 540, 150, "glide"), (0, 0, 40, "rest"), (540, 300, 280, "glide"),
+    ]),
+    "would_unlock": ("Practice: would have unlocked (it knew you)", [
+        (660, 660, 55, "blip"), (880, 880, 55, "blip"), (1320, 1320, 110, "blip"),
+    ]),
+    "unlocking": ("Unlocking: it knew you", [
+        (660, 660, 50, "blip"), (880, 880, 50, "blip"), (1100, 1100, 50, "blip"),
+        (1320, 1560, 170, "wobble"),
+    ]),
+    "someone_behind": ("Someone is standing behind you", [
+        (1100, 1300, 100, "wobble"), (0, 0, 45, "rest"), (1100, 1300, 100, "wobble"), (0, 0, 45, "rest"),
+        (1300, 900, 170, "wobble"),
+    ]),
+    "unlock_failed": ("Face unlock failed: unlock by hand once", [
+        (560, 330, 450, "wobble"),
+    ]),
+    "face_refused": ("Face unlock saw a photo or screen, not you", [
+        (300, 300, 120, "buzz"), (0, 0, 60, "rest"), (300, 210, 230, "buzz"),
+    ]),
+}
+
+
+def make_sound(notes) -> bytes:
+    """A short WAV (16-bit, mono) of the notes, built in memory."""
+    samples = array("h")
+    phase = 0.0
+    for start, end, ms, style in notes:
+        n = int(SOUND_RATE * ms / 1000)
+        if style == "rest":
+            samples.extend([0] * n)
+            continue
+        attack, release = int(SOUND_RATE * 0.006), int(SOUND_RATE * (0.012 if style == "blip" else 0.03))
+        for i in range(n):
+            t = i / max(1, n - 1)
+            freq = start * (end / start) ** t  # slides evenly to the ear
+            if style == "wobble":
+                freq *= 1 + 0.06 * math.sin(2 * math.pi * 11 * i / SOUND_RATE)
+            phase += 2 * math.pi * freq / SOUND_RATE
+            if style == "buzz":
+                wave = sum(math.sin(k * phase) / k for k in (1, 3, 5, 7)) * 0.8
+            else:  # a soft, slightly electronic tone
+                wave = math.sin(phase) + 0.22 * math.sin(2 * phase) + 0.08 * math.sin(3 * phase)
+            if style == "blip":
+                level = math.exp(-5.0 * t)
+            else:
+                level = 1.0
+            level *= min(1.0, i / attack, (n - i) / release)
+            samples.append(int(32767 * SOUND_VOLUME * 0.8 * wave * level))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    data = samples.tobytes()
+    return (
+        b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, SOUND_RATE, SOUND_RATE * 2, 2, 16)
+        + b"data" + struct.pack("<I", len(data)) + data
+    )
+
+
+_sound_cache: dict[str, bytes] = {}
+
+
+def sound(name: str) -> bytes:
+    if name not in _sound_cache:
+        _sound_cache[name] = make_sound(SOUNDS[name][1])
+    return _sound_cache[name]
+
+
+def play_all_sounds(pause: float = 0.7) -> None:
+    for name, (meaning, _notes) in SOUNDS.items():
+        print(f"{name:15} {meaning}")
+        play(name, wait=True)
+        time.sleep(pause)
 
 
 if sys.platform == "win32":
@@ -373,14 +480,29 @@ if sys.platform == "win32":
             kernel32.CloseHandle(handle)
         return False
 
-    def beep(*tones: tuple[int, int]) -> None:
+    def press_play_pause() -> None:
+        """The keyboard's Play/Pause media key, which music and video players follow."""
+        VK_MEDIA_PLAY_PAUSE, KEYEVENTF_KEYUP = 0xB3, 0x0002
+        user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 0, 0)
+        user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, KEYEVENTF_KEYUP, 0)
+
+    _sound_lock = threading.Lock()
+
+    def play(name: str, wait: bool = False) -> None:
+        """Plays one of Buddy's sounds, in the background unless wait is set."""
         import winsound
 
-        try:
-            for freq, ms in tones:
-                winsound.Beep(freq, ms)
-        except RuntimeError:  # no sound device
-            pass
+        def run():
+            with _sound_lock:  # one at a time, in order
+                try:
+                    winsound.PlaySound(sound(name), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+                except RuntimeError:  # no sound device
+                    pass
+
+        if wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True).start()
 
     def watch_hotkey(on_press) -> None:
         """Ctrl+Alt+P anywhere in Windows calls on_press."""
@@ -536,7 +658,10 @@ else:  # lets the file be imported for tests on other systems
         def is_set(self) -> bool:
             return self.event.is_set()
 
-    def beep(*tones) -> None:
+    def play(name: str, wait: bool = False) -> None:
+        sound(name)  # still built, so the tests catch a broken sound
+
+    def press_play_pause() -> None:
         pass
 
     def watch_hotkey(on_press) -> None:
@@ -701,7 +826,7 @@ class Helper:
                 self.camera_quiet_since = None
             self.camera.heard(CAMERA[message], now)
             return
-        text, *tones = FROM_PI[message]
+        text, *noise = FROM_PI[message]
         if message == "NEED_PIN":
             self.offer_pin_box()
             return
@@ -711,6 +836,10 @@ class Helper:
         if message == "UNDIM":
             self.undim()
             return
+        if message == "MEDIA PLAY_PAUSE":
+            if self.locked:
+                return  # nothing to play to while the PC is locked
+            press_play_pause()
         idle = seconds_since_input()
         if message == "LOCK_HELD TYPING":
             self.record("held", input_age=idle)
@@ -732,7 +861,8 @@ class Helper:
                     "wrong": idle is not None and idle < WRONG_BEFORE,
                 }
         log.info(text)
-        beep(*tones)
+        if noise:
+            play(noise[0])
 
     def pc_status(self) -> str:
         """LOCK_SCREEN, LOCKED (an admin prompt, say) or UNLOCKED, for the Pi."""
@@ -1028,7 +1158,7 @@ def install(startup: Path | None = None) -> int:
     said = follow(path, start, timeout=20)
     if said == "Connected to the Pi":
         print("All set: it hears the Pi. You can close this window.")
-        print("It beeps when the Pi would have locked the PC, and keeps a log in helper.log in this folder.")
+        print("It chirps when the Pi would have locked the PC, and keeps a log in helper.log in this folder.")
     elif said == "Waiting for the Pi":
         print("It's running, and it connects by itself once the Pi is plugged in. You can close this window.")
     elif said == "Lost the Pi":
@@ -1061,9 +1191,13 @@ def main() -> int:
     parser.add_argument("--port", help="COM port of the Pi, for example COM5 (found automatically if left out)")
     parser.add_argument("--install", action="store_true", help="start it in the background now and at every login")
     parser.add_argument("--uninstall", action="store_true", help="stop it, and stop it starting at login")
+    parser.add_argument("--sounds", action="store_true", help="play each of Buddy's sounds, with what it means")
     parser.add_argument("--scorecard", nargs="?", type=int, const=7, metavar="DAYS",
                         help="grade the locks and breaks of the last few days (7 if not given)")
     args = parser.parse_args()
+    if args.sounds:
+        play_all_sounds()
+        return 0
     if args.scorecard is not None:
         print(scorecard(read_history(log_file().with_name(HISTORY_NAME)), time.time(), args.scorecard))
         return 0

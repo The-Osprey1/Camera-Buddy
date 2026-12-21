@@ -12,11 +12,13 @@ from . import faces, protocol
 from .config import Settings
 from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
+from .eyes import HELLO_SECONDS
+from .gestures import GestureDetector
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
 from .pause import PauseSwitch
 from .policy import LockPolicy
-from .pose import Frame
+from .pose import Frame, merged, same_person
 from .presence import Observation, PresenceTracker, State
 from .unlock import UnlockPolicy, type_pin
 
@@ -77,12 +79,21 @@ class DeskPresence:
         self._face_result = ("", 0.0)
         self._face_hint = ("", 0.0)
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
+        self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
+        self.last_had_body = False
 
     @property
     def wants_images(self) -> bool:
         """Whether the camera should hand over its picture with the next frame."""
         obs = self.last_obs
-        return obs is not None and self.unlock.wants_faces(obs, self.helper.status)
+        if obs is None:
+            return False
+        g = self.settings.gestures
+        if g.enabled and g.motion_wave and obs.state is not State.TOO_DARK and (
+            obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
+        ):
+            return True  # keep watching motion even if a raised arm briefly hides a shoulder
+        return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
         """Your PIN, from the PC helper's prompt. Kept in memory only, and never logged."""
@@ -143,27 +154,9 @@ class DeskPresence:
                 self.events.write("second_person", reason=decision.reason)
                 self.helper.send(protocol.WARN_SECOND_PERSON)
             elif decision.action == "lock":
-                if self.settings.practice_mode:
-                    self._display_action = ("WOULD LOCK", frame.time + RESULT_SECONDS)
-                    self.events.write("would_lock", reason=decision.reason, pc_locked=pc_locked)
-                    self.helper.send(protocol.WOULD_LOCK)
-                    self.typed_at = self.clock()
-                    self.keyboard.lock_pc()
-                    self.unlock.note_lock(frame.time)
-                else:
-                    self.helper.send(protocol.LOCKING)
-                    self.typed_at = self.clock()
-                    try:
-                        self.keyboard.lock_pc()
-                    except OSError as e:
-                        self._display_action = ("LOCK FAILED", frame.time + RESULT_SECONDS)
-                        # Usually the cable isn't plugged into the PC.
-                        self.events.write("lock_failed", reason=decision.reason, error=str(e))
-                        log.warning("Could not press Windows+L: %s", e)
-                    else:
-                        self._display_action = ("LOCK SENT", frame.time + RESULT_SECONDS)
-                        self.events.write("locked", reason=decision.reason)
-                        self.unlock.note_lock(frame.time)
+                self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
+
+        self.handle_gesture(frame, obs, paused, pc_locked)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
@@ -171,6 +164,75 @@ class DeskPresence:
         self.handle_unlock(frame, obs, paused)
         self.last_obs = obs
         self.report_display(frame, obs, paused)
+
+    def press_lock(self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool) -> None:
+        """Windows+L, or in practice mode what it would have done. Face unlock only follows
+        a lock because you walked away, never one you asked for with a gesture."""
+        if self.settings.practice_mode:
+            self._display_action = ("WOULD LOCK", now + RESULT_SECONDS)
+            self.events.write("would_lock", reason=reason, pc_locked=pc_locked)
+            self.helper.send(protocol.WOULD_LOCK)
+            self.typed_at = self.clock()
+            self.keyboard.lock_pc()
+            if face_unlock:
+                self.unlock.note_lock(now)
+            return
+        self.helper.send(protocol.LOCKING)
+        self.typed_at = self.clock()
+        try:
+            self.keyboard.lock_pc()
+        except OSError as e:
+            self._display_action = ("LOCK FAILED", now + RESULT_SECONDS)
+            # Usually the cable isn't plugged into the PC.
+            self.events.write("lock_failed", reason=reason, error=str(e))
+            log.warning("Could not press Windows+L: %s", e)
+        else:
+            self._display_action = ("LOCK SENT", now + RESULT_SECONDS)
+            self.events.write("locked", reason=reason)
+            if face_unlock:
+                self.unlock.note_lock(now)
+
+    def handle_gesture(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
+        """Gestures from the person nearest the camera. Waving and pausing work even while
+        paused; nothing works in the dark (the camera's guesses get wild)."""
+        # Any body the camera can make out counts, not only once the tracker has settled
+        # on SEATED: a raised arm can hide a shoulder and briefly read as AWAY.
+        bodies = self.tracker.bodies(frame) if obs.state != State.TOO_DARK else []
+        self.last_had_body = bool(bodies)
+        person = None
+        if bodies:
+            score = self.settings.presence.min_keypoint_score
+            copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+            person = merged(bodies[0], copies)
+        gesture = self.gestures.update(person, frame.time, frame.image)
+        if gesture is None:
+            return
+        now = frame.time
+        if paused and gesture not in ("wave", "hands_up"):
+            self._display_action = ("PAUSED", now + RESULT_SECONDS)
+            return  # nothing happened, so nothing to note down
+        self.events.write("gesture", name=gesture)
+        if gesture == "wave":
+            self._display_action = ("HELLO", now + HELLO_SECONDS)
+            if not paused and self.policy.absent_since is not None:
+                # Waving proves you're still at your desk even if an arm hid a shoulder.
+                self.policy.absent_since = None
+                if self.policy.dimmed:
+                    self.policy.dimmed = False
+                    self.events.write("undimmed", reason="wave")
+                    self.helper.send(protocol.UNDIM)
+            self.helper.send(protocol.GESTURE_WAVE)
+        elif gesture == "hands_up":
+            self.toggle_pause()
+            self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
+        elif gesture == "phone":
+            self._display_action = ("PLAY/PAUSE", now + RESULT_SECONDS)
+            self.helper.send(protocol.MEDIA_PLAY_PAUSE)
+        elif gesture == "lock":
+            if pc_locked is True:
+                return
+            self.policy.armed = False  # you asked for this lock: no second one when you leave
+            self.press_lock("hand raised", now, pc_locked, face_unlock=False)
 
     def handle_unlock(self, frame: Frame, obs: Observation, paused: bool) -> None:
         status = self.helper.status
@@ -343,12 +405,15 @@ class DeskPresence:
             remaining = max(0.0, self.settings.presence.away_seconds - (obs.time - self.policy.absent_since))
         action, until = self._display_action
         face_result, face_until = self._face_result
+        holding = self.gestures.progress(obs.time)
         self._publish_display(observed(
             frame, obs, self.tracker, practice=self.settings.practice_mode,
             pc_status=self.helper.status, pause_until=self.pause.until,
             lock_seconds=remaining, action=action, action_until=until,
             face=self.face_status(obs, paused),
             face_result=face_result, face_until=face_until,
+            holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
+            wave_hint=self.gestures.wave_started(obs.time),
         ))
 
     def report_camera(self, obs: Observation, pc_locked: bool | None) -> None:

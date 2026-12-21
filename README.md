@@ -201,9 +201,24 @@ scrambled or shifted output can mean a different controller such as SH1106.
 Mounting readability, orientation, and operation after unplugging the module
 must be verified on the physical Pi/display.
 
+## Gestures
+
+Buddy reads whole-arm gestures from the same body points it uses for locking (it can't see fingers). Each one has to be held a moment, only the person nearest the camera counts, and after a gesture nothing else happens for 3 seconds.
+
+| Gesture | What happens |
+| --- | --- |
+| **Wave** | Buddy waves back on its screen, then shows the list of gestures. Nothing else. |
+| **Both hands up**, above your head, for 1 second | Pause or resume, like Ctrl + Alt + P. |
+| **One hand at your ear** for 1 second, as when you take a call | The PC helper presses the Play/Pause media key, so music or a video stops. |
+| **One arm straight up**, still, for 2 seconds | Locks the PC now. Face unlock won't undo a lock you asked for. In practice mode it only writes it down. |
+
+**Frame yourself so your raised hands are in view.** Gestures need the camera to see your wrists above your shoulders; if you sit so close that your shoulders are at the bottom edge of the picture, tilt Buddy's head down a little or sit back. On the desk robot the camera looks up at you and often can't make out wrists at all, so a hand moving back and forth beside your head also counts as a wave (`motion_wave`): Buddy compares each picture with the one before, in memory only, in two patches either side of your head. Brief dropouts are forgiven: a wrist or shoulder the camera loses for under 0.4 seconds (`grace_seconds`) counts as still there, and a missing shoulder is estimated from your ears.
+
+While you hold a pose, the screen shows a bar filling up, so you can see it's been understood. Buddy also perks up on the first swing of a wave, cancels a dimming/lock countdown if you wave, and shows urgent alerts, countdowns, and hold bars right over the gesture guide. Hands resting on or behind your head don't count. Switch any of them off under `[gestures]` in `~/desk-presence/config.toml`. The Pi's event log notes each gesture (`gesture`), and `helper.log` notes waves and Play/Pause. To tune framing and motion thresholds live (pressing no keys): `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml gesture-test`.
+
 ## Setting up the PC helper (optional, recommended)
 
-Locking works without it. The helper adds the Ctrl + Alt + P pause switch and the beeps, tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
+Locking works without it. The helper adds the Ctrl + Alt + P pause switch and Buddy's sounds (a short robot chirp for each event; `py desk_helper.py --sounds` plays them all and says what each means), tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
 
 1. If the PC has no Python yet, install it from python.org (Anaconda works too).
 2. Copy the `pc-helper` folder somewhere on the PC.
@@ -248,7 +263,7 @@ The pose model keeps running on the camera's chip. Only while the PC is locked a
 3. Optional but worth it: `desk-face photo-test`, holding a photo of yourself up in front of your face. It should refuse it.
 4. Update the PC helper (copy the new `pc-helper` folder over the old one and double-click `start-helper.cmd`). It needs Python's tkinter, which python.org's installer includes.
 
-Face unlock then runs in practice: each time you come back after a "would have locked", the PC beeps twice and the log says whether it would have unlocked you, and how quickly (`would_unlock`), or that it didn't recognize you (`not_recognized`). It types nothing.
+Face unlock then runs in practice: each time you come back after a "would have locked", the PC chirps and the log says whether it would have unlocked you, and how quickly (`would_unlock`), or that it didn't recognize you (`not_recognized`). It types nothing.
 
 To switch it on for real, set `practice_mode = false` and, under `[unlock]`, `mode = "on"` in `~/desk-presence/config.toml`, then `sudo systemctl restart desk-presence`. The PC helper then pops up a box asking for your Windows PIN, which it hands to the Pi. **The Pi keeps your PIN in memory only**: not on its card, not in any log. When the Pi restarts or is unplugged, it's gone, and the helper asks again (or click "Not now", and it asks again in 8 hours).
 
@@ -272,7 +287,7 @@ Works on Raspberry Pi OS Bookworm (OpenCV 4.6, with the first YuNet face finder)
 The Pi and the helper only ever send these lines, and ignore anything else:
 
 - PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 
