@@ -186,9 +186,10 @@ class DeskPresence:
 
     def handle_gesture(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
         """Gestures from the person nearest the camera. Waving and pausing work even while
-        paused; nothing works in the dark."""
-        present = obs.state in (State.SEATED, State.STOOD_UP)
-        bodies = self.tracker.bodies(frame) if present else []
+        paused; nothing works in the dark (the camera's guesses get wild)."""
+        # Any body the camera can make out counts, not only once the tracker has settled
+        # on SEATED: a raised arm can hide a shoulder and briefly read as AWAY.
+        bodies = self.tracker.bodies(frame) if obs.state != State.TOO_DARK else []
         person = None
         if bodies:
             score = self.settings.presence.min_keypoint_score

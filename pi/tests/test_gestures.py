@@ -1,6 +1,7 @@
 """Whole-arm gestures from the body points, and what Buddy does about them."""
 
 import json
+from dataclasses import replace
 import math
 
 from desk_presence import config, protocol
@@ -10,6 +11,7 @@ from desk_presence.events import EventLog
 from desk_presence.gestures import GestureDetector
 from desk_presence.keyboard import PracticeKeyboard
 from desk_presence.pose import Frame, Person
+from desk_presence.presence import State
 from test_parts import FakeHelper
 
 # Shoulders 0.3 apart at y 0.6, head at y 0.4 (the picture's top is y 0).
@@ -246,3 +248,20 @@ def test_raised_hand_locks_without_face_unlock(tmp_path):
     assert sent(helper) == [protocol.WOULD_LOCK]
     assert app.unlock.locked_at is None  # you asked for it: you unlock it yourself
     assert [e["reason"] for e in events(tmp_path) if e["event"] == "would_lock"] == ["hand raised"]
+
+
+def test_a_gesture_still_counts_while_the_tracker_says_away(tmp_path):
+    # On the real Pi a raised arm hid a shoulder and the tracker briefly said AWAY.
+    app, helper, _ = buddy(tmp_path)
+    app.tracker.update = lambda frame, real=app.tracker.update: replace(real(frame), state=State.AWAY)
+    for f in frames([body(right=(0.58, 0.42))], 1.0, 1.5):
+        app.handle(f)
+    assert sent(helper) == [protocol.MEDIA_PLAY_PAUSE]
+
+
+def test_no_gestures_in_the_dark(tmp_path):
+    app, helper, _ = buddy(tmp_path)
+    for f in frames([body(right=(0.58, 0.42))], 1.0, 1.5):
+        f.lux = 0.5
+        app.handle(f)
+    assert protocol.MEDIA_PLAY_PAUSE not in sent(helper)
