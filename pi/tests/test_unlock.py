@@ -155,6 +155,23 @@ def test_failed_pin_forgets_it():
     assert p.pin is None and p.off_until_hand_unlock and p.needs_pin
 
 
+def test_dismissing_admin_prompt_does_not_count_as_hand_unlock():
+    p = live()
+    p.off_until_hand_unlock = True
+    # UAC prompt: UNLOCKED -> LOCKED -> UNLOCKED (never showed LOCK_SCREEN).
+    run(p, [(SEATED, None)], status=protocol.UNLOCKED, start=10)
+    run(p, [(SEATED, None)], status=protocol.LOCKED, start=11)
+    run(p, [(SEATED, None)], status=protocol.UNLOCKED, start=12)
+    assert p.off_until_hand_unlock
+    assert p.locked_at == 5.0
+    # Real lock screen, even with a transient LOCKED blip before unlock, does reset.
+    run(p, [(SEATED, None)], status=protocol.LOCK_SCREEN, start=13)
+    run(p, [(SEATED, None)], status=protocol.LOCKED, start=14)
+    run(p, [(SEATED, None)], status=protocol.UNLOCKED, start=15)
+    assert not p.off_until_hand_unlock
+    assert p.locked_at is None
+
+
 class FakeKeyboard(PracticeKeyboard):
     def __init__(self, pc):
         super().__init__()
