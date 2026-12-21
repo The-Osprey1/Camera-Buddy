@@ -174,6 +174,43 @@ class HabitSettings:
 
 
 @dataclass
+class ObjectSettings:
+    # Desk object detection on the Pi's own processor (see objects.py): spots a phone,
+    # cup, bottle or book on your desk. Needs setup/get-objects.sh; without it, turns
+    # off cleanly without stopping presence, gestures or face unlock.
+    enabled: bool = True
+    # Practice mode for object actions: logs would_block_unlock_phone and
+    # would_remind_drink without blocking face unlock or triggering live actions.
+    practice_mode: bool = True
+    model: str = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
+    # Pictures a second for object detection (keep low, e.g. 1-2, so Pi 4 stays light).
+    fps: float = 1.5
+    # OpenCV DNN CPU threads inside the object worker subprocess (1 to 8).
+    threads: int = 2
+    # Minimum confidence (0 to 1) per desk object class.
+    phone_threshold: float = 0.45
+    cup_threshold: float = 0.40
+    bottle_threshold: float = 0.40
+    book_threshold: float = 0.40
+    # Overlap threshold (0 to 1) for merging duplicate detections (NMS).
+    nms_threshold: float = 0.55
+    # Multi-frame confirmation: consecutive detections needed before an object counts.
+    confirm_frames: int = 2
+    # Keep a confirmed object active for this long after a brief drop-out.
+    hold_seconds: float = 2.0
+    # Phone in view during face unlock: logs would_block_unlock_phone in practice mode,
+    # and blocks unlock only when both practice_mode and objects.practice_mode are false.
+    block_unlock_on_phone: bool = True
+    # Minimum seconds between repeated phone-block log entries.
+    phone_log_cooldown_seconds: float = 15.0
+    # Seated minutes without seeing a cup or bottle before logging a drink reminder.
+    # 0 turns the drink reminder off.
+    drink_reminder_minutes: float = 60.0
+    # Minimum minutes between repeated drink reminders.
+    drink_cooldown_minutes: float = 30.0
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -194,6 +231,7 @@ class Settings:
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
     habits: HabitSettings = field(default_factory=HabitSettings)
+    objects: ObjectSettings = field(default_factory=ObjectSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -326,3 +364,37 @@ def _check_ranges(settings: Settings) -> None:
         raise ValueError("gestures.min_arm_score must be between 0 and 1")
     if not 0.0 <= g.min_sign_score <= 1.0:
         raise ValueError("gestures.min_sign_score must be between 0 and 1")
+    _validate_objects(settings.objects)
+    return settings
+
+
+def _require_finite_float(name: str, value: float, *, low: float, high: float, low_open: bool = False) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    if (value <= low if low_open else value < low) or value > high:
+        op = ">" if low_open else ">="
+        raise ValueError(f"{name} must be {op} {low} and <= {high}, got {value!r}")
+
+
+def _require_int_range(name: str, value: int, *, low: int, high: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    if value < low or value > high:
+        raise ValueError(f"{name} must be between {low} and {high}, got {value!r}")
+
+
+def _validate_objects(o: ObjectSettings) -> None:
+    if not isinstance(o.model, str) or not o.model.strip():
+        raise ValueError("objects.model must be a non-empty path")
+    _require_finite_float("objects.fps", o.fps, low=0.0, high=15.0, low_open=True)
+    _require_int_range("objects.threads", o.threads, low=1, high=8)
+    _require_finite_float("objects.phone_threshold", o.phone_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.cup_threshold", o.cup_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.bottle_threshold", o.bottle_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.book_threshold", o.book_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.nms_threshold", o.nms_threshold, low=0.0, high=1.0, low_open=True)
+    _require_int_range("objects.confirm_frames", o.confirm_frames, low=1, high=30)
+    _require_finite_float("objects.hold_seconds", o.hold_seconds, low=0.0, high=60.0)
+    _require_finite_float("objects.phone_log_cooldown_seconds", o.phone_log_cooldown_seconds, low=0.0, high=3600.0)
+    _require_finite_float("objects.drink_reminder_minutes", o.drink_reminder_minutes, low=0.0, high=1440.0)
+    _require_finite_float("objects.drink_cooldown_minutes", o.drink_cooldown_minutes, low=0.0, high=1440.0, low_open=True)

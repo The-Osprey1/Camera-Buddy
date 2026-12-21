@@ -175,3 +175,42 @@ posture_nudge_seconds = 120.0
 posture_nudge_again_minutes = 10.0
 # Seconds a daily summary stays on the screen.
 summary_seconds = 8.0
+
+[objects]
+# Desk object finder on the Pi's own processor (NanoDet-Plus via OpenCV DNN).
+# Spots a cell phone, cup, bottle or book at a low frame rate while you are at
+# the desk or face unlock is checking. Pictures stay in memory; nothing is saved.
+# Install the offline model once with:
+#   sudo /opt/desk-presence/setup/get-objects.sh
+# Without the model, desk object detection turns off cleanly on its own.
+enabled = true
+# Practice mode for desk object actions: writes down what it would do
+# (would_block_unlock_phone, would_remind_drink) without blocking face unlock
+# or triggering live actions. Both practice_mode above and this must be false
+# before a phone in view actually blocks face unlock.
+practice_mode = true
+model = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
+# Pictures a second (keep low, e.g. 1-2, so pose and hand tracking stay fast).
+fps = 1.5
+# CPU threads for OpenCV DNN inside the object worker process (1 to 8).
+threads = 2
+# How sure the detector must be for each object class (0 to 1).
+phone_threshold = 0.45
+cup_threshold = 0.40
+bottle_threshold = 0.40
+book_threshold = 0.40
+# Overlap threshold (0 to 1) for merging duplicate boxes.
+nms_threshold = 0.55
+# An object must be seen this many consecutive worker frames before it counts.
+confirm_frames = 2
+# Keep a confirmed object active for this many seconds after a brief dropout.
+hold_seconds = 2.0
+# Anti-spoof guard: spot a phone held up during a face unlock check.
+block_unlock_on_phone = true
+# Minimum seconds between repeated phone-block log entries.
+phone_log_cooldown_seconds = 15.0
+# Drink reminder: seated minutes without seeing a cup or bottle before logging a
+# reminder (never presses keys). 0 turns the drink reminder off.
+drink_reminder_minutes = 60.0
+# Minimum minutes between repeated drink reminders.
+drink_cooldown_minutes = 30.0

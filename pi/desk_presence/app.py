@@ -18,6 +18,7 @@ from .gestures import GestureDetector
 from .habits import HabitTracker, day_line
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
+from .objects import DeskObjectMonitor
 from .pause import PauseSwitch
 from .policy import LockPolicy
 from .pose import Frame, merged, same_person
@@ -55,6 +56,7 @@ class DeskPresence:
         display=None,
         hands=None,
         habits: HabitTracker | None = None,
+        objects=None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -91,6 +93,9 @@ class DeskPresence:
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
         self._hand_note = ""
+        self.objects = objects  # an objects.ObjectTracker, or None without object detection
+        self.object_monitor = DeskObjectMonitor(settings.objects)
+        self._object_note = ""
         self.last_had_body = False
         self.habits = habits  # desk time, breaks and posture; None to keep no history
         self._card = (None, 0.0, 0.0)
@@ -107,6 +112,12 @@ class DeskPresence:
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
             return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
+        if (
+            self.objects is not None
+            and getattr(self.objects, "active", True)
+            and obs.state in (State.SEATED, State.STOOD_UP)
+        ):
+            return True
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
@@ -175,11 +186,12 @@ class DeskPresence:
 
         self.handle_gesture(frame, obs, paused, pc_locked)
         self.handle_habits(frame, obs, paused, pc_locked)
+        phone_blocks_unlock = self.handle_objects(frame, obs, paused)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
         self.report_display(frame, obs, paused)
-        self.handle_unlock(frame, obs, paused)
+        self.handle_unlock(frame, obs, paused, phone_blocks_unlock=phone_blocks_unlock)
         self.last_obs = obs
         self.report_display(frame, obs, paused)
 
@@ -310,10 +322,57 @@ class DeskPresence:
             else:
                 self.events.write("hand_tracking_on")
 
-    def handle_unlock(self, frame: Frame, obs: Observation, paused: bool) -> None:
+    def handle_objects(self, frame: Frame, obs: Observation, paused: bool) -> bool:
+        """Feed low-rate desk object detection and apply phone-unlock and drink policies."""
+        if self.objects is None:
+            return False
+        want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
+        if obs.state in (State.SEATED, State.STOOD_UP) or want_faces:
+            self.objects.show(frame.image)
+        if hasattr(self.objects, "latest"):
+            seq, detections = self.objects.latest()
+        else:
+            seq, detections = None, self.objects.objects()
+        self._note_objects()
+        block_unlock, decisions = self.object_monitor.step(
+            obs,
+            detections,
+            want_faces=want_faces,
+            paused=paused,
+            global_practice=self.settings.practice_mode,
+            seq=seq,
+        )
+        for decision in decisions:
+            self.events.write(decision.action, **decision.details)
+        return block_unlock
+
+    def _note_objects(self) -> None:
+        """Write down when desk object detection stops working, or starts again."""
+        if self.objects.starts == 0 and not self.objects.why_not:
+            return
+        note = "" if self.objects.running else (self.objects.why_not or "not running")
+        if note != self._object_note:
+            self._object_note = note
+            if note:
+                self.events.write("objects_off", reason=note)
+            else:
+                self.events.write("objects_on")
+
+    def handle_unlock(
+        self,
+        frame: Frame,
+        obs: Observation,
+        paused: bool,
+        phone_blocks_unlock: bool = False,
+    ) -> None:
         status = self.helper.status
         check = None
         want_faces = not paused and self.unlock.wants_faces(obs, status)
+        if phone_blocks_unlock:
+            self.unlock.streak = []
+            self._face_generation += 1
+            self._face_hint = ("PHONE IN VIEW", frame.time + RESULT_SECONDS)
+            want_faces = False
         if self._executor is not None:
             if not want_faces:
                 self._face_generation += 1
@@ -529,6 +588,8 @@ class DeskPresence:
                 self.hands.stop()
             if self.habits is not None:
                 self.habits.save()
+            if self.objects is not None:
+                self.objects.stop()
 
 
 def load_faces(settings: Settings, events: EventLog):
@@ -558,7 +619,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_pause=lambda: holder["app"].toggle_pause(),
         on_pin=lambda pin: holder["app"].receive_pin(pin),
     )
-    from . import hands
+    from . import hands, objects
 
     habits = None
     if settings.habits.enabled:
@@ -567,7 +628,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
         display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
-        habits=habits,
+        habits=habits, objects=objects.build(settings.objects),
     )
     holder["app"] = app
     helper.start()

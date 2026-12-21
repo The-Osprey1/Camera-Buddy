@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|check|oled-test|face|log|health|habits`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|objects-test|check|oled-test|face|log|health|habits`."""
 
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ def main() -> None:
     sub.add_parser("run", help="watch the desk and lock the PC when you leave")
     sub.add_parser("camera-test", help="print what the camera sees, press nothing")
     sub.add_parser("hands-test", help="print the hands and hand signs the Pi sees, press nothing")
+    sub.add_parser("objects-test", help="print the desk objects, latency and FPS the Pi sees, press nothing")
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
@@ -163,6 +164,9 @@ def run_camera(settings, command, display) -> None:
     camera = PoseCamera(settings.camera_model, rotate=settings.camera_rotate)
     if command == "hands-test":
         hands_test(settings, camera)
+        return
+    if command == "objects-test":
+        objects_test(settings, camera)
         return
     if command == "gesture-test":
         from .display import observed
@@ -277,6 +281,59 @@ def hands_test(settings, camera) -> None:
             print(format_hands_status(reading))
     finally:
         tracker.stop()
+
+
+def format_object_status(detections, confirmed, stats, now_str: str | None = None) -> str:
+    """One compact diagnostic line for `objects-test` (no images or secrets)."""
+    stamp = time.strftime("%H:%M:%S") if now_str is None else now_str
+    raw = ", ".join(
+        f"{d.label} ({d.score:.2f} @ {d.center[0]:.2f},{d.center[1]:.2f})" for d in detections
+    ) or "none"
+    conf = ", ".join(sorted(confirmed)) or "none"
+    last_ms = "-" if stats.last_ms is None else f"{stats.last_ms:.1f}ms"
+    avg_ms = "-" if stats.avg_ms is None else f"{stats.avg_ms:.1f}ms"
+    return (
+        f"{stamp}  objects=[{raw}] confirmed=[{conf}] "
+        f"latency={last_ms} avg={avg_ms} fps={stats.fps:.2f} frames={stats.frames}"
+    )
+
+
+def objects_test(settings, camera) -> None:
+    """Prints detected desk objects, latency and FPS. Ctrl+C stops it."""
+    from .objects import DeskObjectMonitor, build
+
+    tracker = build(settings.objects)
+    if tracker is None:
+        print("Desk object detection is switched off in the settings ([objects] enabled).")
+        return
+    monitor = DeskObjectMonitor(settings.objects)
+    print("Show a cell phone, cup, bottle or book to the camera. Ctrl+C stops. Nothing is pressed or saved.")
+    last = float("-inf")
+    try:
+        for frame in camera.frames(wants_images=lambda: True):
+            tracker.show(frame.image)
+            seq, seen = tracker.latest()
+            if seen is None:
+                if frame.time - last >= 0.5:
+                    last = frame.time
+                    print(
+                        f"{time.strftime('%H:%M:%S')}  desk objects not ready: "
+                        f"{tracker.why_not or 'loading the model'}"
+                    )
+                if not tracker.running and tracker.why_not:
+                    return
+                continue
+            confirmed = monitor.ingest(seen, frame.time, seq=seq)
+            if frame.time - last < 0.5:
+                continue
+            last = frame.time
+            print(format_object_status(seen, confirmed, tracker.stats()))
+    finally:
+        stats = tracker.stats()
+        tracker.stop()
+        if stats.frames > 0:
+            avg = "-" if stats.avg_ms is None else f"{stats.avg_ms:.1f}ms"
+            print(f"Summary: frames={stats.frames} avg_latency={avg} effective_fps={stats.fps:.2f}")
 
 if __name__ == "__main__":
     main()
