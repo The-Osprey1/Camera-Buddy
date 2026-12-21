@@ -1,8 +1,8 @@
 """The few fixed messages the Pi and the PC helper send each other over the USB cable.
 
 Anything not on these lists is ignored, so the cable can't be used to run anything.
-One message per line, plain text. The only message that carries anything is the PIN,
-and it can only be letters and digits.
+One message per line, plain text. The only parameterised lines are the PIN (letters and
+digits), the keyboard/mouse idle seconds, and the optional Pomodoro focus length in minutes.
 """
 
 from __future__ import annotations
@@ -16,11 +16,21 @@ LOCKED = "LOCKED"
 LOCK_SCREEN = "LOCK_SCREEN"
 UNLOCKED = "UNLOCKED"
 PAUSE = "PAUSE"
-FROM_PC = {LOCKED, LOCK_SCREEN, UNLOCKED, PAUSE}
+CALL_ON = "CALL ON"
+CALL_OFF = "CALL OFF"
+FOCUS_START = "FOCUS START"
+FOCUS_STOP = "FOCUS STOP"
+FROM_PC = {LOCKED, LOCK_SCREEN, UNLOCKED, PAUSE, CALL_ON, CALL_OFF, FOCUS_START, FOCUS_STOP}
 # "INPUT 12": seconds since a person last used the PC's keyboard or mouse, sent with
 # the lock status. Whole seconds, capped at 999999.
 INPUT_PREFIX = "INPUT "
 INPUT_PATTERN = re.compile(r"[0-9]{1,6}")
+# "FOCUS START 25": start a Pomodoro focus session for that many minutes (1 to 240).
+# Plain "FOCUS START" uses the Pi's configured work_minutes.
+FOCUS_START_PREFIX = "FOCUS START "
+FOCUS_MIN_MINUTES = 1
+FOCUS_MAX_MINUTES = 240
+FOCUS_MINUTES_PATTERN = re.compile(r"[1-9][0-9]{0,2}")
 # "PIN 1234": your Windows PIN, typed into the helper's prompt. The Pi keeps it in memory only.
 PIN_PREFIX = "PIN "
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
@@ -41,8 +51,9 @@ PIN_OK = "PIN_OK"
 # Dim, then lock: a warning that the PC is about to lock, and its end.
 DIM = "DIM"
 UNDIM = "UNDIM"
-# The camera saw nobody, but the keyboard or mouse was in use, so no lock.
+# The camera saw nobody, but the keyboard or mouse was in use (or you were on a call), so no lock.
 LOCK_HELD = "LOCK_HELD TYPING"
+LOCK_HELD_CALL = "LOCK_HELD CALL"
 # Gestures: you waved (Buddy waves back), and a hand at your ear (play or pause music).
 GESTURE_WAVE = "GESTURE WAVE"
 MEDIA_PLAY_PAUSE = "MEDIA PLAY_PAUSE"
@@ -56,7 +67,7 @@ CAMERA = {
 FROM_PI = {
     PAUSED, RESUMED, WARN_SECOND_PERSON, LOCKING, WOULD_LOCK,
     UNLOCKING, WOULD_UNLOCK, UNLOCK_FAILED, FACE_REFUSED, NOT_RECOGNIZED, NEED_PIN, PIN_OK,
-    DIM, UNDIM, LOCK_HELD, GESTURE_WAVE, MEDIA_PLAY_PAUSE, *CAMERA.values(),
+    DIM, UNDIM, LOCK_HELD, LOCK_HELD_CALL, GESTURE_WAVE, MEDIA_PLAY_PAUSE, *CAMERA.values(),
 }
 
 MAX_LINE = 32
@@ -70,7 +81,15 @@ def _decode(line: bytes | str) -> str | None:
             line = line.decode("ascii")
         except UnicodeDecodeError:
             return None
-    return line.strip()
+    elif isinstance(line, str):
+        if len(line) > MAX_LINE + 2 or not line.isascii():
+            return None
+    else:
+        return None
+    text = line.strip()
+    if len(text) > MAX_LINE or "\r" in text or "\n" in text:
+        return None
+    return text
 
 
 def parse(line: bytes | str, allowed: set[str]) -> str | None:
@@ -94,3 +113,15 @@ def parse_input(line: bytes | str) -> float | None:
         return None
     seconds = text[len(INPUT_PREFIX):]
     return float(seconds) if INPUT_PATTERN.fullmatch(seconds) else None
+
+
+def parse_focus_start(line: bytes | str) -> int | None:
+    """Minutes from a "FOCUS START 25" line (1 to 240), or None if the line isn't a valid one."""
+    text = _decode(line)
+    if text is None or not text.startswith(FOCUS_START_PREFIX):
+        return None
+    raw = text[len(FOCUS_START_PREFIX):]
+    if not FOCUS_MINUTES_PATTERN.fullmatch(raw):
+        return None
+    minutes = int(raw)
+    return minutes if FOCUS_MIN_MINUTES <= minutes <= FOCUS_MAX_MINUTES else None

@@ -54,8 +54,10 @@ class FakePC:
         self.now = 1_000_000.0
         self.locked = False
         self.idle = 0.0
+        self.on_call = False
         monkeypatch.setattr(desk_helper, "pc_is_locked", lambda: self.locked)
         monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: self.idle)
+        monkeypatch.setattr(desk_helper, "call_in_progress", lambda: self.on_call)
 
     def later(self, seconds, used=False):
         self.now += seconds
@@ -571,3 +573,279 @@ def test_read_history_tolerates_invalid_utf8(tmp_path):
     history.write_bytes(b'\xff\xfe{"at": 1, "kind": "bad"}\n{"at": 2, "kind": "held"}\n')
     entries = desk_helper.read_history(history)
     assert entries == [{"at": 2, "kind": "held"}]
+
+
+# --- Windows "On Call" Meeting Guard & Pomodoro CLI/serial tests ---
+
+
+class FakeRegKey:
+    def __init__(self, node):
+        self.node = node
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class FakeWinReg:
+    """In-memory mock of Windows `winreg` for cross-platform ConsentStore testing."""
+
+    HKEY_CURRENT_USER = object()
+    KEY_READ = 0x20019
+
+    def __init__(self, tree: dict):
+        self.tree = tree
+        self.access_modes: list[int] = []
+
+    def OpenKey(self, key, sub_key, reserved=0, access=KEY_READ):
+        self.access_modes.append(access)
+        node = self.tree if key is self.HKEY_CURRENT_USER else key.node
+        if isinstance(node, Exception):
+            raise node
+        if sub_key not in node:
+            raise FileNotFoundError(sub_key)
+        child = node[sub_key]
+        if isinstance(child, Exception):
+            raise child
+        return FakeRegKey(child)
+
+    def EnumKey(self, key, index):
+        subkeys = [k for k, v in key.node.items() if isinstance(v, (dict, Exception))]
+        if index >= len(subkeys):
+            raise OSError("no more items")
+        return subkeys[index]
+
+    def QueryValueEx(self, key, name):
+        if name not in key.node or isinstance(key.node[name], (dict, Exception)):
+            raise FileNotFoundError(name)
+        return key.node[name], 11
+
+
+def test_consent_store_detects_packaged_and_nonpackaged_active_apps():
+    cam_path, mic_path = desk_helper.CONSENT_STORE_PATHS
+
+    # Stopped and never-used apps -> False
+    idle_reg = FakeWinReg({
+        cam_path: {
+            "Microsoft.WindowsCamera": {"LastUsedTimeStart": 100, "LastUsedTimeStop": 200},
+            "NeverUsed": {"LastUsedTimeStart": 0, "LastUsedTimeStop": 0},
+            "NonPackaged": {
+                "C:#Apps#Zoom.exe": {"LastUsedTimeStart": 500, "LastUsedTimeStop": 600},
+            },
+        },
+        mic_path: {
+            "BrokenTypes": {"LastUsedTimeStart": True, "LastUsedTimeStop": False},
+            "StringTypes": {"LastUsedTimeStart": "100", "LastUsedTimeStop": "0"},
+        },
+    })
+    assert desk_helper._consent_store_in_use(idle_reg) is False
+    assert idle_reg.access_modes and all(m == FakeWinReg.KEY_READ for m in idle_reg.access_modes)
+
+    # Packaged webcam app active -> True
+    cam_active = FakeWinReg({
+        cam_path: {"MSTeams": {"LastUsedTimeStart": 1337000, "LastUsedTimeStop": 0}},
+    })
+    assert desk_helper._consent_store_in_use(cam_active) is True
+
+    # NonPackaged microphone app active (including case-insensitive NonPackaged) -> True
+    mic_active = FakeWinReg({
+        cam_path: PermissionError("denied"),  # missing/unreadable key skipped gracefully
+        mic_path: {
+            "UnreadableApp": PermissionError("denied"),
+            "nonpackaged": {
+                "C:#Program Files#Zoom#Zoom.exe": {"LastUsedTimeStart": 999999, "LastUsedTimeStop": 0},
+            },
+        },
+    })
+    assert desk_helper._consent_store_in_use(mic_active) is True
+
+    # Empty / missing ConsentStore -> False without raising
+    assert desk_helper._consent_store_in_use(FakeWinReg({})) is False
+
+
+@windows_only
+def test_windows_call_in_progress_smoke():
+    assert isinstance(desk_helper.call_in_progress(), bool)
+
+
+def test_call_monitor_debounces_glitches_and_dropouts():
+    mon = desk_helper.CallMonitor(on_debounce=2.0, off_debounce=3.0)
+    # 1-second glitch does not turn on
+    assert mon.update(True, 10.0) is False
+    assert mon.update(True, 11.5) is False
+    assert mon.update(False, 11.8) is False
+    assert mon.active is False
+
+    # Sustained 2s turns on
+    assert mon.update(True, 20.0) is False
+    assert mon.update(True, 21.9) is False
+    assert mon.update(True, 22.0) is True
+    assert mon.active is True
+
+    # 1-second dropout does not flap off
+    assert mon.update(False, 30.0) is False
+    assert mon.update(False, 31.5) is False
+    assert mon.update(True, 32.0) is False
+    assert mon.active is True
+
+    # Sustained 3s turns off
+    assert mon.update(False, 40.0) is False
+    assert mon.update(False, 42.9) is False
+    assert mon.update(False, 43.0) is True
+    assert mon.active is False
+
+
+def test_helper_sends_call_on_refresh_reconnect_and_call_off(monkeypatch):
+    pc = FakePC(monkeypatch)
+    stop = threading.Event()
+    helper = desk_helper.Helper(None, stop=stop, clock=lambda: pc.now)
+
+    # Drive call state: glitch (ignored), then sustained call on, periodic refresh, then call off
+    step = [0]
+
+    def advance():
+        step[0] += 1
+        if step[0] == 1:
+            pc.on_call = True
+            pc.later(1.0)  # start debounce
+        elif step[0] == 2:
+            pc.later(2.5)  # >= 2.0s debounce -> CALL ON
+        elif step[0] == 3:
+            pc.later(11.0)  # >= 10.0s refresh -> CALL ON again
+        elif step[0] == 4:
+            pc.on_call = False
+            pc.later(1.0)  # start off debounce
+        elif step[0] == 5:
+            pc.later(3.5)  # >= 3.0s debounce -> CALL OFF
+
+    port = FakePort([b"\n"] * 6, each_line=advance, done=stop.set)
+    helper.port = port
+    helper.talk(port, FakeTimeout)
+    call_lines = [line for line in port.written if line.startswith(b"CALL ")]
+    assert call_lines == [b"CALL ON\n", b"CALL ON\n", b"CALL OFF\n"]
+
+    # Reconnect while already on a call: immediately resends CALL ON
+    pc.on_call = True
+    helper.check_pc()
+    pc.later(3.0)
+    helper.check_pc()
+    assert helper.on_call is True
+    stop.clear()
+    port2 = FakePort([], done=stop.set)
+    helper.port = port2
+    helper.talk(port2, FakeTimeout)
+    assert b"CALL ON\n" in port2.written
+
+
+def test_sounds_suppressed_while_on_call_except_critical_alerts(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="desk_helper")
+    pc = FakePC(monkeypatch)
+    played: list[str] = []
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False: played.append(name))
+    helper = desk_helper.Helper(None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer())
+
+    # Not on a call: routine chirp plays
+    helper.check_pc()
+    helper.on_message("GESTURE WAVE")
+    assert played == ["hello"]
+
+    # Enter call (debounced)
+    pc.on_call = True
+    helper.check_pc()
+    pc.later(3.0)
+    helper.check_pc()
+    assert helper.on_call is True
+
+    # Routine chirps are quiet while on a call
+    played.clear()
+    for msg in ("GESTURE WAVE", "WOULD_LOCK", "LOCKING", "PAUSED", "RESUMED", "WOULD_UNLOCK", "UNLOCKING"):
+        helper.on_message(msg)
+    assert played == []
+
+    # Critical security/recovery alerts still chirp!
+    for msg in ("WARN SECOND_PERSON", "FACE_REFUSED", "UNLOCK_FAILED"):
+        helper.on_message(msg)
+    assert played == ["someone_behind", "face_refused", "unlock_failed"]
+
+    # LOCK_HELD CALL logs cleanly with no sound
+    played.clear()
+    helper.on_message("LOCK_HELD CALL")
+    assert played == []
+    assert any("on a call, so no lock" in m for m in caplog.messages)
+
+
+def test_focus_serial_methods_and_validation():
+    helper = desk_helper.Helper(None, stop=threading.Event())
+    helper.port = PinPort()
+    assert helper.send_focus_start() is True
+    assert helper.send_focus_start(25) is True
+    helper.send_focus_stop()
+    assert helper.port.written == b"FOCUS START\nFOCUS START 25\nFOCUS STOP\n"
+
+    helper.port.written = b""
+    for bad in (0, -1, 241, True, False, 25.5, "25"):
+        assert helper.send_focus_start(bad) is False  # type: ignore[arg-type]
+    assert helper.port.written == b""
+
+    assert desk_helper.validate_focus_command("FOCUS START") == "FOCUS START"
+    assert desk_helper.validate_focus_command("FOCUS START 25\r\n") == "FOCUS START 25"
+    assert desk_helper.validate_focus_command("FOCUS STOP") == "FOCUS STOP"
+    for bad_line in (
+        "FOCUS START 0", "FOCUS START 025", "FOCUS START 241", "FOCUS START 25\nPAUSE",
+        "PAUSE", "PIN 1234", "cmd.exe", "FOCUS START 25\u00e9", "FOCUS START " + "1" * 40,
+    ):
+        assert desk_helper.validate_focus_command(bad_line) is None
+
+
+def test_focus_cli_direct_serial_and_running_helper_handoff(tmp_path, monkeypatch, capsys):
+    import types
+
+    written: list[bytes] = []
+
+    class FakeSerial:
+        def __init__(self, port, **_kwargs):
+            self.port = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def write(self, data):
+            written.append(data)
+
+    fake_serial_mod = types.SimpleNamespace(Serial=FakeSerial, SerialException=OSError)
+    monkeypatch.setitem(sys.modules, "serial", fake_serial_mod)
+    monkeypatch.setattr(desk_helper, "helper_is_running", lambda: False)
+    monkeypatch.setattr(desk_helper, "find_pi_port", lambda: "COM9")
+
+    assert desk_helper.main(["--focus"]) == 0
+    assert desk_helper.main(["--focus", "25"]) == 0
+    assert desk_helper.main(["--focus-stop"]) == 0
+    assert written == [b"FOCUS START\n", b"FOCUS START 25\n", b"FOCUS STOP\n"]
+
+    # Rejects invalid CLI focus minutes
+    for bad in ("0", "025", "241", "abc", "-5"):
+        assert desk_helper.main(["--focus", bad]) == 2
+
+    # Mutually exclusive flags rejected by argparse
+    with pytest.raises(SystemExit):
+        desk_helper.main(["--focus", "25", "--focus-stop"])
+
+    # When background helper is running, CLI hands off via command_file and Helper flushes it
+    cmd_file = tmp_path / "focus.cmd"
+    monkeypatch.setattr(desk_helper, "helper_is_running", lambda: True)
+    assert desk_helper.send_focus_cli("FOCUS START 15", command_file=cmd_file) == 0
+    assert cmd_file.read_text(encoding="ascii") == "FOCUS START 15\n"
+
+    # Inject a forbidden line alongside a valid one: only valid focus commands get sent
+    cmd_file.write_text("PAUSE\nFOCUS START 15\ncmd.exe\nFOCUS STOP\n", encoding="ascii")
+    helper = desk_helper.Helper(None, stop=threading.Event(), command_file=cmd_file)
+    helper.port = PinPort()
+    helper.flush_pending_commands(FakeTimeout)
+    assert helper.port.written == b"FOCUS START 15\nFOCUS STOP\n"
+    assert not cmd_file.exists()
+    capsys.readouterr()

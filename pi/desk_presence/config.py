@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -124,6 +125,26 @@ class GestureSettings:
 
 
 @dataclass
+class FocusSettings:
+    # Master switch for the "On Call" meeting guard and OLED Pomodoro focus timer.
+    enabled: bool = True
+    # Practice mode first: logs would_hold_lock_call without holding real locks until set to false.
+    practice_mode: bool = True
+    # Hold brief slouch/dropout auto-locks while the PC helper reports a mic or webcam call is active.
+    hold_lock_on_call: bool = True
+    # Safety default (false): still lock if you genuinely walk away during a call (after
+    # call_dropout_grace_seconds). Set true only if you want calls to hold locks even while away.
+    hold_lock_while_away: bool = False
+    # How long a brief slouch or camera dropout is held during a call when hold_lock_while_away is false.
+    call_dropout_grace_seconds: float = 20.0
+    # If the PC helper disconnects or stops refreshing CALL ON for this long, expire "on call" safely.
+    call_timeout_seconds: float = 30.0
+    # Default Pomodoro work and break lengths, in minutes.
+    work_minutes: int = 25
+    break_minutes: int = 5
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -143,6 +164,7 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    focus: FocusSettings = field(default_factory=FocusSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -160,6 +182,8 @@ def _apply(target, values: dict, where: str) -> None:
                 raise ValueError(
                     f"Setting '{where}{key}' should be {type(current).__name__}, got {value!r}"
                 )
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"Setting '{where}{key}' must be a finite number, got {value!r}")
             setattr(target, key, value)
 
 
@@ -184,4 +208,13 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_fps must be more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    focus = settings.focus
+    if not (1 <= focus.work_minutes <= 240):
+        raise ValueError("focus.work_minutes must be between 1 and 240")
+    if not (0 <= focus.break_minutes <= 120):
+        raise ValueError("focus.break_minutes must be between 0 and 120")
+    if not (0.0 <= focus.call_dropout_grace_seconds <= 300.0):
+        raise ValueError("focus.call_dropout_grace_seconds must be between 0 and 300")
+    if not (5.0 <= focus.call_timeout_seconds <= 600.0):
+        raise ValueError("focus.call_timeout_seconds must be between 5 and 600")
     return settings

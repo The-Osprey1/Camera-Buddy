@@ -52,6 +52,10 @@ class Snapshot:
     hold: float = 0.0
     # True once the first swing of a wave is seen, for early eye feedback.
     wave_hint: bool = False
+    # Meeting guard and Pomodoro focus status (numbers and short labels only).
+    on_call: bool = False
+    focus_label: str = ""
+    focus_progress: float | None = None
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
@@ -108,6 +112,12 @@ def lines(snapshot: Snapshot, now: float) -> tuple[str, ...]:
         action = s.action
     elif s.lock_seconds is not None:
         action = f"{'WOULD LOCK' if s.practice else 'LOCK'} IN {max(0, s.lock_seconds):.1f}S"
+    elif s.on_call and s.focus_label:
+        action = f"ON CALL / {s.focus_label}"
+    elif s.on_call:
+        action = "ON CALL"
+    elif s.focus_label:
+        action = s.focus_label
     else:
         action = "WATCHING"
     if s.instruction:

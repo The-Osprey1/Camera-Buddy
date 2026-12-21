@@ -69,6 +69,23 @@ LONG_IDLE = 120.0
 
 LOG_NAME = "helper.log"
 HISTORY_NAME = "history.jsonl"
+FOCUS_CMD_NAME = "focus.cmd"
+# Windows "On Call" meeting guard timings (seconds): debounce avoids 1-second glitches,
+# and periodic refresh ensures the Pi never gets stuck on a stale CALL ON.
+CALL_ON_DEBOUNCE = 2.0
+CALL_OFF_DEBOUNCE = 3.0
+CALL_REFRESH_EVERY = 10.0
+# Allowed Pomodoro focus lengths in minutes (must match pi/desk_presence/protocol.py).
+FOCUS_MIN_MINUTES = 1
+FOCUS_MAX_MINUTES = 240
+FOCUS_MINUTES_PATTERN = re.compile(r"[1-9][0-9]{0,2}")
+# Read-only Windows registry paths showing whether any local app currently uses webcam or mic.
+CONSENT_STORE_PATHS = (
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam",
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+)
+# Security and recovery alerts still chirp while you're on a call; routine chirps stay quiet.
+CRITICAL_SOUNDS = frozenset({"someone_behind", "face_refused", "unlock_failed"})
 # The dimming lifts by itself after this long, whatever happens.
 DIM_MAX = 30.0
 # A lock counts as wrong if the keyboard or mouse was used this recently before it...
@@ -87,7 +104,7 @@ SHORTCUT_NAME = "Desk presence helper.lnk"
 # own, so running them never stops the helper you're using.
 SIGNAL_NAME = os.environ.get("DESK_HELPER_SIGNAL", "Local\\DeskPresenceHelper")
 
-TO_PI = {"LOCKED", "LOCK_SCREEN", "UNLOCKED", "PAUSE"}
+TO_PI = {"LOCKED", "LOCK_SCREEN", "UNLOCKED", "PAUSE", "CALL ON", "CALL OFF", "FOCUS START", "FOCUS STOP"}
 FROM_PI = {
     "PAUSED": ("Desk presence paused", "paused"),
     "RESUMED": ("Desk presence resumed", "resumed"),
@@ -114,6 +131,7 @@ FROM_PI = {
     "DIM": ("",),
     "UNDIM": ("",),
     "LOCK_HELD TYPING": ("The camera saw nobody, but you were using the keyboard or mouse, so no lock",),
+    "LOCK_HELD CALL": ("The camera saw nobody, but you were on a call, so no lock",),
     "GESTURE WAVE": ("You waved, and Buddy waved back", "hello"),
     # A hand at your ear: the helper presses the Play/Pause media key.
     "MEDIA PLAY_PAUSE": ("Hand at your ear: pressed Play/Pause", "play_pause"),
@@ -156,6 +174,120 @@ def parse_from_pi(line: bytes) -> str | None:
 
 def valid_pin(pin: str) -> bool:
     return bool(PIN_PATTERN.fullmatch(pin))
+
+
+def format_focus_start(minutes: int | None = None) -> str | None:
+    """Format a validated FOCUS START [min] cable line, or None if invalid."""
+    if minutes is None:
+        return "FOCUS START"
+    if isinstance(minutes, bool) or not isinstance(minutes, int):
+        return None
+    if not (FOCUS_MIN_MINUTES <= minutes <= FOCUS_MAX_MINUTES):
+        return None
+    return f"FOCUS START {minutes}"
+
+
+def validate_focus_command(line: str) -> str | None:
+    """Strict allowlist for local/CLI Pomodoro commands (<= MAX_LINE ASCII)."""
+    if not isinstance(line, str) or len(line) > MAX_LINE + 2 or not line.isascii():
+        return None
+    text = line.strip()
+    if not text or len(text) > MAX_LINE or "\r" in text or "\n" in text:
+        return None
+    if text in ("FOCUS START", "FOCUS STOP"):
+        return text
+    if text.startswith("FOCUS START "):
+        raw = text[len("FOCUS START "):]
+        if FOCUS_MINUTES_PATTERN.fullmatch(raw):
+            minutes = int(raw)
+            if FOCUS_MIN_MINUTES <= minutes <= FOCUS_MAX_MINUTES:
+                return f"FOCUS START {minutes}"
+    return None
+
+
+def _key_is_active(reg, key) -> bool:
+    """True if a ConsentStore app subkey shows active capture (Start > 0 and Stop == 0)."""
+    try:
+        start, _ = reg.QueryValueEx(key, "LastUsedTimeStart")
+        stop, _ = reg.QueryValueEx(key, "LastUsedTimeStop")
+    except OSError:
+        return False
+    return (
+        isinstance(start, int) and not isinstance(start, bool) and start > 0
+        and isinstance(stop, int) and not isinstance(stop, bool) and stop == 0
+    )
+
+
+def _subkey_names(reg, key) -> list[str]:
+    names: list[str] = []
+    index = 0
+    while True:
+        try:
+            names.append(reg.EnumKey(key, index))
+        except OSError:
+            break
+        index += 1
+    return names
+
+
+def _consent_store_in_use(reg, paths: tuple[str, ...] = CONSENT_STORE_PATHS) -> bool:
+    """Read-only Windows CapabilityAccessManager ConsentStore check (Packaged + NonPackaged).
+
+    Never captures camera/audio, never makes network calls, and never returns or logs app names.
+    """
+    access = getattr(reg, "KEY_READ", 0x20019)
+    root = reg.HKEY_CURRENT_USER
+    for store_path in paths:
+        try:
+            with reg.OpenKey(root, store_path, 0, access) as store:
+                for name in _subkey_names(reg, store):
+                    try:
+                        with reg.OpenKey(store, name, 0, access) as sub:
+                            if name.lower() == "nonpackaged":
+                                for app_name in _subkey_names(reg, sub):
+                                    try:
+                                        with reg.OpenKey(sub, app_name, 0, access) as app_key:
+                                            if _key_is_active(reg, app_key):
+                                                return True
+                                    except OSError:
+                                        continue
+                            elif _key_is_active(reg, sub):
+                                return True
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False
+
+
+class CallMonitor:
+    """Debounces raw webcam/mic-in-use readings so 1-second glitches don't flap CALL ON/OFF."""
+
+    def __init__(self, on_debounce: float = CALL_ON_DEBOUNCE, off_debounce: float = CALL_OFF_DEBOUNCE):
+        self.on_debounce = on_debounce
+        self.off_debounce = off_debounce
+        self.active = False
+        self._pending: bool | None = None
+        self._pending_since = 0.0
+
+    def reset_pending(self) -> None:
+        self._pending = None
+
+    def update(self, raw_active: bool, now: float) -> bool:
+        """Feed one raw reading; returns True iff the debounced `active` state changed."""
+        if raw_active == self.active:
+            self._pending = None
+            return False
+        if self._pending != raw_active or now < self._pending_since:
+            self._pending = raw_active
+            self._pending_since = now
+            return False
+        needed = self.on_debounce if raw_active else self.off_debounce
+        if now - self._pending_since >= needed:
+            self.active = raw_active
+            self._pending = None
+            return True
+        return False
 
 
 def span(seconds: float) -> str:
@@ -526,6 +658,44 @@ if sys.platform == "win32":
 
         threading.Thread(target=loop, name="hotkey", daemon=True).start()
 
+    def watch_focus_hotkeys(on_start, on_stop) -> None:
+        """Ctrl+Alt+F starts a Pomodoro focus block; Ctrl+Alt+Shift+F stops it."""
+        MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x4000
+        WM_HOTKEY = 0x0312
+
+        def loop():
+            start_ok = bool(user32.RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord("F")))
+            if not start_ok:
+                log.warning("Ctrl+Alt+F is already used by another program; focus start hotkey is off")
+            stop_ok = bool(user32.RegisterHotKey(None, 3, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, ord("F")))
+            if not stop_ok:
+                log.warning("Ctrl+Alt+Shift+F is already used by another program; focus stop hotkey is off")
+            if not (start_ok or stop_ok):
+                return
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY:
+                    if msg.wParam == 2:
+                        on_start()
+                    elif msg.wParam == 3:
+                        on_stop()
+
+        threading.Thread(target=loop, name="focus-hotkey", daemon=True).start()
+
+    def call_in_progress() -> bool:
+        """True if Windows reports any local app currently using the webcam or microphone."""
+        import winreg
+
+        return _consent_store_in_use(winreg)
+
+    def helper_is_running() -> bool:
+        """True if another copy of the helper is currently running on this PC."""
+        handle = kernel32.OpenEventW(SYNCHRONIZE, False, SIGNAL_NAME)
+        if not handle:
+            return False
+        kernel32.CloseHandle(handle)
+        return True
+
     def startup_folder() -> Path:
         """The folder of programs Windows starts when you log in."""
         import winreg
@@ -673,6 +843,15 @@ else:  # lets the file be imported for tests on other systems
     def watch_hotkey(on_press) -> None:
         pass
 
+    def watch_focus_hotkeys(on_start, on_stop) -> None:
+        pass
+
+    def call_in_progress() -> bool:
+        return False
+
+    def helper_is_running() -> bool:
+        return False
+
 
 def ask_for_pin() -> str | None:
     """A small box for your Windows PIN. Returns it, or None for "Not now"."""
@@ -720,7 +899,8 @@ def find_pi_port() -> str | None:
 class Helper:
     def __init__(
         self, port_name: str | None, stop: StopSignal | None = None, clock=time.time, ask_pin=ask_for_pin,
-        dimmer=None, history: Path | None = None,
+        dimmer=None, history: Path | None = None, command_file: Path | None = None,
+        call_monitor: CallMonitor | None = None,
     ):
         self.port_name = port_name
         self.stop = stop or StopSignal()
@@ -744,9 +924,16 @@ class Helper:
         self.dimmer = dimmer if dimmer is not None else ScreenDimmer()
         self.dimmed_at: float | None = None
         self.history = history
+        self.command_file = command_file
+        self.call_monitor = call_monitor if call_monitor is not None else CallMonitor()
         self.last_lock_at: float | None = None
         # A lock waiting to be graded, once it's clear whether you were still there.
         self.grading: dict | None = None
+
+    @property
+    def on_call(self) -> bool:
+        """True while the debounced local mic/webcam check says you're on a call."""
+        return self.call_monitor.active
 
     def _write(self, line: str) -> None:
         with self.write_lock:
@@ -762,6 +949,22 @@ class Helper:
         if idle is None:
             return
         self._write(f"INPUT {min(int(idle), 999999)}")
+
+    def send_call(self, active: bool) -> None:
+        """Tells the Pi whether a call is currently active on this PC."""
+        self.send("CALL ON" if active else "CALL OFF")
+
+    def send_focus_start(self, minutes: int | None = None) -> bool:
+        """Starts a Pomodoro focus session on the Pi (default or 1..240 minutes)."""
+        command = format_focus_start(minutes)
+        if command is None:
+            return False
+        self._write(command)
+        return True
+
+    def send_focus_stop(self) -> None:
+        """Stops any active Pomodoro focus or break timer on the Pi."""
+        self.send("FOCUS STOP")
 
     def record(self, kind: str, **details) -> None:
         """Adds one line to history.jsonl, for the scorecard."""
@@ -823,6 +1026,59 @@ class Helper:
         except Exception as e:  # cable pulled mid-write
             log.warning("Could not reach the Pi: %s", e)
 
+    def request_focus_start(self, minutes: int | None = None) -> None:
+        command = format_focus_start(minutes)
+        if command is None:
+            log.warning("Ignoring invalid focus length: %r", minutes)
+            return
+        log.info("Focus timer start requested (%s)", f"{minutes} min" if minutes is not None else "default")
+        try:
+            self._write(command)
+        except Exception as e:  # cable pulled mid-write
+            log.warning("Could not reach the Pi: %s", e)
+
+    def request_focus_stop(self) -> None:
+        log.info("Focus timer stop requested")
+        try:
+            self.send("FOCUS STOP")
+        except Exception as e:  # cable pulled mid-write
+            log.warning("Could not reach the Pi: %s", e)
+
+    def check_call(self, now: float) -> bool:
+        """Updates debounced call state from the local mic/webcam check."""
+        changed = self.call_monitor.update(bool(call_in_progress()), now)
+        if changed:
+            if self.call_monitor.active:
+                log.info("On a call (camera or microphone in use); keeping routine sounds quiet")
+            else:
+                log.info("Call ended")
+        return self.call_monitor.active
+
+    def flush_pending_commands(self, write_timeout: type[Exception]) -> None:
+        """Forwards any validated CLI focus command written for this running helper."""
+        if self.command_file is None or self.pi_not_reading or self.port is None:
+            return
+        try:
+            with open(self.command_file, "rb") as f:
+                raw = f.read(256)
+        except OSError:
+            return
+        try:
+            self.command_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            text = raw.decode("ascii")
+        except UnicodeDecodeError:
+            return
+        for line in text.splitlines():
+            cmd = validate_focus_command(line)
+            if cmd is not None:
+                try:
+                    self._write(cmd)
+                except write_timeout:
+                    pass
+
     def on_message(self, message: str) -> None:
         now = self.clock()
         if message in CAMERA:
@@ -866,7 +1122,7 @@ class Helper:
                     "wrong": idle is not None and idle < WRONG_BEFORE,
                 }
         log.info(text)
-        if noise:
+        if noise and (not self.on_call or noise[0] in CRITICAL_SOUNDS):
             play(noise[0])
 
     def pc_status(self) -> str:
@@ -882,7 +1138,9 @@ class Helper:
         now = self.clock()
         if self.last_check is not None and now - self.last_check > ASLEEP_GAP:
             self.awake_since = now  # the PC was asleep, so the Pi couldn't hear the helper
+            self.call_monitor.reset_pending()
         self.last_check = now
+        self.check_call(now)
         self.camera.tick(now)
         if self.dimmed_at is not None and (
             locked or now - self.dimmed_at > DIM_MAX or (idle is not None and idle < now - self.dimmed_at)
@@ -964,6 +1222,7 @@ class Helper:
         """Tells the Pi whether the PC is locked and handles what it says, until stopped."""
         self.awake_since = self.clock()
         last_sent, last_state = 0.0, None
+        last_call_sent_at, last_call_sent_state = float("-inf"), None
         while not self.stop.is_set():
             status = self.pc_status()
             now = time.monotonic()
@@ -975,6 +1234,37 @@ class Helper:
                     except write_timeout:
                         pass
                 last_sent, last_state = now, status
+            if not self.pi_not_reading:
+                now_clock = self.clock()
+                on_call = self.on_call
+                if on_call != last_call_sent_state:
+                    if on_call:
+                        try:
+                            self.send_call(True)
+                        except write_timeout:
+                            pass
+                        else:
+                            last_call_sent_state, last_call_sent_at = True, now_clock
+                    elif last_call_sent_state is True:
+                        try:
+                            self.send_call(False)
+                        except write_timeout:
+                            pass
+                        else:
+                            last_call_sent_state, last_call_sent_at = False, now_clock
+                    else:
+                        last_call_sent_state = False
+                elif on_call:
+                    if now_clock < last_call_sent_at:
+                        last_call_sent_at = now_clock
+                    if now_clock - last_call_sent_at >= CALL_REFRESH_EVERY:
+                        try:
+                            self.send_call(True)
+                        except write_timeout:
+                            pass
+                        else:
+                            last_call_sent_at = now_clock
+                self.flush_pending_commands(write_timeout)
             line = port.readline(MAX_LINE + 2)
             if line:
                 message = parse_from_pi(line)
@@ -997,6 +1287,8 @@ class Helper:
         import serial
 
         watch_hotkey(self.request_pause)
+        if not self.stop.is_set():
+            watch_focus_hotkeys(self.request_focus_start, self.request_focus_stop)
         waiting_logged = False
         last_problem = None
         try:
@@ -1197,7 +1489,52 @@ def uninstall(startup: Path | None = None) -> int:
     return 0
 
 
-def main() -> int:
+def send_focus_cli(
+    command: str, port_name: str | None = None, command_file: Path | None = None
+) -> int:
+    """Sends a validated FOCUS START [min] / FOCUS STOP line to the Pi or the running helper."""
+    validated = validate_focus_command(command)
+    if validated is None:
+        print(f"Invalid focus command: {command!r} (minutes must be 1 to {FOCUS_MAX_MINUTES}).")
+        return 2
+    if port_name is None and helper_is_running():
+        target_file = command_file or log_file().with_name(FOCUS_CMD_NAME)
+        tmp_file = target_file.with_name(target_file.name + ".tmp")
+        try:
+            tmp_file.write_text(validated + "\n", encoding="ascii")
+            os.replace(tmp_file, target_file)
+        except OSError as e:
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            print(f"Could not pass the focus command to the running helper: {e}")
+            return 1
+        print(f"Sent to the running helper: {validated}")
+        return 0
+    try:
+        import serial
+    except ImportError:
+        print("Error: 'pyserial' is not installed. Please install it with: pip install pyserial")
+        return 1
+    target_port = port_name or find_pi_port()
+    if target_port is None:
+        print("Could not find the Pi's USB port (use --port COMx if it uses another port).")
+        return 1
+    try:
+        with serial.Serial(target_port, timeout=0.5, write_timeout=WRITE_TIMEOUT) as port:
+            port.write((validated + "\n").encode("ascii"))
+    except (OSError, serial.SerialException) as e:
+        print(f"Could not send focus command on {target_port}: {e}")
+        return 1
+    print(f"Sent to the Pi on {target_port}: {validated}")
+    return 0
+
+
+_DEFAULT_FOCUS = object()
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Desk presence PC helper")
     parser.add_argument("--port", help="COM port of the Pi, for example COM5 (found automatically if left out)")
     parser.add_argument("--install", action="store_true", help="start it in the background now and at every login")
@@ -1205,13 +1542,33 @@ def main() -> int:
     parser.add_argument("--sounds", action="store_true", help="play each of Buddy's sounds, with what it means")
     parser.add_argument("--scorecard", nargs="?", type=int, const=7, metavar="DAYS",
                         help="grade the locks and breaks of the last few days (7 if not given)")
-    args = parser.parse_args()
+    focus_group = parser.add_mutually_exclusive_group()
+    focus_group.add_argument(
+        "--focus", nargs="?", const=_DEFAULT_FOCUS, default=None, metavar="MIN",
+        help=f"start a Pomodoro focus timer on the Pi ({FOCUS_MIN_MINUTES}-{FOCUS_MAX_MINUTES} minutes, or Pi default)",
+    )
+    focus_group.add_argument("--focus-stop", action="store_true", help="stop the Pomodoro focus timer on the Pi")
+    args = parser.parse_args(argv)
     if args.sounds:
         play_all_sounds()
         return 0
     if args.scorecard is not None:
         print(scorecard(read_history(log_file().with_name(HISTORY_NAME)), time.time(), args.scorecard))
         return 0
+    if args.focus is not None:
+        if args.focus is _DEFAULT_FOCUS:
+            command = "FOCUS START"
+        else:
+            if not FOCUS_MINUTES_PATTERN.fullmatch(args.focus):
+                print(f"Focus minutes must be a whole number from {FOCUS_MIN_MINUTES} to {FOCUS_MAX_MINUTES}.")
+                return 2
+            command = format_focus_start(int(args.focus))
+            if command is None:
+                print(f"Focus minutes must be a whole number from {FOCUS_MIN_MINUTES} to {FOCUS_MAX_MINUTES}.")
+                return 2
+        return send_focus_cli(command, port_name=args.port)
+    if args.focus_stop:
+        return send_focus_cli("FOCUS STOP", port_name=args.port)
     if args.install:
         return install()
     if args.uninstall:
@@ -1230,7 +1587,11 @@ def main() -> int:
         return 0
     log.info("Helper started (Python %s at %s)", platform.python_version(), sys.executable)
     try:
-        Helper(args.port, stop, history=log_file().with_name(HISTORY_NAME)).run()
+        base = log_file()
+        Helper(
+            args.port, stop, history=base.with_name(HISTORY_NAME),
+            command_file=base.with_name(FOCUS_CMD_NAME),
+        ).run()
     except KeyboardInterrupt:
         log.info("Stopped")
     except Exception:
