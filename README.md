@@ -234,6 +234,20 @@ A sign only counts with your hand raised (not resting on the desk) and when the 
 
 While you hold a pose, the screen shows a bar filling up, so you can see it's been understood. Buddy also perks up on the first swing of a wave, cancels a dimming/lock countdown if you wave, and shows urgent alerts, countdowns, and hold bars right over the gesture guide. Hands resting on or behind your head don't count. Switch any of them off under `[gestures]` in `~/desk-presence/config.toml`. The Pi's event log notes each gesture (`gesture`), and `helper.log` notes waves and Play/Pause. To tune framing and motion thresholds live (pressing no keys): `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml gesture-test`.
 
+### Winks and smiles (look straight at Buddy)
+
+Sit and look straight at Buddy for half a second and it smiles back at you with soft, happy eyes. While you look at it:
+
+| You | Buddy |
+| --- | --- |
+| **Wink** (one eye shut for a moment) | Winks back, and the PC helper chirps. |
+| **Smile** for about half a second | Grins and hops with a beating heart. |
+| **Thumbs up** | Says thanks with a heart (see Hand signs). |
+
+The body pose model knows where your head is but not your eyelids or mouth, so Buddy crops a small picture of your head (at most 192 pixels a side) about 6 times a second and hands it to MediaPipe's face landmarker, running in the same Python folder as hand tracking. Only a few numbers come back: how shut each eye is, how much you smile, and which way your head faces. Pictures go through a pipe in memory and are never saved. It only runs while you sit facing Buddy (both eyes and your nose in view), never while paused or while the PC is locked. A blink shuts both eyes and is quicker, so it isn't taken for a wink; facing another screen or looking down at the keyboard doesn't count as looking at Buddy.
+
+Install and updates download the face model (`sudo /opt/desk-presence/setup/get-hands.sh` does it by hand). Tune or switch reactions off under `[expressions]` in `~/desk-presence/config.toml`: `max_turn`, `min_nod` and `max_nod` set how straight on you must face it, `fps` trades reaction speed for processor time, and `wink`, `smile` and `look_back` switch single reactions off. The event log notes each one (`expression`), and `expressions_off` with the reason if the face reader can't run.
+
 ## Setting up the PC helper (optional, recommended)
 
 Locking works without it. The helper adds the Ctrl + Alt + P pause switch and Buddy's sounds (a short robot chirp for each event; `py desk_helper.py --sounds` plays them all and says what each means), tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
@@ -326,7 +340,7 @@ The Pi has no clock battery, so it takes the date and time from the PC helper, o
 The Pi and the helper only ever send these lines, and ignore anything else:
 
 - PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `TIME` followed by the PC's local date and time as digits (every minute, for the habit history), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 

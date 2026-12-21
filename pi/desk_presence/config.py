@@ -175,6 +175,37 @@ class GestureSettings:
 
 
 @dataclass
+class ExpressionSettings:
+    # Your face, read when you look straight at Buddy (see expressions.py): Buddy smiles
+    # back while you look at it, winks when you wink, grins when you smile. Uses the
+    # hand tracking Python folder (setup/get-hands.sh) and a small face model; the
+    # pictures stay in memory.
+    enabled: bool = True
+    # Pictures a second of your head (more reacts faster, and uses more processor).
+    fps: float = 6.0
+    # Longest side in pixels of the head picture handed to the face model.
+    input_size: int = 192
+    model: str = "/opt/desk-presence/models/face_landmarker.task"
+    # How straight you must face Buddy: head turn (0 is straight on, 0.5 side on), and
+    # the head's up and down range (about 0.5 is level).
+    max_turn: float = 0.14
+    min_nod: float = 0.35
+    max_nod: float = 0.68
+    # Look this long before Buddy smiles at you.
+    look_seconds: float = 0.5
+    # Hold a wink this long (a blink is quicker, and shuts both eyes).
+    wink_seconds: float = 0.2
+    # Smile this long for Buddy to grin back.
+    smile_seconds: float = 0.6
+    # Nothing else fires for this long after a wink or smile.
+    cooldown_seconds: float = 2.5
+    # Turn single reactions off.
+    wink: bool = True
+    smile: bool = True
+    look_back: bool = True
+
+
+@dataclass
 class HabitSettings:
     # Keep a history of desk time, breaks and posture (numbers only, see habits.py),
     # and show daily summaries.
@@ -260,6 +291,7 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    expressions: ExpressionSettings = field(default_factory=ExpressionSettings)
     habits: HabitSettings = field(default_factory=HabitSettings)
     objects: ObjectSettings = field(default_factory=ObjectSettings)
 
@@ -317,6 +349,15 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_roi_refresh_frames must be at least 1")
     if not (1 <= settings.gestures.hand_smooth_window <= 30):
         raise ValueError("gestures.hand_smooth_window must be between 1 and 30")
+    e = settings.expressions
+    if not 0 < e.fps <= 30:
+        raise ValueError("expressions.fps must be more than 0 and at most 30")
+    if not 64 <= e.input_size <= 640:
+        raise ValueError("expressions.input_size must be between 64 and 640")
+    if not (0 < e.max_turn <= 0.5 and 0 <= e.min_nod < e.max_nod <= 1):
+        raise ValueError("expressions.max_turn must be 0 to 0.5, and min_nod below max_nod (0 to 1)")
+    if min(e.look_seconds, e.wink_seconds, e.smile_seconds, e.cooldown_seconds) < 0:
+        raise ValueError("expressions times must be 0 or more")
     h = settings.habits
     if not 0 <= h.day_starts_hour <= 23:
         raise ValueError("habits.day_starts_hour must be 0 to 23")

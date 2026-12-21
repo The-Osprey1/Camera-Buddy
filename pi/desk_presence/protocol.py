@@ -50,6 +50,9 @@ LOCK_HELD = "LOCK_HELD TYPING"
 # Gestures: you waved (Buddy waves back), and a hand at your ear (play or pause music).
 GESTURE_WAVE = "GESTURE WAVE"
 MEDIA_PLAY_PAUSE = "MEDIA PLAY_PAUSE"
+# Your face while you look at Buddy: you winked (Buddy winks back), or smiled (it grins).
+FACE_WINK = "FACE WINK"
+FACE_SMILE = "FACE SMILE"
 # Habits: at the desk too long without a break, and slouched or leaning for a while.
 BREAK_DUE = "BREAK_DUE"
 SIT_UP = "SIT_UP"
@@ -66,7 +69,7 @@ CAMERA = {
 FROM_PI = {
     PAUSED, RESUMED, WARN_SECOND_PERSON, LOCKING, WOULD_LOCK,
     UNLOCKING, WOULD_UNLOCK, UNLOCK_FAILED, FACE_REFUSED, NOT_RECOGNIZED, NEED_PIN, PIN_OK,
-    DIM, UNDIM, LOCK_HELD, GESTURE_WAVE, MEDIA_PLAY_PAUSE, BREAK_DUE, SIT_UP, *CAMERA.values(),
+    DIM, UNDIM, LOCK_HELD, GESTURE_WAVE, MEDIA_PLAY_PAUSE, FACE_WINK, FACE_SMILE, BREAK_DUE, SIT_UP, *CAMERA.values(),
 }
 
 

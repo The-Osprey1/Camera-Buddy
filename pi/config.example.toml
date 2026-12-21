@@ -174,6 +174,28 @@ palm = true
 point = true
 victory = true
 
+[expressions]
+# Look straight at Buddy and it smiles at you. While you look: wink and it winks back,
+# smile and it grins with a heart, thumbs up and it thanks you. It reads a small picture
+# of your head a few times a second, only while you sit facing it; the picture stays in
+# memory and only a few numbers come back (how shut each eye is, how much you smile,
+# which way your head faces). Needs sudo /opt/desk-presence/setup/get-hands.sh.
+enabled = true
+fps = 6.0
+input_size = 192
+# How straight on you must face Buddy (0 = straight, 0.5 = side on), and the
+# up and down range of your head (about 0.5 is level).
+max_turn = 0.14
+min_nod = 0.35
+max_nod = 0.68
+look_seconds = 0.5
+wink_seconds = 0.2
+smile_seconds = 0.6
+cooldown_seconds = 2.5
+wink = true
+smile = true
+look_back = true
+
 [habits]
 # Memory and habits: Buddy keeps a running history of your desk time, breaks and posture
 # (numbers only, one small file a day; never a picture) and shows daily summaries:

@@ -67,6 +67,8 @@ SHAPES = {
     "focused": Shape(top=0.3, bottom=0.22, smile=0.0, mw=10),
     "curious": Shape(lean=0.16, tilt=4.0, smile=0.25, gape=0.3, mw=9),
     "annoyed": Shape(top=0.38, slant=-0.5, smile=-0.6, mw=12),
+    # You're looking straight at Buddy: soft smiling eyes and a closed smile.
+    "pleased": Shape(bottom=0.28, smile=1.0, gape=0.0, mw=16),
     "sad": Shape(top=0.25, slant=0.55, h=EYE_H - 4, bottom=0.0, smile=-1.0, mw=14),
 }
 FIELDS = ("w", "h", "top", "slant", "bottom", "closed", "lean", "tilt", "smile", "gape", "mw")
@@ -85,6 +87,7 @@ class Look:
     extra: str = ""
     progress: float | None = None  # a bar above the caption, for a gesture being held
     bounce: bool = False  # the eyes hop, for joy
+    wink: bool = False  # the eye on the viewer's left shuts in a happy curve
 
 
 # After a wave: Buddy waves back for HELLO_WAVE seconds, then shows the gesture guide,
@@ -141,6 +144,10 @@ def choose(s, now: float, mirror: bool = False) -> Look:
         return Look("calm", you, caption=line)
     if action == "THUMBS UP":
         return Look("happy", you, caption="THANKS!", extra="heart", bounce=True)
+    if action == "WINK":
+        return Look("happy", you, caption="WINK!", wink=True)
+    if action == "SMILE BACK":
+        return Look("happy", you, caption="YOU SMILED!", extra="heart", bounce=True)
     if action == "BREAK TIME":
         return Look("sleepy", you, -0.2, caption="TIME FOR A BREAK?", extra="zzz")
     if action == "SIT UP":
@@ -167,6 +174,8 @@ def choose(s, now: float, mirror: bool = False) -> Look:
         return Look("calm", you, -0.9)
     if s.state is State.AWAY:
         return Look("calm", wander=True)
+    if getattr(s, "looking", False):
+        return Look("pleased", you, 0.1)  # you're looking right at Buddy: it smiles at you
     return Look("calm", you, 0.1)
 
 
@@ -407,6 +416,13 @@ def _eye(d, box: tuple[float, float, float, float], shape: Shape, side: int) -> 
         d.ellipse((left - 6, bottom - rise, right + 6, bottom + h), fill=0)
 
 
+def _winked(d, box) -> None:
+    """A shut eye curved up like a happy "^", for a wink."""
+    left, top, right, bottom = box
+    mid = (top + bottom) / 2
+    d.arc((left + 1, mid - 5, right - 1, mid + 13), 200, 340, fill=1, width=4)
+
+
 def _mouth(d, shape: Shape, cx: float, cy: float) -> None:
     """A small mouth: a curve that smiles or frowns, filled in when it's open."""
     half = max(2.0, shape.mw / 2)
@@ -456,7 +472,10 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         h = shape.h * grow * openness + stretch
         cy = EYES_Y + dy + (-shape.tilt / 2 if side < 0 else shape.tilt / 2)
         box = (cx + dx - w / 2, cy - h / 2, cx + dx + w / 2, cy + h / 2)
-        _eye(d, box, shape, side)
+        if look.wink and side < 0:
+            _winked(d, box)
+        else:
+            _eye(d, box, shape, side)
         right_edge, eye_top = max(right_edge, round(box[2])), round(box[1])
     if mouth:
         _mouth(d, shape, (LEFT_X + RIGHT_X) / 2 + dx * MOUTH_FOLLOW, MOUTH_Y + dy * MOUTH_FOLLOW - 0.4 * stretch)

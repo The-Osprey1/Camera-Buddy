@@ -127,6 +127,9 @@ FROM_PI = {
     "GESTURE WAVE": ("You waved, and Buddy waved back", "hello"),
     # A hand at your ear: the helper presses the Play/Pause media key.
     "MEDIA PLAY_PAUSE": ("Hand at your ear: pressed Play/Pause", "play_pause"),
+    # Your face while you look at Buddy.
+    "FACE WINK": ("You winked at Buddy, and it winked back", "wink"),
+    "FACE SMILE": ("You smiled at Buddy, and it grinned back", "smile_back"),
     # Habits: Buddy keeps track of your desk time, breaks and posture.
     "BREAK_DUE": ("You've been at your desk a long while without a break: time to stretch your legs", "break_due"),
     "SIT_UP": ("You've been slouching or leaning for a while: sit up tall", "sit_up"),
@@ -281,6 +284,12 @@ SOUNDS = {
     ]),
     "play_pause": ("Hand at your ear: Play/Pause", [
         (1319, 1319, 50, "blip"), (0, 0, 35, "rest"), (988, 988, 80, "blip"),
+    ]),
+    "wink": ("You winked: Buddy winks back", [
+        (1400, 1400, 40, "blip"), (0, 0, 20, "rest"), (1050, 1500, 110, "glide"),
+    ]),
+    "smile_back": ("You smiled: Buddy grins back", [
+        (700, 900, 90, "glide"), (0, 0, 20, "rest"), (900, 1250, 200, "wobble"),
     ]),
     "would_lock": ("Practice: would have locked", [
         (720, 430, 230, "glide"),

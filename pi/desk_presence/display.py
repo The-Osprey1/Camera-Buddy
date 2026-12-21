@@ -51,6 +51,8 @@ class Snapshot:
     hold: float = 0.0
     # True once the first swing of a wave is seen, for early eye feedback.
     wave_hint: bool = False
+    # You're sitting and looking straight at Buddy (from expressions.py).
+    looking: bool = False
     # A daily summary (habits.Card: numbers only) to show until card_until.
     card: object = None
     card_until: float = 0.0

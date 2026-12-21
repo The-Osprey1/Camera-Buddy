@@ -13,6 +13,7 @@ from . import faces, protocol
 from .config import Settings
 from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
+from .expressions import ExpressionDetector, head_box
 from .eyes import HELLO_SECONDS
 from .gestures import GestureDetector
 from .habits import HabitTracker, day_line
@@ -37,6 +38,8 @@ CAMERA_EVERY = 60.0
 # Keyboard use within this long after the Pi itself typed (Windows+L, your PIN) is
 # the Pi's own, so it doesn't count as you typing.
 OWN_KEYS_SECONDS = 2.0
+# How long Buddy's wink back shows.
+WINK_SECONDS = 1.6
 # Today's habit totals go to the PC helper this often (and after each break).
 DAY_EVERY = 300.0
 
@@ -57,6 +60,7 @@ class DeskPresence:
         hands=None,
         habits: HabitTracker | None = None,
         objects=None,
+        expressions=None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -98,6 +102,11 @@ class DeskPresence:
         self.object_monitor = DeskObjectMonitor(settings.objects)
         self._object_note = ""
         self.last_had_body = False
+        # Your face while you look at Buddy (expressions.ExpressionTracker), or None.
+        self.expressions = expressions
+        self.expression_detector = ExpressionDetector(settings.expressions)
+        self.looking = False
+        self._expression_note = ""
         self.habits = habits  # desk time, breaks and posture; None to keep no history
         self._card = (None, 0.0, 0.0)
         self.day_sent_at = float("-inf")
@@ -113,6 +122,8 @@ class DeskPresence:
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
             return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
+        if self.expressions is not None and obs.state is State.SEATED:
+            return True  # winks and smiles
         if (
             self.objects is not None
             and getattr(self.objects, "active", True)
@@ -187,6 +198,7 @@ class DeskPresence:
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
 
         self.handle_gesture(frame, obs, paused, pc_locked)
+        self.handle_expressions(frame, obs, paused, pc_locked)
         self.handle_habits(frame, obs, paused, pc_locked)
         phone_blocks_unlock = self.handle_objects(frame, obs, paused)
 
@@ -274,6 +286,48 @@ class DeskPresence:
             self.policy.armed = False  # you asked for this lock: no second one when you leave
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def handle_expressions(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
+        """Winks and smiles while you sit and look straight at Buddy. Off while paused,
+        in the dark, and while the PC is locked (face unlock has the camera then)."""
+        if self.expressions is None:
+            return
+        reading = None
+        if obs.state is State.SEATED and not paused and pc_locked is not True:
+            bodies = self.tracker.bodies(frame)
+            if bodies and frame.image is not None:
+                height, width = frame.image.shape[:2]
+                box = head_box(bodies[0], width, height, self.settings.presence.min_keypoint_score)
+                self.expressions.show(frame.image, box, frame.time)
+            reading = self.expressions.reading(frame.time)
+        self._note_expressions()
+        now = frame.time
+        for moment in self.expression_detector.update(reading, now):
+            if moment == "look":
+                self.looking = self.settings.expressions.look_back
+            elif moment == "look_away":
+                self.looking = False
+            elif moment == "wink":
+                self.events.write("expression", name="wink")
+                self._display_action = ("WINK", now + WINK_SECONDS)
+                self.helper.send(protocol.FACE_WINK)
+            elif moment == "smile":
+                self.events.write("expression", name="smile")
+                self._display_action = ("SMILE BACK", now + RESULT_SECONDS)
+                self.helper.send(protocol.FACE_SMILE)
+
+    def _note_expressions(self) -> None:
+        """Write down when reading your face stops working, or starts again."""
+        tracker = self.expressions
+        if tracker.starts == 0 and not tracker.why_not:
+            return
+        note = "" if tracker.running else (tracker.why_not or "not running")
+        if note != self._expression_note:
+            self._expression_note = note
+            if note:
+                self.events.write("expressions_off", reason=note)
+            else:
+                self.events.write("expressions_on")
 
     def show_card(self, title: str, start: float, stats=None) -> None:
         """A daily summary on the screen for a few seconds, from `start`."""
@@ -576,6 +630,7 @@ class DeskPresence:
             face_result=face_result, face_until=face_until,
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
+            looking=self.looking and obs.state is State.SEATED,
             card=card, card_until=card_until,
         ))
 
@@ -599,6 +654,8 @@ class DeskPresence:
         finally:
             if self.hands is not None:
                 self.hands.stop()
+            if self.expressions is not None:
+                self.expressions.stop()
             if self.habits is not None:
                 self.habits.save()
             if self.objects is not None:
@@ -648,7 +705,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_pause=lambda: holder["app"].toggle_pause(),
         on_pin=lambda pin: holder["app"].receive_pin(pin),
     )
-    from . import hands, objects
+    from . import expressions, hands, objects
 
     habits = None
     if settings.habits.enabled:
@@ -658,6 +715,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
         display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
         habits=habits, objects=objects.build(settings.objects),
+        expressions=expressions.build(settings.expressions, settings.gestures.hand_python),
     )
     holder["app"] = app
     helper.start()
