@@ -168,34 +168,53 @@ def run_camera(settings, command, display) -> None:
     app.run(camera.frames(wants_images=lambda: app.wants_images))
 
 
+def format_hands_status(reading) -> str:
+    """One compact diagnostic line for `hands-test` (no images or secrets)."""
+    parts = []
+    for h in reading.hands:
+        fingers = f" fingers={h.fingers}" if h.fingers is not None else ""
+        parts.append(f"{h.sign or 'hand'} ({h.score:.2f}){fingers} at x={h.x:.2f} y={h.y:.2f}")
+    text = ", ".join(parts) or "no hands"
+    roi = f"{reading.roi_hit_rate * 100:.0f}%({reading.roi_hits}/{reading.roi_attempts})"
+    skip = f"{reading.gate_skip_rate * 100:.0f}%({reading.gate_skips}/{reading.gate_checks})"
+    return f"{time.strftime('%H:%M:%S')}  {text}  [fps={reading.fps:.1f} roi={roi} skip={skip}]"
+
+
 def hands_test(settings, camera) -> None:
     """Prints what hand tracking sees, twice a second. Ctrl+C stops it."""
     from .hands import build
+    from .pose import merged, same_person
+    from .presence import PresenceTracker, State
 
     g = settings.gestures
-    tracker = build(g) if g.hand_tracking else None
+    tracker = build(g, min_pose_score=settings.presence.min_keypoint_score) if g.hand_tracking else None
     if tracker is None:
         print("Hand tracking is switched off in the settings ([gestures] hand_tracking).")
         return
+    presence = PresenceTracker(settings.presence, settings.second_person)
     print("Hold a hand up to the camera: open palm, fist, thumbs up or down, a finger")
-    print("pointing up, a peace sign. Ctrl+C stops. Nothing is pressed or saved.")
+    print("pointing up, a peace sign, or 0-5 fingers. Ctrl+C stops. Nothing is pressed or saved.")
     last = 0.0
     try:
         for frame in camera.frames(wants_images=lambda: True):
-            tracker.show(frame.image)
+            obs = presence.update(frame)
+            bodies = presence.bodies(frame) if obs.state is not State.TOO_DARK else []
+            person = None
+            if bodies:
+                score = settings.presence.min_keypoint_score
+                copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+                person = merged(bodies[0], copies)
+            tracker.show(frame.image, person=person)
             if frame.time - last < 0.5:
                 continue
             last = frame.time
-            seen = tracker.hands()
-            if seen is None:
+            reading = tracker.reading()
+            if reading is None:
                 print(f"{time.strftime('%H:%M:%S')}  hand tracking not ready: {tracker.why_not or 'loading the model'}")
                 if not tracker.running and tracker.why_not:
                     return
                 continue
-            text = ", ".join(
-                f"{h.sign or 'hand'} ({h.score:.2f}) at x={h.x:.2f} y={h.y:.2f}" for h in seen
-            ) or "no hands"
-            print(f"{time.strftime('%H:%M:%S')}  {text}")
+            print(format_hands_status(reading))
     finally:
         tracker.stop()
 

@@ -216,7 +216,7 @@ class DeskPresence:
         hands = None
         if self.hands is not None:
             if person is not None:
-                self.hands.show(frame.image)
+                self.hands.show(frame.image, person=person)
             hands = self.hands.hands()
             self._note_hands()
         gesture = self.gestures.update(person, frame.time, frame.image, hands)
@@ -510,7 +510,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
 
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
-        display=display, hands=hands.build(settings.gestures),
+        display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
     )
     holder["app"] = app
     helper.start()
