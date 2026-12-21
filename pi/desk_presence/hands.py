@@ -221,7 +221,9 @@ class HandTracker:
         try:
             write_frame(self.proc.stdin, small, millis)
         except (BrokenPipeError, OSError, ValueError, AttributeError):
-            self._gone()
+            # The worker has gone; its reader thread notes why and when.
+            with self._lock:
+                self._busy = False
 
     def hands(self, now: float | None = None) -> list[Hand] | None:
         """The hands in the latest picture, [] for none, or None when hand tracking

@@ -376,7 +376,7 @@ def test_a_worker_that_crashes_on_start_is_given_up_after_two_tries(tmp_path):
         while proc.poll() is None and time.monotonic() < deadline:
             time.sleep(0.02)
         while tracker.stopped_at != now[0] and time.monotonic() < deadline:
-            time.sleep(0.02)  # the reader thread notes the stop
+            time.sleep(0.02)  # the reader thread notes the stop, then why
 
     crash_once()
     assert "doesn't run on this processor" in tracker.why_not
