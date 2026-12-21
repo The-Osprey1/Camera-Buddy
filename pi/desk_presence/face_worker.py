@@ -57,9 +57,17 @@ def reading_from(result) -> dict | None:
     look_away = max(scores.get(k, 0.0) for k in (
         "eyeLookOutLeft", "eyeLookOutRight", "eyeLookInLeft", "eyeLookInRight",
         "eyeLookUpLeft", "eyeLookUpRight", "eyeLookDownLeft", "eyeLookDownRight"))
+    blink_left = round(_clamp01(scores.get("eyeBlinkLeft", 0.0)), 3)
+    blink_right = round(_clamp01(scores.get("eyeBlinkRight", 0.0)), 3)
+    jaw_open = round(_clamp01(scores.get("jawOpen", 0.0)), 3)
+    eye_closed = round(_clamp01(min(blink_left, blink_right)), 3)
     return {
-        "blink_a": round(_clamp01(scores.get("eyeBlinkLeft", 0.0)), 3),
-        "blink_b": round(_clamp01(scores.get("eyeBlinkRight", 0.0)), 3),
+        "blink_a": blink_left,
+        "blink_b": blink_right,
+        "blink_left": blink_left,
+        "blink_right": blink_right,
+        "jaw_open": jaw_open,
+        "eye_closed": eye_closed,
         "smile": round(_clamp01((scores.get("mouthSmileLeft", 0.0) + scores.get("mouthSmileRight", 0.0)) / 2), 3),
         "turn": round(turn, 3) if math.isfinite(turn) else 0.5,
         "nod": round(nod, 3) if math.isfinite(nod) else 0.5,

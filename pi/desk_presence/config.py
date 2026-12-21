@@ -272,6 +272,61 @@ class ObjectSettings:
 
 
 @dataclass
+class WellnessSettings:
+    # Eye health (blink rate, 20-20-20 eye-rest coach), yawn/drowsiness alerts, and
+    # optional active blink liveness for face unlock (see wellness.py). Reuses the face
+    # landmarker numbers already computed by expressions.py (numbers only, no pictures).
+    enabled: bool = True
+    # Practice mode for wellness actions: logs would_remind_eyes, would_nudge_drowsy and
+    # would_block_unlock_no_blink without blocking face unlock or triggering live alerts.
+    # Both global practice_mode and this must be false before live actions run.
+    practice_mode: bool = True
+    # Bilateral blink hysteresis thresholds (0 to 1 blendshape scores) and natural duration.
+    blink_close_threshold: float = 0.55
+    blink_open_threshold: float = 0.25
+    blink_min_seconds: float = 0.08
+    blink_max_seconds: float = 0.70
+    blink_max_asymmetry: float = 0.35
+    # Facing-screen tolerances (wider than expressions' direct look-at-Buddy range so
+    # looking at your main monitor counts as screen time).
+    screen_max_turn: float = 0.32
+    screen_min_nod: float = 0.20
+    screen_max_nod: float = 0.82
+    screen_max_gaze_away: float = 0.85
+    # Rolling blink-rate tracking and low-blink warning (0 turns the check off).
+    blink_rate_window_seconds: float = 60.0
+    low_blink_rate_per_min: float = 6.0
+    low_blink_min_looking_seconds: float = 60.0
+    low_blink_cooldown_minutes: float = 10.0
+    # 20-20-20 eye-rest coach: every 20 min of continuous screen staring, suggest a 20 s
+    # look-away break (auto-resets if you look away or leave for eye_rest_break_seconds).
+    # 0 turns 20-20-20 reminders off.
+    eye_rest_interval_minutes: float = 20.0
+    eye_rest_break_seconds: float = 20.0
+    eye_rest_cooldown_minutes: float = 5.0
+    # Yawn detection: sustained jawOpen >= yawn_jaw_threshold for >= yawn_min_seconds.
+    yawn_jaw_threshold: float = 0.55
+    yawn_min_seconds: float = 1.2
+    yawn_max_smile: float = 0.70
+    yawn_cooldown_seconds: float = 15.0
+    # Drowsiness detection: prolonged eyelid droop (PERCLOS), slow closures, repeated yawns.
+    # 0 turns an individual drowsiness trigger off.
+    drowsy_eye_threshold: float = 0.60
+    drowsy_perclos_window_seconds: float = 60.0
+    drowsy_perclos_threshold: float = 0.25
+    drowsy_slow_closure_seconds: float = 2.0
+    drowsy_yawns_count: int = 3
+    drowsy_yawns_window_minutes: float = 15.0
+    drowsy_cooldown_minutes: float = 15.0
+    # Optional active blink liveness for face unlock (off by default so existing unlock
+    # behavior never breaks unexpectedly; starts in practice mode when turned on).
+    require_blink_liveness: bool = False
+    liveness_window_seconds: float = 8.0
+    liveness_grace_seconds: float = 1.5
+    liveness_log_cooldown_seconds: float = 10.0
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -294,6 +349,7 @@ class Settings:
     expressions: ExpressionSettings = field(default_factory=ExpressionSettings)
     habits: HabitSettings = field(default_factory=HabitSettings)
     objects: ObjectSettings = field(default_factory=ObjectSettings)
+    wellness: WellnessSettings = field(default_factory=WellnessSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -452,6 +508,7 @@ def _check_ranges(settings: Settings) -> None:
     if not 0.0 <= g.min_sign_score <= 1.0:
         raise ValueError("gestures.min_sign_score must be between 0 and 1")
     _validate_objects(settings.objects)
+    _validate_wellness(settings.wellness)
     return settings
 
 
@@ -485,3 +542,50 @@ def _validate_objects(o: ObjectSettings) -> None:
     _require_finite_float("objects.phone_log_cooldown_seconds", o.phone_log_cooldown_seconds, low=0.0, high=3600.0)
     _require_finite_float("objects.drink_reminder_minutes", o.drink_reminder_minutes, low=0.0, high=1440.0)
     _require_finite_float("objects.drink_cooldown_minutes", o.drink_cooldown_minutes, low=0.0, high=1440.0, low_open=True)
+
+
+def _require_bool(name: str, value: object) -> None:
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a bool, got {value!r}")
+
+
+def _validate_wellness(w: WellnessSettings) -> None:
+    _require_bool("wellness.enabled", w.enabled)
+    _require_bool("wellness.practice_mode", w.practice_mode)
+    _require_bool("wellness.require_blink_liveness", w.require_blink_liveness)
+    _require_finite_float("wellness.blink_open_threshold", w.blink_open_threshold, low=0.0, high=1.0)
+    _require_finite_float("wellness.blink_close_threshold", w.blink_close_threshold, low=0.0, high=1.0, low_open=True)
+    if w.blink_open_threshold >= w.blink_close_threshold:
+        raise ValueError("wellness.blink_open_threshold must be less than wellness.blink_close_threshold")
+    _require_finite_float("wellness.blink_min_seconds", w.blink_min_seconds, low=0.0, high=5.0)
+    _require_finite_float("wellness.blink_max_seconds", w.blink_max_seconds, low=0.0, high=10.0, low_open=True)
+    if w.blink_min_seconds >= w.blink_max_seconds:
+        raise ValueError("wellness.blink_min_seconds must be less than wellness.blink_max_seconds")
+    _require_finite_float("wellness.blink_max_asymmetry", w.blink_max_asymmetry, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("wellness.screen_max_turn", w.screen_max_turn, low=0.0, high=0.5, low_open=True)
+    _require_finite_float("wellness.screen_min_nod", w.screen_min_nod, low=0.0, high=1.0)
+    _require_finite_float("wellness.screen_max_nod", w.screen_max_nod, low=0.0, high=1.0)
+    if w.screen_min_nod >= w.screen_max_nod:
+        raise ValueError("wellness.screen_min_nod must be less than wellness.screen_max_nod")
+    _require_finite_float("wellness.screen_max_gaze_away", w.screen_max_gaze_away, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("wellness.blink_rate_window_seconds", w.blink_rate_window_seconds, low=10.0, high=600.0)
+    _require_finite_float("wellness.low_blink_rate_per_min", w.low_blink_rate_per_min, low=0.0, high=60.0)
+    _require_finite_float("wellness.low_blink_min_looking_seconds", w.low_blink_min_looking_seconds, low=5.0, high=600.0)
+    _require_finite_float("wellness.low_blink_cooldown_minutes", w.low_blink_cooldown_minutes, low=0.0, high=1440.0, low_open=True)
+    _require_finite_float("wellness.eye_rest_interval_minutes", w.eye_rest_interval_minutes, low=0.0, high=1440.0)
+    _require_finite_float("wellness.eye_rest_break_seconds", w.eye_rest_break_seconds, low=0.0, high=600.0, low_open=True)
+    _require_finite_float("wellness.eye_rest_cooldown_minutes", w.eye_rest_cooldown_minutes, low=0.0, high=1440.0, low_open=True)
+    _require_finite_float("wellness.yawn_jaw_threshold", w.yawn_jaw_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("wellness.yawn_min_seconds", w.yawn_min_seconds, low=0.0, high=30.0, low_open=True)
+    _require_finite_float("wellness.yawn_max_smile", w.yawn_max_smile, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("wellness.yawn_cooldown_seconds", w.yawn_cooldown_seconds, low=0.0, high=3600.0)
+    _require_finite_float("wellness.drowsy_eye_threshold", w.drowsy_eye_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("wellness.drowsy_perclos_window_seconds", w.drowsy_perclos_window_seconds, low=10.0, high=600.0)
+    _require_finite_float("wellness.drowsy_perclos_threshold", w.drowsy_perclos_threshold, low=0.0, high=1.0)
+    _require_finite_float("wellness.drowsy_slow_closure_seconds", w.drowsy_slow_closure_seconds, low=0.0, high=60.0)
+    _require_int_range("wellness.drowsy_yawns_count", w.drowsy_yawns_count, low=0, high=50)
+    _require_finite_float("wellness.drowsy_yawns_window_minutes", w.drowsy_yawns_window_minutes, low=0.0, high=1440.0, low_open=True)
+    _require_finite_float("wellness.drowsy_cooldown_minutes", w.drowsy_cooldown_minutes, low=0.0, high=1440.0, low_open=True)
+    _require_finite_float("wellness.liveness_window_seconds", w.liveness_window_seconds, low=0.0, high=120.0, low_open=True)
+    _require_finite_float("wellness.liveness_grace_seconds", w.liveness_grace_seconds, low=0.0, high=60.0)
+    _require_finite_float("wellness.liveness_log_cooldown_seconds", w.liveness_log_cooldown_seconds, low=0.0, high=3600.0)
