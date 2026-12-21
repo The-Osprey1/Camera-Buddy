@@ -36,6 +36,18 @@ class Look:
     caption: str = ""
     alert: bool = False  # caption on a lit bar, for problems
     wander: bool = False  # nobody to look at: glance about
+    extra: str = ""  # a little drawing beside the eyes: "hand" (waving) or "note" (music)
+    progress: float | None = None  # a bar above the caption, for a gesture being held
+    bounce: bool = False  # the eyes hop, for joy
+
+
+# After a wave: Buddy waves back for HELLO_WAVE seconds, then shows the gesture guide,
+# a line at a time. HELLO_SECONDS must match the app's.
+HELLO_SECONDS = 11.0
+HELLO_WAVE = 3.0
+GUIDE = ("WAVE: SAY HI", "BOTH HANDS UP: PAUSE", "HAND AT EAR: MUSIC", "HOLD HAND UP: LOCK")
+GUIDE_LINE_SECONDS = 2.0
+HOLDING = {"hands_up": "HOLD FOR PAUSE", "phone": "HOLD FOR MUSIC", "lock": "HOLD TO LOCK"}
 
 
 def toward(look_x: float | None, mirror: bool = False) -> float:
@@ -60,8 +72,20 @@ def choose(s, now: float, mirror: bool = False) -> Look:
     you = toward(s.look_x, mirror)
     locked = s.pc_status in ("LOCKED", "LOCK_SCREEN")
 
+    if action == "HELLO":
+        elapsed = now - (s.action_until - HELLO_SECONDS)
+        if elapsed < HELLO_WAVE:
+            return Look("happy", you, caption="HI THERE!", extra="hand", bounce=True)
+        line = GUIDE[int((elapsed - HELLO_WAVE) // GUIDE_LINE_SECONDS) % len(GUIDE)]
+        return Look("calm", you, caption=line)
+    if action == "RESUMED":
+        return Look("happy", you, caption="WATCHING AGAIN", bounce=True)
+    if s.holding in HOLDING and not paused or s.holding == "hands_up":
+        return Look("focused", you, caption=HOLDING[s.holding], progress=s.hold)
     if paused:
         return Look("happy", caption=f"PAUSED {math.ceil((s.pause_until - now) / 60)} MIN")
+    if action == "PLAY/PAUSE":
+        return Look("happy", you, caption="PLAY / PAUSE", extra="note")
     if face in ("FACE REFUSED", "UNLOCK FAILED", "MANUAL UNLOCK NEEDED", "UNLOCK SKIPPED"):
         return Look("worried", you, caption=_FACE_LABELS.get(face, face), alert=True)
     if action == "LOCK FAILED":
@@ -126,10 +150,32 @@ class EyeAnimator:
                 self.next_blink = now + self.rng.uniform(2.5, 6.5)
             else:
                 openness = abs(into / BLINK_SECONDS * 2 - 1)  # 1 to 0 and back to 1
-        return draw(look, self.x, self.y, openness)
+        return draw(look, self.x, self.y, openness, now)
 
 
-def draw(look: Look, x: float, y: float, openness: float = 1.0):
+def _hand(d, now: float) -> None:
+    """A small hand at the right edge, waving about its wrist."""
+    angle = math.radians(25 * math.sin(now * 2 * math.pi * 2.0))  # two waves a second
+    wx, wy = 117, 30
+
+    def at(px, py):  # a point on the upright hand, turned about the wrist
+        return (wx + px * math.cos(angle) - py * math.sin(angle), wy + px * math.sin(angle) + py * math.cos(angle))
+
+    d.polygon([at(-5, 0), at(5, 0), at(5, -9), at(-5, -9)], fill=1)  # palm
+    for fx, length in ((-4, 7), (-1, 9), (2, 8), (5, 6)):
+        d.line([at(fx, -9), at(fx, -9 - length)], fill=1, width=2)  # fingers
+    d.line([at(-5, -4), at(-9, -8)], fill=1, width=2)  # thumb
+
+
+def _note(d, now: float) -> None:
+    """A music note hopping at the right edge."""
+    top = 8 + round(3 * abs(math.sin(now * math.pi * 2)))
+    d.ellipse((110, top + 12, 117, top + 17), fill=1)
+    d.line((116, top, 116, top + 15), fill=1, width=2)
+    d.line((116, top, 122, top + 4), fill=1, width=2)
+
+
+def draw(look: Look, x: float, y: float, openness: float = 1.0, now: float = 0.0):
     """A new 128 x 64 one-bit Pillow image of the eyes and caption."""
     from PIL import Image, ImageDraw
 
@@ -138,6 +184,10 @@ def draw(look: Look, x: float, y: float, openness: float = 1.0):
     image = Image.new("1", (128, 64))
     d = ImageDraw.Draw(image)
     dx, dy = round(x * REACH_X), round(y * REACH_Y)
+    if look.bounce:
+        dy -= round(4 * abs(math.sin(now * math.pi * 3)))
+    if look.extra:
+        dx -= 8  # make room at the right edge
     mood = look.mood
 
     for side, cx in ((-1, LEFT_X), (1, RIGHT_X)):
@@ -170,6 +220,13 @@ def draw(look: Look, x: float, y: float, openness: float = 1.0):
         _text(d, "Z", 108 + dx // 2, 8)
         _text(d, "Z", 116 + dx // 2, 2)
 
+    if look.extra == "hand":
+        _hand(d, now)
+    elif look.extra == "note":
+        _note(d, now)
+    if look.progress is not None:
+        d.rectangle((14, CAPTION_Y - 5, 113, CAPTION_Y - 3), outline=1)
+        d.rectangle((14, CAPTION_Y - 5, 14 + round(99 * max(0.0, min(1.0, look.progress))), CAPTION_Y - 3), fill=1)
     if look.caption:
         width = text_width(look.caption)
         left = max(0, (128 - min(width, 124)) // 2)

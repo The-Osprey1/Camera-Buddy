@@ -109,6 +109,9 @@ FROM_PI = {
     "DIM": ("",),
     "UNDIM": ("",),
     "LOCK_HELD TYPING": ("The camera saw nobody, but you were using the keyboard or mouse, so no lock",),
+    "GESTURE WAVE": ("You waved, and Buddy waved back", (880, 70), (1175, 90)),
+    # A hand at your ear: the helper presses the Play/Pause media key.
+    "MEDIA PLAY_PAUSE": ("Hand at your ear: pressed Play/Pause",),
 }
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
 # "Not now" on the PIN box: don't ask again for this long.
@@ -372,6 +375,12 @@ if sys.platform == "win32":
             kernel32.CloseHandle(handle)
         return False
 
+    def press_play_pause() -> None:
+        """The keyboard's Play/Pause media key, which music and video players follow."""
+        VK_MEDIA_PLAY_PAUSE, KEYEVENTF_KEYUP = 0xB3, 0x0002
+        user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 0, 0)
+        user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, KEYEVENTF_KEYUP, 0)
+
     def beep(*tones: tuple[int, int]) -> None:
         import winsound
 
@@ -536,6 +545,9 @@ else:  # lets the file be imported for tests on other systems
             return self.event.is_set()
 
     def beep(*tones) -> None:
+        pass
+
+    def press_play_pause() -> None:
         pass
 
     def watch_hotkey(on_press) -> None:
@@ -710,6 +722,10 @@ class Helper:
         if message == "UNDIM":
             self.undim()
             return
+        if message == "MEDIA PLAY_PAUSE":
+            if self.locked:
+                return  # nothing to play to while the PC is locked
+            press_play_pause()
         idle = seconds_since_input()
         if message == "LOCK_HELD TYPING":
             self.record("held", input_age=idle)

@@ -201,6 +201,19 @@ scrambled or shifted output can mean a different controller such as SH1106.
 Mounting readability, orientation, and operation after unplugging the module
 must be verified on the physical Pi/display.
 
+## Gestures
+
+Buddy reads whole-arm gestures from the same body points it uses for locking (it can't see fingers). Each one has to be held a moment, only the person nearest the camera counts, and after a gesture nothing else happens for 3 seconds.
+
+| Gesture | What happens |
+| --- | --- |
+| **Wave** | Buddy waves back on its screen, then shows the list of gestures. Nothing else. |
+| **Both hands up**, above your head, for 1 second | Pause or resume, like Ctrl + Alt + P. |
+| **One hand at your ear** for 1 second, as when you take a call | The PC helper presses the Play/Pause media key, so music or a video stops. |
+| **One arm straight up**, still, for 2 seconds | Locks the PC now. Face unlock won't undo a lock you asked for. In practice mode it only writes it down. |
+
+While you hold a pose, the screen shows a bar filling up, so you can see it's been understood. Hands resting on or behind your head don't count. Switch any of them off under `[gestures]` in `~/desk-presence/config.toml`. The Pi's event log notes each gesture (`gesture`), and `helper.log` notes waves and Play/Pause.
+
 ## Setting up the PC helper (optional, recommended)
 
 Locking works without it. The helper adds the Ctrl + Alt + P pause switch and the beeps, tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
@@ -272,7 +285,7 @@ Works on Raspberry Pi OS Bookworm (OpenCV 4.6, with the first YuNet face finder)
 The Pi and the helper only ever send these lines, and ignore anything else:
 
 - PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 

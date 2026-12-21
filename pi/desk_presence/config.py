@@ -83,6 +83,21 @@ class DisplaySettings:
 
 
 @dataclass
+class GestureSettings:
+    # Whole-arm gestures (see gestures.py). Waving is always harmless: Buddy waves back.
+    enabled: bool = True
+    # How long each held pose must be held.
+    hold_seconds: float = 1.0
+    lock_hold_seconds: float = 2.0
+    # Nothing fires for this long after a gesture.
+    cooldown_seconds: float = 3.0
+    # Turn single gestures off.
+    lock: bool = True
+    phone: bool = True
+    hands_up: bool = True
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -101,6 +116,7 @@ class Settings:
     second_person: SecondPersonSettings = field(default_factory=SecondPersonSettings)
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
+    gestures: GestureSettings = field(default_factory=GestureSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:

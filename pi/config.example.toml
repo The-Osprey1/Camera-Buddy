@@ -82,3 +82,20 @@ max_hours = 4.0
 real_face_threshold = 0.0
 # A matching face that looks fake this many times turns auto-unlock off until you unlock by hand.
 fake_frames = 3
+
+[gestures]
+# Whole-arm gestures the camera can see. Each has to be held a moment.
+#   Wave: Buddy waves back, then shows the list of gestures.
+#   Both hands up, held 1 second: pause or resume (like Ctrl+Alt+P).
+#   One hand at your ear, held 1 second (as when you take a call): music Play/Pause.
+#   One arm straight up, still, for 2 seconds: lock the PC now (face unlock won't
+#   undo this one; in practice mode it only writes down that it would have).
+enabled = true
+hold_seconds = 1.0
+lock_hold_seconds = 2.0
+# Nothing else happens for this long after a gesture.
+cooldown_seconds = 3.0
+# Switch single gestures off (waving can't be: it does nothing but say hello).
+lock = true
+phone = true
+hands_up = true

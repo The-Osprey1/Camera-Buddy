@@ -43,6 +43,9 @@ DIM = "DIM"
 UNDIM = "UNDIM"
 # The camera saw nobody, but the keyboard or mouse was in use, so no lock.
 LOCK_HELD = "LOCK_HELD TYPING"
+# Gestures: you waved (Buddy waves back), and a hand at your ear (play or pause music).
+GESTURE_WAVE = "GESTURE WAVE"
+MEDIA_PLAY_PAUSE = "MEDIA PLAY_PAUSE"
 # What the camera sees (by presence.State value), for the helper's log.
 CAMERA = {
     "seated": "CAMERA SEATED",
@@ -53,7 +56,7 @@ CAMERA = {
 FROM_PI = {
     PAUSED, RESUMED, WARN_SECOND_PERSON, LOCKING, WOULD_LOCK,
     UNLOCKING, WOULD_UNLOCK, UNLOCK_FAILED, FACE_REFUSED, NOT_RECOGNIZED, NEED_PIN, PIN_OK,
-    DIM, UNDIM, LOCK_HELD, *CAMERA.values(),
+    DIM, UNDIM, LOCK_HELD, GESTURE_WAVE, MEDIA_PLAY_PAUSE, *CAMERA.values(),
 }
 
 MAX_LINE = 32

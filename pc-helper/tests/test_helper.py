@@ -495,3 +495,20 @@ def test_the_screen_dimmer_shows_and_hides():
     dimmer.hide()
     t.sleep(0.3)
     assert not dimmer.broken
+
+
+def test_hand_at_ear_presses_play_pause(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="desk_helper")
+    pc = FakePC(monkeypatch)
+    pressed = []
+    monkeypatch.setattr(desk_helper, "press_play_pause", lambda: pressed.append(1))
+    helper = desk_helper.Helper(None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer())
+    helper.check_pc()
+    helper.on_message("MEDIA PLAY_PAUSE")
+    helper.on_message("GESTURE WAVE")
+    assert pressed == [1]
+    assert caplog.messages == ["Hand at your ear: pressed Play/Pause", "You waved, and Buddy waved back"]
+    pc.locked = True
+    helper.check_pc()
+    helper.on_message("MEDIA PLAY_PAUSE")
+    assert pressed == [1]
