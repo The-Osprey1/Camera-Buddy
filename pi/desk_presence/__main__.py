@@ -64,6 +64,7 @@ def main() -> None:
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
+    sub.add_parser("ready", help="splitter-day check: the PC hears the Pi and gets its keys (desk-ready runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
     face.add_argument(
         "action", nargs="?", default="auto", choices=["auto", "enroll", "add", "test", "photo-test", "bench", "forget"],
@@ -77,7 +78,7 @@ def main() -> None:
     args = parser.parse_args()
 
     # The check talks to you on screen, so it keeps the camera's own messages quiet.
-    level = logging.WARNING if args.command in ("check", "face") else logging.INFO
+    level = logging.WARNING if args.command in ("check", "face", "ready") else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(message)s")
     settings = config.load(args.config)
 
@@ -94,6 +95,11 @@ def main() -> None:
         else:
             print(linux_runtime.format_health(data))
         return
+
+    if args.command == "ready":
+        from . import ready
+
+        raise SystemExit(ready.main(settings))
 
     if args.command == "habits":
         from .habits import report

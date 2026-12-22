@@ -264,6 +264,10 @@ To run it in a window instead: `py desk_helper.py`. To stop it and take it out o
 
 If the helper keeps waiting and no COM port appears, follow [the step-by-step check](docs/pi-not-showing-up.md). It starts with the cable and the Pi's lights and ends with the card.
 
+## Splitter day: `desk-ready`
+
+Once the Pi runs from its own supply through the USB-C power and data splitter and the PC shows its COM port again, type `desk-ready` on the Pi. In about a minute it checks that the Pi is set up as a USB keyboard, that the PC helper is talking to it (lock status, keyboard use and the time), and that the PC really receives the Pi's keys: you keep your hands off for 5 seconds and the Pi taps Shift once, which types nothing. Only if you answer yes does it press Windows+L once and wait for you to unlock by hand. It changes no settings, stays in practice mode, and ends with what your settings say and the steps to go live.
+
 ## Practice week, then going live
 
 Each day, check what it would have done. On the PC, `helper.log` lists each "would have locked now" with how long before it you last used the keyboard or mouse (a few seconds means you were still there) and what the camera saw in the minute before. On the Pi:
