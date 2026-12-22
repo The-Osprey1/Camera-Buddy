@@ -19,11 +19,11 @@ from .gestures import GestureDetector
 from .habits import HabitTracker, day_line
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
-from .objects import DeskObjectMonitor
+from .objects import DeskObjectMonitor, Pacer
 from .pause import PauseSwitch
 from .policy import LockPolicy
 from .pose import Frame, merged, same_person
-from .presence import Observation, PresenceTracker, State
+from .presence import Observation, PresenceTracker, State, SteadyState
 from .unlock import UnlockPolicy, type_pin
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,7 @@ class DeskPresence:
         self.clock = clock
         self.sleep = sleep
         self.tracker = PresenceTracker(settings.presence, settings.second_person)
+        self.steady = SteadyState(settings.presence)
         self.policy = LockPolicy(settings.presence, settings.second_person)
         self.pause = PauseSwitch(settings.pause_seconds)
         self.state: State | None = None
@@ -100,6 +101,7 @@ class DeskPresence:
         self._hand_note = ""
         self.objects = objects  # an objects.ObjectTracker, or None without object detection
         self.object_monitor = DeskObjectMonitor(settings.objects)
+        self.object_pacer = Pacer(settings.objects)
         self._object_note = ""
         self.last_had_body = False
         # Your face while you look at Buddy (expressions.ExpressionTracker), or None.
@@ -166,7 +168,8 @@ class DeskPresence:
                 self._publish_display_locked(replace(self._display_snapshot, pause_until=until))
 
     def handle(self, frame: Frame) -> None:
-        obs = self.tracker.update(frame)
+        seen = self.tracker.update(frame)  # the camera's own view: only for the lock countdown
+        obs = self.steady.update(seen)
         if obs.state is not self.state:
             self.events.write("state", state=obs.state.value)
             log.info("Now: %s", obs.state.value)
@@ -180,7 +183,7 @@ class DeskPresence:
 
         pc_locked = self.helper.pc_locked
         self.report_camera(obs, pc_locked)
-        for decision in self.policy.step(obs, pc_locked, paused, self.input_age()):
+        for decision in self.policy.step(seen, pc_locked, paused, self.input_age()):
             if decision.action == "dim":
                 self.events.write("dimmed", reason=decision.reason)
                 self.helper.send(protocol.DIM)
@@ -383,7 +386,7 @@ class DeskPresence:
         if self.objects is None:
             return False
         want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
-        if obs.state in (State.SEATED, State.STOOD_UP) or want_faces:
+        if (obs.state in (State.SEATED, State.STOOD_UP) or want_faces) and self.object_pacer.due(frame.time, want_faces):
             self.objects.show(frame.image)
         if hasattr(self.objects, "latest"):
             seq, detections = self.objects.latest()

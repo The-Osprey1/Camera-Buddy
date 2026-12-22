@@ -21,6 +21,9 @@ Environment=OMP_NUM_THREADS=4
 Environment=MPLCONFIGDIR=/tmp/matplotlib
 Environment=XDG_CACHE_HOME=/tmp/desk-presence-cache
 Nice=-5
+# As root, outside the sandbox (that's the +): wake the camera's helper chip if it missed
+# its turn at power-on, which otherwise leaves the camera missing until a restart.
+ExecStartPre=+/opt/desk-presence/setup/wake-camera.sh
 ExecStart=/usr/bin/python3 -m desk_presence --config __HOME__/desk-presence/config.toml run
 
 # Restart and graceful shutdown (app/main handle SIGTERM to clear OLED and stop hand worker).

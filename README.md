@@ -214,7 +214,7 @@ Buddy reads whole-arm gestures from the same body points it uses for locking, an
 | --- | --- |
 | **Wave** | Buddy waves back on its screen, then shows the list of gestures. Nothing else. |
 | **Both hands up**, above your head, for 1 second | Pause or resume, like Ctrl + Alt + P. |
-| **One hand at your ear** for 1 second, as when you take a call | The PC helper presses the Play/Pause media key, so music or a video stops. |
+| **One hand at your ear** for 1 second, as when you take a call (off unless you set `phone = true`, because resting your head on your hand sets it off) | The PC helper presses the Play/Pause media key, so music or a video stops. |
 | **One arm straight up**, still, for 2 seconds | Locks the PC now. Face unlock won't undo a lock you asked for. In practice mode it only writes it down. |
 
 ### Hand signs (hand tracking)

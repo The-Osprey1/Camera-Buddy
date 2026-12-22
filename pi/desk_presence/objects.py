@@ -724,6 +724,24 @@ class DeskObjectMonitor:
         return block_unlock, decisions
 
 
+class Pacer:
+    """When desk objects are worth looking for. Always during a face check, for the phone
+    guard. Otherwise only the drink reminder needs them, so it looks in short bursts, long
+    enough to confirm a cup, every `idle_seconds`. That saves about half a processor core."""
+
+    def __init__(self, settings):
+        self.idle_seconds = float(settings.idle_seconds)
+        self.burst = (settings.confirm_frames + 1) / max(float(settings.fps), 0.05) + 0.5
+        self._since = float("-inf")  # when the latest burst began
+
+    def due(self, now: float, checking_face: bool) -> bool:
+        if checking_face or self.idle_seconds <= 0:
+            return True
+        if now - self._since >= max(self.idle_seconds, self.burst):
+            self._since = now
+        return now - self._since < self.burst
+
+
 def build(settings) -> ObjectTracker | None:
     """An object tracker from [objects] settings, or None when disabled."""
     if not settings.enabled:

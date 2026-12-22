@@ -18,6 +18,10 @@ class PresenceSettings:
     away_seconds: float = 5.0
     # A body must be seen this long before it counts as "back" (ignores one-frame flickers).
     return_confirm_seconds: float = 0.5
+    # The camera often loses you for a frame or two while you sit there. Buddy's face, desk
+    # time and face unlock ignore gaps shorter than this. The lock countdown doesn't use it,
+    # so it never delays a lock. 0 turns it off.
+    flicker_seconds: float = 1.0
     # Shoulders this far above your usual seated height (as a share of picture height) means "stood up".
     stand_rise: float = 0.15
     # Below this brightness the Pi does nothing at all, because it can't judge. 0 turns the check off.
@@ -166,7 +170,9 @@ class GestureSettings:
     palm_hold_seconds: float = 1.5
     # Turn single gestures off.
     lock: bool = True
-    phone: bool = True
+    # A hand at your ear. Off: resting your head on a hand looks the same to the camera, and
+    # it went off about every 5 minutes in real use. A peace sign does the same job.
+    phone: bool = False
     hands_up: bool = True
     thumbs_up: bool = True
     palm: bool = True
@@ -246,6 +252,9 @@ class ObjectSettings:
     model: str = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
     # Pictures a second for object detection (keep low, e.g. 1-2, so Pi 4 stays light).
     fps: float = 1.5
+    # While it isn't checking your face it only looks in a short burst this often, for the
+    # drink reminder. 0 keeps it looking all the time (about half a processor core more).
+    idle_seconds: float = 30.0
     # OpenCV DNN CPU threads inside the object worker subprocess (1 to 8).
     threads: int = 2
     # Minimum confidence (0 to 1) per desk object class.
@@ -373,6 +382,8 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("habits.posture_nudge_seconds must be 0 or more, and the other times more than 0")
     if not 5 <= settings.display.fps <= 60:
         raise ValueError("display.fps must be between 5 and 60")
+    if not 0 <= settings.presence.flicker_seconds <= 5:
+        raise ValueError("presence.flicker_seconds must be between 0 and 5")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     _check_ranges(settings)
@@ -474,6 +485,7 @@ def _validate_objects(o: ObjectSettings) -> None:
     if not isinstance(o.model, str) or not o.model.strip():
         raise ValueError("objects.model must be a non-empty path")
     _require_finite_float("objects.fps", o.fps, low=0.0, high=15.0, low_open=True)
+    _require_finite_float("objects.idle_seconds", o.idle_seconds, low=0.0, high=3600.0)
     _require_int_range("objects.threads", o.threads, low=1, high=8)
     _require_finite_float("objects.phone_threshold", o.phone_threshold, low=0.0, high=1.0, low_open=True)
     _require_finite_float("objects.cup_threshold", o.cup_threshold, low=0.0, high=1.0, low_open=True)

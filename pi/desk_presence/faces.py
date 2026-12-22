@@ -155,6 +155,7 @@ class FaceCheck:
     pitch_ratio: float | None = None
     sharpness: float | None = None
     spoof_reason: str = ""
+    real_parts: dict | None = None  # each fake-face model's own score, for the log
     best_similarity: float | None = None
     model_mismatch: bool = False
     face_score: float | None = None
@@ -1242,6 +1243,9 @@ class FaceEngine:
         scales = (1.5, 2.0) if self.anti_spoof_multicrop else (1.5,)
         primary_scores = [self._real_score_primary(image, face, s) for s in scales]
         silent = self._real_score_silent_fas(image, face) if self.anti_spoof_multicrop else None
+        self.last_real_parts = {f"crop_{s}": round(float(v), 1) for s, v in zip(scales, primary_scores)}
+        if silent is not None:
+            self.last_real_parts["silent"] = round(float(silent), 1)
         return fuse_spoof_scores(primary_scores, silent)
 
     def brightness(self, image: np.ndarray, face: Face) -> float:
@@ -1388,6 +1392,7 @@ def look(
         check.best_similarity = best_sim
 
     raw_real = engine.real_score(image, face)
+    check.real_parts = getattr(engine, "last_real_parts", None)
     if temporal_spoof is not None:
         ts = time.monotonic() if now is None else float(now)
         real, spoof_reason = temporal_spoof.update(

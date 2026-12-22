@@ -136,9 +136,9 @@ def test_camera_reports_reach_the_helper_while_it_listens(tmp_path):
     app.handle(frame(1.0, [person()]))
     for i in range(3, 14):
         app.handle(frame(i * 0.5))
-    app.handle(frame(62.0))  # still nobody, a minute on: said again
+    app.handle(frame(63.0))  # still nobody, a minute on: said again
     helper.pc_locked = None
-    app.handle(frame(63.0))
+    app.handle(frame(63.5))
     helper.pc_locked = False
     app.handle(frame(64.0))  # the helper is back: said straight away
     assert helper.sent == [
