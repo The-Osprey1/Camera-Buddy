@@ -85,8 +85,12 @@ DIM_MAX = 30.0
 WRONG_BEFORE = 3.0
 # ...or, in practice mode, used again this soon after it (you were still there).
 WRONG_AFTER = 5.0
-# A live lock unlocked again this soon after probably locked you out while you were there.
+# A live lock unlocked again this soon after probably locked you out while you were there
+# (by hand: the Pi unlocking you because it recognized you doesn't count).
 WRONG_UNLOCK = 15.0
+# The Pi presses Windows+L itself, and Windows counts that as keyboard use. So a live lock
+# is graded by the keyboard reading from at least this long before LOCKING arrived.
+OWN_KEYS_GAP = 0.5
 # A break counts as missed if the camera saw nobody this long and nothing locked.
 MISSED_NOBODY = 30.0
 # Practice mode can end once this many locks were graded, with both rates under GOAL.
@@ -827,6 +831,9 @@ class Helper:
         self.note = note if note is not None else show_note
         self.summary_shown_for = ""
         self.last_lock_at: float | None = None
+        # Recent keyboard and mouse readings, (when, seconds since input), oldest first.
+        self.readings: list[tuple[float, float]] = []
+        self.pi_unlocked_at: float | None = None
         # A lock waiting to be graded, once it's clear whether you were still there.
         self.grading: dict | None = None
 
@@ -975,6 +982,10 @@ class Helper:
                 return  # only press once confirmed unlocked
             press_play_pause()
         idle = seconds_since_input()
+        if message == "LOCKING":
+            idle = self.idle_before(now, idle)
+        if message == "UNLOCKING":
+            self.pi_unlocked_at = now
         if message == "LOCK_HELD TYPING":
             self.record("held", input_age=idle)
         if message in ("WOULD_LOCK", "LOCKING"):
@@ -998,6 +1009,13 @@ class Helper:
         if noise:
             play(noise[0])
 
+    def idle_before(self, now: float, idle: float | None) -> float | None:
+        """Seconds since input as it stood OWN_KEYS_GAP ago, before the Pi's own keys."""
+        for at, seconds in reversed(self.readings):
+            if at <= now - OWN_KEYS_GAP:
+                return seconds + (now - at)
+        return idle
+
     def pc_status(self) -> str:
         """LOCK_SCREEN, LOCKED (an admin prompt, say) or UNLOCKED, for the Pi."""
         if not self.check_pc():
@@ -1012,6 +1030,8 @@ class Helper:
         if self.last_check is not None and now - self.last_check > ASLEEP_GAP:
             self.awake_since = now  # the PC was asleep, so the Pi couldn't hear the helper
         self.last_check = now
+        if idle is not None:
+            self.readings = [r for r in self.readings if now - r[0] <= 5.0] + [(now, idle)]
         self.camera.tick(now)
         if self.dimmed_at is not None and (
             locked or now - self.dimmed_at > DIM_MAX or (idle is not None and idle < now - self.dimmed_at)
@@ -1055,8 +1075,9 @@ class Helper:
         after = now - g["at"]
         if g["practice"] and after <= WRONG_AFTER and idle is not None and idle < after - 0.5:
             g["wrong"] = True  # you used the PC again straight after a would-be lock
-        if not g["practice"] and not locked and self.locked and after <= WRONG_UNLOCK:
-            g["wrong"] = True  # unlocked again straight away
+        pi_unlocked = self.pi_unlocked_at is not None and self.pi_unlocked_at >= g["at"]
+        if not g["practice"] and not locked and self.locked and after <= WRONG_UNLOCK and not pi_unlocked:
+            g["wrong"] = True  # unlocked again by hand straight away
         if after > (WRONG_AFTER if g["practice"] else WRONG_UNLOCK):
             self.finish_grading()
 
