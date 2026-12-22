@@ -50,6 +50,9 @@ def char_for(modifiers: int, key: int) -> str | None:
     return None
 
 
+START = 1_798_000_000.0
+
+
 class PretendPC:
     """Windows, as far as the Pi and the helper can tell."""
 
@@ -162,12 +165,14 @@ class Wire:
 
 class VirtualDesk:
     def __init__(self, tmp_path: Path, monkeypatch, pin: str = "2468", typed_pin: str | None = None, **settings):
-        self.now = 0.0
+        # A real date (December 2026): Windows can't turn times before 1970 into a clock time.
+        self.now = START
         self.tmp = tmp_path
         self.keyboard_file = tmp_path / "hidg0"
         self.keyboard_file.write_bytes(b"")
         self.pc = PretendPC(self.keyboard_file, pin)
         self.pc.clock = self.clock
+        self.pc.last_input = START - 3600
 
         # The helper, with Windows replaced by the pretend PC.
         for name, value in {

@@ -6,7 +6,7 @@ from __future__ import annotations
 from desk_presence import ready
 from desk_presence.keyboard import UsbKeyboard
 
-from virtual_desk import VirtualDesk
+from virtual_desk import START, VirtualDesk
 
 
 def _ready(tmp_path, monkeypatch, answer="n", unlock_after_lock=True, start_helper=True, typing_until=0.0,
@@ -22,9 +22,9 @@ def _ready(tmp_path, monkeypatch, answer="n", unlock_after_lock=True, start_help
         desk.pump = lambda: None  # nothing answers on the PC
 
     def sleep(seconds):
-        if desk.now < typing_until:
+        if desk.now - START < typing_until:
             desk.pc.person_types()
-        if unlock_after_lock and desk.pc.lock_screen and desk.now > 1:
+        if unlock_after_lock and desk.pc.lock_screen and desk.now - START > 1:
             desk.pc.unlock_by_hand()
         if start_helper:
             desk.sleep(seconds)
@@ -79,7 +79,7 @@ def test_ready_waits_for_hands_off_before_tapping_shift(tmp_path, monkeypatch):
     # The Shift tap waits for 5 quiet seconds after you stop typing, so the reading then
     # dropping under 3 seconds proves the PC really saw the Pi's key.
     assert code == 0 and "OK: The PC receives the Pi's keys" in said
-    assert desk.now >= 3.0 + ready.HANDS_OFF_SECONDS
+    assert desk.now - START >= 3.0 + ready.HANDS_OFF_SECONDS
 
 
 def test_ready_gives_up_politely_if_you_keep_typing(tmp_path, monkeypatch):
