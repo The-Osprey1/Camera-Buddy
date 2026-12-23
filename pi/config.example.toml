@@ -179,6 +179,25 @@ palm = true
 point = true
 victory = true
 
+[media]
+# Native USB media keys (/dev/hidg1, Consumer Control) created by setup/usb-gadget.sh.
+# Works directly over USB-C without needing the PC helper, once the USB-C splitter is fitted.
+enabled = true
+device = "/dev/hidg1"
+# Use /dev/hidg1 instead of the PC helper for Play/Pause hand gestures (falls back to the
+# PC helper automatically if /dev/hidg1 is missing or unavailable).
+use_for_gestures = false
+# Automatically pause media when you walk away (on the same leave trigger as auto-lock;
+# never while typing, paused, or already locked).
+pause_on_leave = true
+# Practice mode for native media actions: writes down what it would do and sends no media keys.
+# Real auto-pause only fires once BOTH practice_mode above and media.practice_mode are false.
+practice_mode = true
+# At least this long between two auto-pause actions.
+min_seconds_between_pauses = 15.0
+# Keep false so sitting back down never unexpectedly blasts audio.
+resume_on_return = false
+
 [games]
 # Rock, paper, scissors: hold up a fist for a moment to start. Buddy counts
 # "ROCK... PAPER... SCISSORS... SHOOT!"; on SHOOT throw a fist (rock), an open palm

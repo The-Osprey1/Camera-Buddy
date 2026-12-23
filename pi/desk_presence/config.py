@@ -181,6 +181,26 @@ class GestureSettings:
 
 
 @dataclass
+class MediaSettings:
+    # Native USB Consumer Control media keys (/dev/hidg1). Set false to turn off completely.
+    enabled: bool = True
+    # HID gadget device created by setup/usb-gadget.sh for media keys (Play/Pause, volume, etc.).
+    device: str = "/dev/hidg1"
+    # Prefer native /dev/hidg1 over the PC helper for Play/Pause gestures when available
+    # (falls back to the PC helper automatically if /dev/hidg1 is missing or unavailable).
+    use_for_gestures: bool = False
+    # Automatically pause media when you walk away (same away trigger as auto-lock).
+    pause_on_leave: bool = True
+    # Practice mode for native media actions: log what it would do and send no media keys.
+    # Real auto-pause only fires once BOTH practice_mode and media.practice_mode are false.
+    practice_mode: bool = True
+    # At least this many seconds between two auto-pause actions.
+    min_seconds_between_pauses: float = 15.0
+    # Never send a second Play/Pause when you sit back down unless explicitly turned on.
+    resume_on_return: bool = False
+
+
+@dataclass
 class GameSettings:
     # Rock, paper, scissors (see games.py): hold up a fist to start, then throw a fist,
     # an open palm or a peace sign on SHOOT. Needs hand tracking.
@@ -393,6 +413,7 @@ class Settings:
     light_ring: LightRingSettings = field(default_factory=LightRingSettings)
     touch: TouchSettings = field(default_factory=TouchSettings)
     speaker: SpeakerSettings = field(default_factory=SpeakerSettings)
+    media: MediaSettings = field(default_factory=MediaSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -480,6 +501,16 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("presence.flicker_seconds must be between 0 and 5")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    if (
+        not settings.media.device.strip()
+        or any(c in settings.media.device for c in ("\x00", "\n", "\r"))
+    ):
+        raise ValueError("media.device must be a non-empty device path")
+    if (
+        not math.isfinite(settings.media.min_seconds_between_pauses)
+        or settings.media.min_seconds_between_pauses < 0
+    ):
+        raise ValueError("media.min_seconds_between_pauses must be a finite non-negative number")
     _check_ranges(settings)
     _check_body(settings)
     return settings
