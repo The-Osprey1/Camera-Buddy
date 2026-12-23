@@ -282,3 +282,53 @@ phone_log_cooldown_seconds = 15.0
 drink_reminder_minutes = 60.0
 # Minimum minutes between repeated drink reminders.
 drink_cooldown_minutes = 30.0
+
+# ---------------------------------------------------------------------------------------
+# Version 3 body. Every part is off until you build it. First run
+#   sudo /opt/desk-presence/setup/enable-v3-hardware.sh   (then restart the Pi)
+#   desk-body                                             (tries each part)
+# then switch on the parts that worked, and sudo systemctl restart desk-presence.
+
+[motors]
+# Pan and tilt servos on GPIO12 (pin 32) and GPIO13 (pin 33).
+enabled = false
+# Turn left and right so you stay in the middle of the picture.
+follow = true
+# Also tilt up and down to follow you. Off: Buddy tells sitting from standing by how high
+# your head is in the picture, and following that would hide it.
+follow_tilt = false
+# 1 or -1, if desk-body showed a servo turning the wrong way.
+pan_direction = 1
+tilt_direction = 1
+# Limits in degrees from straight ahead (the body's model clears these), and the rest position.
+pan_min = -80.0
+pan_max = 80.0
+tilt_min = -10.0
+tilt_max = 35.0
+pan_home = 0.0
+tilt_home = 10.0
+# Back to rest this long after you leave.
+home_after_seconds = 20.0
+# Degrees a second.
+max_speed = 60.0
+
+[light_ring]
+# 16-light NeoPixel ring on GPIO10 (pin 19), through the level shifter.
+# Teal while you sit, amber when you stand, red filling up as a lock gets close,
+# purple for a practice lock, green when it knows you, blue while paused, dark when away.
+enabled = false
+count = 16
+# 0 to 1. It runs from the Pi's 5 V, so keep it low.
+brightness = 0.15
+off_when_away = true
+
+[touch]
+# Touch pad on GPIO17 (pin 11). A tap says hello and shows today's summary; a hold pauses.
+enabled = false
+pin = 17
+hold_seconds = 1.5
+
+[speaker]
+# Speaker on the MAX98357A amplifier. Buddy plays its own chirps.
+enabled = false
+volume = 0.4

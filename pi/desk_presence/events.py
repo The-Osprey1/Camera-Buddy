@@ -52,7 +52,7 @@ SHOWN = {
     "would_unlock", "unlocked", "unlock_failed", "unlock_skipped", "not_recognized",
     "fake_face", "pin_received", "face_unlock_off", "lock_held",
     "would_block_unlock_phone", "unlock_blocked_phone",
-    "hand_tracking_off", "objects_off", "expressions_off",
+    "hand_tracking_off", "objects_off", "expressions_off", "body_part_off",
 }
 
 

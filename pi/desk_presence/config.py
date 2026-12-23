@@ -292,6 +292,80 @@ class ObjectSettings:
 
 
 @dataclass
+class MotorSettings:
+    # Version 3 body: pan and tilt servos (MG90S on GPIO12, SG90 on GPIO13, through
+    # setup/enable-v3-hardware.sh). Off until the body is built: today's Buddy has no motors.
+    enabled: bool = False
+    # Turn the head left and right so you stay in the middle of the picture. Off: it stays put.
+    follow: bool = True
+    # Also tilt to follow you up and down. Off by default: Buddy tells sitting from
+    # standing by how high your head is in the picture, so following that would hide it.
+    follow_tilt: bool = False
+    # The Pi's hardware PWM channels (pwm-2chan overlay): 0 is GPIO12, 1 is GPIO13.
+    pan_channel: int = 0
+    tilt_channel: int = 1
+    # Which /sys/class/pwm/pwmchipN to use; -1 finds the one with two channels.
+    pwm_chip: int = -1
+    # Servo pulse widths in microseconds for -90 and +90 degrees, and the middle.
+    min_pulse_us: int = 500
+    max_pulse_us: int = 2500
+    # Limits, in degrees from straight ahead (the body's model clears these).
+    pan_min: float = -80.0
+    pan_max: float = 80.0
+    tilt_min: float = -10.0
+    tilt_max: float = 35.0
+    # 1 or -1, if a servo turns the wrong way.
+    pan_direction: int = 1
+    tilt_direction: int = 1
+    # Where the head rests, and how long after you leave it goes back there.
+    pan_home: float = 0.0
+    tilt_home: float = 10.0
+    home_after_seconds: float = 20.0
+    # The camera's field of view, to turn an off-centre head into degrees.
+    camera_hfov_degrees: float = 66.0
+    camera_vfov_degrees: float = 52.0
+    # Don't move for a head this close to the middle (share of the picture).
+    deadband: float = 0.08
+    # Top speed, in degrees a second, so the head moves calmly.
+    max_speed: float = 60.0
+    # Let go of a servo this long after it stops (no buzzing, less power).
+    release_after_seconds: float = 0.6
+
+
+@dataclass
+class LightRingSettings:
+    # Version 3 body: a 16-light NeoPixel ring on GPIO10 (the SPI data pin), through a
+    # 74AHCT125 level shifter. Shows what Buddy is doing. Off until the body is built.
+    enabled: bool = False
+    device: str = "/dev/spidev0.0"
+    count: int = 16
+    # 0 to 1. The ring runs from the Pi's 5 V, so keep it low (0.15 is about 0.3 A at most).
+    brightness: float = 0.15
+    # Dark when nobody is there.
+    off_when_away: bool = True
+
+
+@dataclass
+class TouchSettings:
+    # Version 3 body: a touch pad (TTP223) on GPIO17. Off until the body is built.
+    enabled: bool = False
+    pin: int = 17
+    # A tap shows today's summary; holding this long pauses or resumes Buddy.
+    hold_seconds: float = 1.5
+
+
+@dataclass
+class SpeakerSettings:
+    # Version 3 body: a speaker on a MAX98357A amplifier (I2S, googlevoicehat-soundcard
+    # overlay). Buddy plays its own chirps. Off until the body is built.
+    enabled: bool = False
+    # ALSA device for aplay; "default" once the overlay is on.
+    device: str = "default"
+    # 0 to 1.
+    volume: float = 0.4
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -315,6 +389,10 @@ class Settings:
     games: GameSettings = field(default_factory=GameSettings)
     habits: HabitSettings = field(default_factory=HabitSettings)
     objects: ObjectSettings = field(default_factory=ObjectSettings)
+    motors: MotorSettings = field(default_factory=MotorSettings)
+    light_ring: LightRingSettings = field(default_factory=LightRingSettings)
+    touch: TouchSettings = field(default_factory=TouchSettings)
+    speaker: SpeakerSettings = field(default_factory=SpeakerSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -403,7 +481,33 @@ def load(path: str | Path | None) -> Settings:
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
     _check_ranges(settings)
+    _check_body(settings)
     return settings
+
+
+def _check_body(settings: Settings) -> None:
+    m = settings.motors
+    if m.pan_channel == m.tilt_channel or min(m.pan_channel, m.tilt_channel) < 0:
+        raise ValueError("motors.pan_channel and tilt_channel must be two different channels, 0 or more")
+    if not 300 <= m.min_pulse_us < m.max_pulse_us <= 3000:
+        raise ValueError("motors.min_pulse_us must be below max_pulse_us, both 300 to 3000")
+    if not -90 <= m.pan_min < m.pan_max <= 90 or not -90 <= m.tilt_min < m.tilt_max <= 90:
+        raise ValueError("motors limits must be between -90 and 90 degrees, min below max")
+    if not (m.pan_min <= m.pan_home <= m.pan_max and m.tilt_min <= m.tilt_home <= m.tilt_max):
+        raise ValueError("motors.pan_home and tilt_home must be within the limits")
+    if m.pan_direction not in (1, -1) or m.tilt_direction not in (1, -1):
+        raise ValueError("motors.pan_direction and tilt_direction must be 1 or -1")
+    if not (0 < m.camera_hfov_degrees < 180 and 0 < m.camera_vfov_degrees < 180):
+        raise ValueError("motors camera field of view must be between 0 and 180 degrees")
+    if not 0 <= m.deadband < 0.5 or m.max_speed <= 0 or m.home_after_seconds < 0 or m.release_after_seconds < 0:
+        raise ValueError("motors.deadband must be 0 to 0.5, max_speed more than 0, and times 0 or more")
+    r = settings.light_ring
+    if not 1 <= r.count <= 64 or not 0 <= r.brightness <= 1:
+        raise ValueError("light_ring.count must be 1 to 64 and brightness 0 to 1")
+    if not 0 <= settings.touch.pin <= 27 or settings.touch.hold_seconds <= 0:
+        raise ValueError("touch.pin must be a GPIO number 0 to 27, and hold_seconds more than 0")
+    if not 0 <= settings.speaker.volume <= 1:
+        raise ValueError("speaker.volume must be 0 to 1")
 
 
 def _check_ranges(settings: Settings) -> None:
