@@ -588,7 +588,8 @@ def test_app_practice_blink_liveness_logs_would_block_on_static_photo_and_ok_on_
     )
     t = _play_frames(app2, 0.0, 2.0, [person()])
     t = _play_frames(app2, t, 8.0, [])
-    # Sit down and blink naturally during the unlock window (before match completes at ~0.9 s).
+    # Sit down until SteadyState confirms SEATED, then blink naturally during the unlock window.
+    t = _play_frames(app2, t, 0.6, [person()])
     t = _trigger_blink(tracker2, app2, t, closed_seconds=0.2)
     _play_frames(app2, t, 3.0, [person()])
     names2 = [e["event"] for e in events_in(tmp_path / "real.jsonl")]
