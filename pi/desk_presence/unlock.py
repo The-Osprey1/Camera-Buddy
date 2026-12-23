@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -29,12 +30,50 @@ from .presence import Observation, State
 
 # The helper quiet for this long means the PC slept, restarted or was unplugged.
 FORGET_AFTER_SILENT_SECONDS = 60.0
+# How many faces that didn't sit on the body to describe in the log.
+FIT_NOTES = 5
 
 
 @dataclass
 class UnlockDecision:
     action: str  # "unlock", "would_unlock", "not_recognized" or "fake_face"
     details: dict = field(default_factory=dict)
+
+
+def _skip_reason(check: FaceCheck) -> str:
+    """Why a look couldn't be used, in a word or two for the log."""
+    if not check.found:
+        return "no_face"
+    if not check.fits_body:
+        return "off_body:" + check.fit_reason if check.fit_reason else "off_body"
+    if check.too_dark:
+        return "too_dark"
+    if not check.facing_screen:
+        return check.facing_reason or "not_facing"
+    return "other"
+
+
+def _fit_note(check: FaceCheck) -> dict:
+    """How a face that didn't sit on the body measured. Numbers only."""
+    note = {"why": check.fit_reason or "off_body"}
+    for name, value in (("to_shoulders", check.shoulder_ratio), ("to_usual", check.usual_ratio), ("width", check.width)):
+        if value is not None:
+            note[name] = round(float(value), 2)
+    return note
+
+
+def _fake_note(check: FaceCheck) -> dict:
+    """What a fake-looking look measured. Numbers only."""
+    note = {"score": round(check.real_score, 1), "reason": check.spoof_reason}
+    for name, value, digits in (
+        ("turned", check.yaw_ratio, 2), ("width", check.width, 2),
+        ("light", check.brightness, 0), ("sharp", check.sharpness, 0),
+    ):
+        if value is not None:
+            note[name] = round(float(value), digits)
+    if check.real_parts:
+        note["parts"] = check.real_parts
+    return note
 
 
 class UnlockPolicy:
@@ -56,6 +95,9 @@ class UnlockPolicy:
         self.streak: list[float] = []
         self.fakes = 0
         self.looks = 0
+        self.fake_notes: list[dict] = []  # why each fake-looking look was refused
+        self.skipped: Counter[str] = Counter()  # why other looks couldn't be used
+        self.fit_notes: list[dict] = []  # the last few faces that didn't sit on the body
         self.best: float | None = None
 
     def note_lock(self, now: float) -> None:
@@ -140,6 +182,7 @@ class UnlockPolicy:
             if check.similarity >= self.s.match_threshold:
                 if check.real_score is not None and check.real_score < self.s.real_face_threshold:
                     self.fakes += 1
+                    self.fake_notes.append(_fake_note(check))
                     self.streak = []
                     if self.fakes >= self.s.fake_frames:
                         self.given_up = True
@@ -151,6 +194,10 @@ class UnlockPolicy:
                     self.streak.append(now)
             else:
                 self.streak = []
+        elif check is not None:
+            self.skipped[_skip_reason(check)] += 1
+            if check.found and not check.fits_body:
+                self.fit_notes = (self.fit_notes + [_fit_note(check)])[-FIT_NOTES:]
 
         if len(self.streak) >= self.s.match_frames and self.streak[-1] - self.streak[0] >= self.s.match_seconds:
             out.append(UnlockDecision("unlock" if self.live else "would_unlock", self._details(now, check)))
@@ -171,6 +218,11 @@ class UnlockPolicy:
             d["real_face_score"] = round(check.real_score, 2)
         if self.fakes:
             d["fake_looks"] = self.fakes
+            d["fake_notes"] = self.fake_notes[-self.s.fake_frames:]
+        if self.skipped:
+            d["skipped"] = dict(self.skipped)
+        if self.fit_notes:
+            d["off_body_notes"] = list(self.fit_notes)
         return d
 
     def unlock_failed(self) -> None:

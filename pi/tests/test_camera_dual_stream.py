@@ -411,6 +411,8 @@ def test_pose_camera_dual_stream_falls_back_cleanly(monkeypatch, caplog, fail_wh
 class ShapeAwareFaceEngine:
     """Fake face engine that records the exact image shapes it receives."""
 
+    supports_crop = False
+
     def __init__(self):
         self.seen_shapes = []
         self.bright = 120.0
@@ -458,23 +460,31 @@ def test_app_prefers_highres_image_only_during_face_unlock(tmp_path):
 
     # Return seated -> wants_highres flips True after return confirmation!
     saw_highres_request = False
+    highres_shapes = []
     for _ in range(30):
+        requested_highres = app.wants_highres
         f = Frame(
             t,
             [person()],
             100.0,
             IMAGE if app.wants_images else None,
-            highres_image=highres if app.wants_highres else None,
+            highres_image=highres if requested_highres else None,
         )
-        if app.wants_highres:
+        if requested_highres:
             saw_highres_request = True
+        before = len(engine.seen_shapes)
         app.handle(f)
+        if requested_highres:
+            highres_shapes.extend(engine.seen_shapes[before:])
         t = round(t + 0.2, 3)
 
     assert saw_highres_request
     assert protocol.WOULD_UNLOCK in helper.sent
-    assert engine.seen_shapes
-    assert all(shape == (1520, 2028) for shape in engine.seen_shapes)
+    assert highres_shapes
+    assert all(shape == (1520, 2028) for shape in highres_shapes)
+    # Only the single transition frame before wants_highres flips True may fall back to lores.
+    assert len(engine.seen_shapes) - len(highres_shapes) <= 1
+    assert all(shape in ((480, 640), (1520, 2028)) for shape in engine.seen_shapes)
     # Once unlocked, highres is no longer requested!
     assert app.wants_highres is False
 

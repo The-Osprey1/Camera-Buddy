@@ -12,7 +12,9 @@ connected to a USB port on the PC.
 - If the Pi now runs from its own wall power supply, the PC can't see it at
   all. That's fine only with a USB-C power and data splitter: wall power into
   the splitter's power end, the splitter's data end to the PC, and the
-  splitter's single plug into the Pi.
+  splitter's single plug into the Pi. (See
+  [usb-c-power-data-splitter.md](usb-c-power-data-splitter.md) for vetted
+  splitters, dimensions, and low-profile options.)
 - Use the cable that worked before. Many USB-C cables only carry power: the Pi
   lights up but the PC sees nothing.
 - Try a USB port on the back of the PC, not a hub or a front-panel port.

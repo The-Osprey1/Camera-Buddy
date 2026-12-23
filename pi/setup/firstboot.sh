@@ -21,6 +21,22 @@ fail() {
 }
 
 say "Desk presence setup starting"
+ARCH="$(uname -m 2>/dev/null || echo unknown)"
+OS_NAME="unknown"
+if [ -r /etc/os-release ]; then
+    OS_NAME="$(awk -F= '/^PRETTY_NAME=/{sub(/^PRETTY_NAME=/,""); gsub(/^"|"$/,""); print; exit}' /etc/os-release 2>/dev/null || true)"
+    [ -n "$OS_NAME" ] || OS_NAME="unknown"
+fi
+FREE_MB=""
+if command -v df >/dev/null 2>&1; then
+    FREE_MB="$(df -Pm / 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$FREE_MB" in
+        ''|*[!0-9]*) FREE_MB="" ;;
+    esac
+fi
+FREE_LABEL="unknown"
+[ -n "$FREE_MB" ] && FREE_LABEL="${FREE_MB} MB"
+say "System: arch=${ARCH}, os=${OS_NAME}, free_root=${FREE_LABEL}"
 if [ -f "$DONE" ]; then
     say "Already set up on an earlier start, nothing to do."
     exit 0
@@ -39,6 +55,14 @@ for _ in $(seq "$NET_TRIES"); do
 done
 getent hosts archive.raspberrypi.com >/dev/null ||
     fail "no internet after 20 minutes. Check the Wi-Fi name and password, or plug in a network cable."
+
+MIN_FREE_MB="${DESK_MIN_FREE_MB:-1024}"
+case "$MIN_FREE_MB" in
+    ''|*[!0-9]*) MIN_FREE_MB=1024 ;;
+esac
+if [ -n "$FREE_MB" ] && [ "$FREE_MB" -lt "$MIN_FREE_MB" ]; then
+    fail "not enough free disk space on / (${FREE_MB} MB free, need at least ${MIN_FREE_MB} MB)"
+fi
 
 # The desktop's own update checker can be using the package tools at the same
 # time, so wait for it instead of failing.
