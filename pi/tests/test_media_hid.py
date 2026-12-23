@@ -652,6 +652,7 @@ def test_gesture_play_pause_prefers_native_hid_and_falls_back_to_helper(tmp_path
     media_dev = tmp_path / "hidg1"
     media_dev.write_bytes(b"")
     s = config.Settings(practice_mode=False, event_log=str(tmp_path / "g1.jsonl"))
+    s.gestures.phone = True
     s.media.device = str(media_dev)
     s.media.practice_mode = False
     s.media.use_for_gestures = True
@@ -669,6 +670,7 @@ def test_gesture_play_pause_prefers_native_hid_and_falls_back_to_helper(tmp_path
 
     # 2. Missing /dev/hidg1 -> automatically falls back to helper.send("MEDIA PLAY_PAUSE").
     s2 = config.Settings(practice_mode=False, event_log=str(tmp_path / "g2.jsonl"))
+    s2.gestures.phone = True
     s2.media.device = str(tmp_path / "no-hidg1")
     s2.media.practice_mode = False
     s2.media.use_for_gestures = True
@@ -683,6 +685,7 @@ def test_gesture_play_pause_prefers_native_hid_and_falls_back_to_helper(tmp_path
 
     # 3. OSError during native write -> logs failure and automatically falls back to helper.
     s3 = config.Settings(practice_mode=False, event_log=str(tmp_path / "g3.jsonl"))
+    s3.gestures.phone = True
     s3.media.device = str(media_dev)
     s3.media.practice_mode = False
     s3.media.use_for_gestures = True
