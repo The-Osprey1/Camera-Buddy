@@ -430,3 +430,20 @@ def test_async_face_check_result_discarded_after_pause(tmp_path):
     f2.image = IMAGE
     app.handle(f2)
     assert app.unlock.streak == []
+
+
+def test_giving_up_says_why_faces_didnt_sit_on_the_body():
+    off = FaceCheck(found=True, fits_body=False, fit_reason="big_for_shoulders", shoulder_ratio=1.12,
+                    usual_ratio=1.04, width=0.15)
+    p = practice()
+    decisions = []
+    for i in range(200):
+        obs = Observation(10.0 + i * 0.2, SEATED, False)
+        decisions += p.step(obs, off, None, paused=False)
+    (gave_up,) = decisions
+    assert gave_up.action == "not_recognized"
+    assert gave_up.details["skipped"] == {"off_body:big_for_shoulders": 151}
+    assert gave_up.details["off_body_notes"][-1] == {
+        "why": "big_for_shoulders", "to_shoulders": 1.12, "to_usual": 1.04, "width": 0.15,
+    }
+    assert len(gave_up.details["off_body_notes"]) == 5

@@ -11,10 +11,11 @@ what went wrong. Pictures stay in memory and are dropped as soon as they're read
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 
-from desk_presence.hands import SIGNS, Hand, encode_hands, read_frame
+from desk_presence.hands import SIGNS, Hand, count_fingers, encode_hands, read_frame
 
 # The recognizer's own thresholds: how sure it must be that there's a hand, that it's
 # still the same hand in the next picture, and of the sign.
@@ -23,22 +24,46 @@ MIN_TRACK = 0.5
 MIN_SIGN = 0.5
 
 
+def _clamp01(value: float) -> float:
+    if not math.isfinite(value):
+        return 0.0
+    return 0.0 if value < 0.0 else 1.0 if value > 1.0 else value
+
+
 def hands_from(result) -> list[Hand]:
     out = []
+    gestures_list = getattr(result, "gestures", None) or []
+    handedness_list = getattr(result, "handedness", None) or []
     for i, points in enumerate(result.hand_landmarks):
+        if len(points) < 10:
+            continue
+        if any(not (math.isfinite(float(p.x)) and math.isfinite(float(p.y))) for p in points):
+            continue
         wrist, knuckle = points[0], points[9]
-        xs = [p.x for p in points]
-        ys = [p.y for p in points]
+        xs = [_clamp01(float(p.x)) for p in points]
+        ys = [_clamp01(float(p.y)) for p in points]
         sign, score = None, 0.0
-        if i < len(result.gestures) and result.gestures[i]:
-            best = result.gestures[i][0]
+        if i < len(gestures_list) and gestures_list[i]:
+            best = gestures_list[i][0]
             sign = SIGNS.get(best.category_name)
-            score = float(best.score) if sign else 0.0
+            raw_score = float(best.score) if sign else 0.0
+            score = _clamp01(raw_score) if sign else 0.0
+        handedness = None
+        if i < len(handedness_list) and handedness_list[i]:
+            raw_side = getattr(handedness_list[i][0], "category_name", "")
+            if isinstance(raw_side, str) and raw_side.lower() in ("left", "right"):
+                handedness = raw_side.lower()
+        fingers = count_fingers(points, handedness=handedness)
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
         out.append(Hand(
-            x=(min(xs) + max(xs)) / 2, y=(min(ys) + max(ys)) / 2,
-            wrist_x=wrist.x, wrist_y=wrist.y,
+            x=(x0 + x1) / 2, y=(y0 + y1) / 2,
+            wrist_x=_clamp01(float(wrist.x)), wrist_y=_clamp01(float(wrist.y)),
             size=((knuckle.x - wrist.x) ** 2 + (knuckle.y - wrist.y) ** 2) ** 0.5,
             sign=sign, score=score,
+            fingers=fingers,
+            box=(x0, y0, x1, y1),
+            handedness=handedness,
         ))
     return out
 
@@ -83,7 +108,7 @@ def main(argv: list[str]) -> int:
             image, millis = got
             millis = max(millis, last + 1)
             last = millis
-            rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image  # BGR to RGB
+            rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image[:, :, None].repeat(3, axis=2)  # BGR to RGB
             try:
                 result = recognizer.recognize_for_video(
                     mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)

@@ -1,0 +1,4 @@
+# Grant the gpio group write access to hardware PWM sysfs controls for Camera Buddy V3.
+# Installed only by setup/enable-v3-hardware.sh; base V1/V2 installs do not load this rule.
+# On export, Linux emits a uevent on either pwmchipN (change) or pwmN (add) depending on kernel.
+SUBSYSTEM=="pwm*", ACTION=="add|change", PROGRAM="/bin/sh -c 'p=\"/sys%p\"; [ -d \"$p\" ] || exit 0; chgrp gpio \"$p\" 2>/dev/null || true; case \"$p\" in */pwm[0-9]*) chmod 0770 \"$p\" 2>/dev/null || true ;; *) chmod g+x \"$p\" 2>/dev/null || true ;; esac; for f in export unexport period duty_cycle enable; do [ -e \"$p/$f\" ] && chgrp gpio \"$p/$f\" 2>/dev/null && chmod 0660 \"$p/$f\" 2>/dev/null || true; done; for d in \"$p\"/pwm[0-9]*; do [ -d \"$d\" ] || continue; chgrp gpio \"$d\" 2>/dev/null && chmod 0770 \"$d\" 2>/dev/null || true; for f in period duty_cycle enable; do [ -e \"$d/$f\" ] && chgrp gpio \"$d/$f\" 2>/dev/null && chmod 0660 \"$d/$f\" 2>/dev/null || true; done; done; exit 0'"

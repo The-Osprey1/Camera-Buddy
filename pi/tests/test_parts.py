@@ -136,9 +136,9 @@ def test_camera_reports_reach_the_helper_while_it_listens(tmp_path):
     app.handle(frame(1.0, [person()]))
     for i in range(3, 14):
         app.handle(frame(i * 0.5))
-    app.handle(frame(62.0))  # still nobody, a minute on: said again
+    app.handle(frame(63.0))  # still nobody, a minute on: said again
     helper.pc_locked = None
-    app.handle(frame(63.0))
+    app.handle(frame(63.5))
     helper.pc_locked = False
     app.handle(frame(64.0))  # the helper is back: said straight away
     assert helper.sent == [
@@ -311,3 +311,251 @@ def test_toggle_pause_and_display_publish_are_serialized(tmp_path):
     for t in threads:
         t.join()
     assert max_active == 1
+
+
+@pytest.mark.parametrize("snippet", [
+    "pause_seconds = -1\n",
+    "pause_button_pin = -1\n",
+    "[presence]\naway_seconds = 0\n",
+    "[presence]\naway_seconds = nan\n",
+    "[presence]\naway_seconds = inf\n",
+    "[presence]\ndim_seconds = 5.0\n",
+    "[presence]\ndim_seconds = 6.0\n",
+    "[presence]\ndim_seconds = -0.1\n",
+    "[presence]\nmin_keypoint_score = 1.1\n",
+    "[presence]\nmin_upper_body_points = 0\n",
+    "[presence]\nmin_upper_body_points = 8\n",
+    "[presence]\nstand_rise = 0.0\n",
+    "[presence]\nstand_rise = 1.0\n",
+    "[presence]\nmin_lux = -1.0\n",
+    "[presence]\ntyping_grace_seconds = -1.0\n",
+    "[second_person]\nmin_size_ratio = 0.0\n",
+    "[second_person]\nseconds = -1.0\n",
+    "[unlock]\nmatch_threshold = 0.0\n",
+    "[unlock]\nmatch_threshold = 1.2\n",
+    "[unlock]\nmatch_frames = 0\n",
+    "[unlock]\ngive_up_seconds = 0.0\n",
+    "[unlock]\nmax_hours = 0.0\n",
+    "[unlock]\nfake_frames = 0\n",
+    "[unlock]\nreal_face_threshold = nan\n",
+    "[gestures]\nhold_seconds = 0.0\n",
+    "[gestures]\nlock_hold_seconds = 0.0\n",
+    "[gestures]\npalm_hold_seconds = -1.0\n",
+    "[gestures]\ncooldown_seconds = -0.1\n",
+    "[gestures]\ngrace_seconds = -0.1\n",
+    "[gestures]\nmin_arm_score = 1.5\n",
+    "[gestures]\nmin_sign_score = -0.1\n",
+    "[gestures]\nhand_fps = inf\n",
+])
+def test_config_rejects_out_of_range_and_nonfinite_values(tmp_path, snippet):
+    f = tmp_path / "bad.toml"
+    f.write_text(snippet)
+    with pytest.raises(ValueError):
+        config.load(f)
+
+
+def test_config_accepts_valid_boundary_values(tmp_path):
+    f = tmp_path / "ok.toml"
+    f.write_text(
+        "[presence]\ndim_seconds = 0\nmin_lux = 0\nmin_upper_body_points = 7\n"
+        "[unlock]\nreal_face_threshold = -0.5\n"
+    )
+    s = config.load(f)
+    assert s.presence.dim_seconds == 0.0 and s.presence.min_lux == 0.0
+    assert s.presence.min_upper_body_points == 7 and s.unlock.real_face_threshold == -0.5
+
+
+def test_setup_turns_on_fast_i2c_for_the_oled():
+    from pathlib import Path
+
+    install = (Path(__file__).resolve().parents[1] / "setup" / "install.sh").read_text()
+    assert "dtparam=i2c_arm_baudrate=400000" in install
+
+
+def test_setup_installs_config_example_atomically():
+    from pathlib import Path
+
+    install = (Path(__file__).resolve().parents[1] / "setup" / "install.sh").read_text()
+    assert "config.example.toml.new" in install
+    assert "chmod 644 /opt/desk-presence/config.example.toml.new" in install
+    assert "mv /opt/desk-presence/config.example.toml.new /opt/desk-presence/config.example.toml" in install
+
+
+def test_event_log_shown_includes_new_timeline_events(tmp_path):
+    from desk_presence.events import SHOWN
+
+    expected = {
+        "lock_failed", "would_block_unlock_phone", "unlock_blocked_phone",
+        "hand_tracking_off", "objects_off", "expressions_off",
+    }
+    assert expected <= SHOWN
+    log_path = tmp_path / "events.jsonl"
+    log = EventLog(str(log_path))
+    for name in sorted(expected):
+        log.write(name, detail=name)
+    text = summarize(str(log_path))
+    for name in expected:
+        assert name in text
+
+
+def test_event_log_concurrent_writes_with_rotation(tmp_path):
+    import threading
+
+    log_path = tmp_path / "events.jsonl"
+    log = EventLog(str(log_path), max_bytes=300, backup_count=2)
+    errors = []
+
+    def writer(tid: int):
+        try:
+            for i in range(40):
+                log.write("would_lock", tid=tid, step=i)
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=writer, args=(tid,)) for tid in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    for candidate in (log_path, log_path.with_name("events.jsonl.1"), log_path.with_name("events.jsonl.2")):
+        if candidate.exists():
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                parsed = json.loads(line)
+                assert parsed["event"] == "would_lock"
+
+
+def test_run_shuts_down_executor_and_sends_sd_notify(tmp_path, monkeypatch):
+    from desk_presence import linux_runtime
+
+    notes = []
+    monkeypatch.setattr(linux_runtime, "sd_notify", lambda msg: notes.append(msg) or True)
+
+    class StubExecutor:
+        def __init__(self):
+            self.shutdown_args = None
+
+        def shutdown(self, wait=True, cancel_futures=False):
+            self.shutdown_args = (wait, cancel_futures)
+
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(settings, PracticeKeyboard(), FakeHelper(), EventLog(settings.event_log))
+    stub = StubExecutor()
+    app._executor = stub
+    app.run([frame(0.0, [person()]), frame(5.0, [person()]), frame(16.0, [person()])])
+    assert stub.shutdown_args == (False, True)
+    assert notes[0] == "READY=1"
+    assert notes.count("WATCHDOG=1") == 2
+
+
+def test_handle_gesture_skips_hands_show_during_face_unlock(tmp_path):
+    import numpy as np
+
+    from desk_presence.config import GestureSettings, UnlockSettings
+    from desk_presence.faces import Faceprint
+    from fake_faces import IMAGE, YOU, FakeEngine
+
+    class FakeHands:
+        def __init__(self):
+            self.shown = 0
+            self.starts = 0
+            self.running = False
+            self.why_not = ""
+
+        def show(self, _image, person=None):
+            self.shown += 1
+
+        def hands(self):
+            return []
+
+    settings = config.Settings(
+        event_log=str(tmp_path / "events.jsonl"),
+        gestures=GestureSettings(motion_wave=False),
+        unlock=UnlockSettings(mode="practice"),
+    )
+    helper = FakeHelper()
+    helper.status = protocol.LOCK_SCREEN
+    hands = FakeHands()
+    fp = Faceprint(np.stack([YOU]), np.array([0.12], dtype=np.float32))
+    app = DeskPresence(
+        settings, PracticeKeyboard(), helper, EventLog(settings.event_log),
+        face_engine=FakeEngine(), faceprint=fp, hands=hands,
+    )
+    # Establish SEATED first (not yet locked -> hands.show runs).
+    for t in (0.0, 0.6):
+        f = frame(t, [person()])
+        f.image = IMAGE
+        app.handle(f)
+    assert hands.shown == 2
+
+    # Arm face unlock: while unlock.wants_faces is True, hands.show must be skipped.
+    app.unlock.note_lock(1.0)
+    shown_before = hands.shown
+    f = frame(1.2, [person()])
+    f.image = IMAGE
+    app.handle(f)
+    assert hands.shown == shown_before
+
+    # Pause: hands.show runs again (no face unlock active).
+    app.toggle_pause()
+    f = frame(1.4, [person()])
+    f.image = IMAGE
+    app.handle(f)
+    assert hands.shown == shown_before + 1
+
+
+def test_receive_pin_and_toggle_pause_are_thread_safe(tmp_path):
+    import threading
+
+    class RecordingDisplay:
+        def publish(self, _snapshot):
+            pass
+
+    settings = config.Settings(
+        event_log=str(tmp_path / "events.jsonl"),
+        practice_mode=False,
+        unlock=config.UnlockSettings(mode="on"),
+    )
+    helper = FakeHelper()
+    helper.status = protocol.UNLOCKED
+    app = DeskPresence(
+        settings, PracticeKeyboard(), helper, EventLog(settings.event_log),
+        clock=lambda: 0.0, face_engine=object(), faceprint=object(), display=RecordingDisplay(),
+    )
+    app.handle(frame(0.0, [person()]))
+    errors = []
+
+    def pin_worker():
+        try:
+            for _ in range(10):
+                app.receive_pin("2468")
+        except Exception as e:
+            errors.append(e)
+
+    def pause_worker():
+        try:
+            for _ in range(20):
+                app.toggle_pause()
+        except Exception as e:
+            errors.append(e)
+
+    def cam_worker():
+        try:
+            for i in range(1, 21):
+                app.handle(frame(i * 0.1, [person()]))
+        except Exception as e:
+            errors.append(e)
+
+    threads = [
+        threading.Thread(target=pin_worker),
+        threading.Thread(target=pause_worker),
+        threading.Thread(target=cam_worker),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+        assert not t.is_alive()
+    assert errors == []
+    assert app.unlock.pin == "2468"
+    assert helper.sent.count(protocol.PIN_OK) == 1

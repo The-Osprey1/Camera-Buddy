@@ -18,6 +18,7 @@ Gestures:
   at you), a hand moving back and forth beside your head counts too (motion.py).
 - hands_up: both hands above your head, held for a second. Pauses or resumes.
 - phone: a hand at your ear, held for a second (as when you take a call). Play/pause.
+  Off by default: resting your head on your hand looks the same.
 - lock: one hand raised straight up and kept still for two seconds. Locks the PC now.
 
 With hand tracking (hands.py, on the Pi's processor) the hands themselves are seen,
