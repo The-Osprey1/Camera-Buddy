@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|cards-test|macro-test|objects-test|wellness-test|ble-test|check|oled-test|face|log|health|habits`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|webcam-test|cards-test|macro-test|objects-test|wellness-test|ble-test|check|oled-test|face|log|health|habits`."""
 
 from __future__ import annotations
 
@@ -64,6 +64,11 @@ def main() -> None:
     sub.add_parser("objects-test", help="print the desk objects, latency and FPS the Pi sees, press nothing")
     sub.add_parser("wellness-test", help="print blink rate, 20-20-20 timer, yawns and drowsiness live, press nothing")
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
+    wt = sub.add_parser("webcam-test", help="dry-run AI auto-framing crop math without opening /dev/video*")
+    wt.add_argument(
+        "--camera", action="store_true",
+        help="read live poses from the Pi camera in dry-run mode (still opens no /dev/video*)",
+    )
     cards_p = sub.add_parser("cards-test", help="scan desk action cards live (or from an image file), press nothing")
     cards_p.add_argument("--image", help="optional path to a PNG/JPG card image to test offline without a camera")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
@@ -125,6 +130,10 @@ def main() -> None:
 
         raise SystemExit(oled_test(settings.display))
 
+    if args.command == "webcam-test" and not args.camera:
+        from .webcam import webcam_test
+
+        raise SystemExit(webcam_test(settings.webcam))
     if args.command == "cards-test" and args.image:
         raise SystemExit(cards_test_image(args.image))
     if args.command == "ble-test":
@@ -194,6 +203,9 @@ def run_camera(settings, command, display) -> None:
     camera = PoseCamera(settings.camera_model, **cam_kwargs)
     if command == "hands-test":
         hands_test(settings, camera)
+        return
+    if command == "webcam-test":
+        webcam_camera_test(settings, camera, display)
         return
     if command == "cards-test":
         cards_test(settings, camera, display)
@@ -548,6 +560,38 @@ def wellness_test(settings, camera) -> None:
         tracker.stop()
 
 
+def webcam_camera_test(settings, camera, display) -> None:
+    """Live camera dry-run of Center-Stage framing (opens no /dev/video*, saves no frames)."""
+    from dataclasses import replace
+
+    from .display import observed
+    from .presence import PresenceTracker, State
+    from .webcam import WebcamController, format_webcam_status
+
+    tracker = PresenceTracker(settings.presence, settings.second_person)
+    dry = replace(settings.webcam, enabled=True, practice_mode=True)
+    controller = WebcamController(
+        dry, global_practice_mode=True, min_keypoint_score=settings.presence.min_keypoint_score,
+    )
+    print("Webcam dry-run with live poses (no /dev/video* opened, no frames saved). Ctrl+C stops.")
+    last = 0.0
+    try:
+        for frame in camera.frames():
+            obs = tracker.update(frame)
+            bodies = tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+            step = controller.step(frame, obs, bodies, paused=False)
+            display.publish(observed(
+                frame, obs, tracker, practice=settings.practice_mode,
+                instruction="WEBCAM DRY RUN", face="FACE NOT CHECKED",
+                webcam_live=False,
+            ))
+            if frame.time - last >= 0.5:
+                last = frame.time
+                print(f"{time.strftime('%H:%M:%S')}  {format_webcam_status(step, len(bodies))}")
+    finally:
+        controller.close()
+
+
 def format_card_status(scanner, now: float, triggered=None) -> str:
     """One compact diagnostic line for `cards-test` (no images or secrets)."""
     seen = scanner.last_detection
@@ -617,7 +661,6 @@ def cards_test(settings, camera, display) -> None:
         if triggered is not None or frame.time - last_print >= 1.0:
             last_print = frame.time
             print(format_card_status(scanner, frame.time, triggered))
-
 
 if __name__ == "__main__":
     main()

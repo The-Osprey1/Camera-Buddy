@@ -179,6 +179,38 @@ palm = true
 point = true
 victory = true
 
+[webcam]
+# Opt-in AI auto-framing ("Center Stage") USB webcam mode.
+# Enable the USB webcam profile on the Pi first with:
+#   sudo /opt/desk-presence/setup/usb-gadget-webcam.sh enable
+# Off and in practice mode by default. Practice mode computes smooth framing crops
+# and logs `would_stream_webcam` without opening /dev/video* or sending any pixels.
+# Live streaming requires enabled = true, practice_mode = false here AND top-level
+# practice_mode = false above. Whenever live video is transmitting, the OLED always
+# shows an unmistakable `ON AIR` indicator. No frames are ever saved to disk.
+enabled = false
+practice_mode = true
+device = "/dev/video2"
+width = 1280
+height = 720
+fps = 30
+# Digital zoom limits (1.0 = widest 16:9 crop, 2.2 = tighter solo framing).
+min_zoom = 1.0
+max_zoom = 2.2
+# Extra room kept above the top of your head (share of output height, 0.0 to 0.45).
+headroom = 0.25
+# Ignore tiny fidgets smaller than this so the picture stays steady.
+deadband = 0.04
+# Smoothing factor per frame (lower is calmer, higher follows faster).
+smoothing = 0.15
+# Speed limits for panning (frame share/sec) and zooming (x/sec).
+max_pan_speed = 0.6
+max_zoom_speed = 0.8
+# Replace live video with an offline privacy slate (zero camera pixels sent) when
+# you step away or pause Camera Buddy. Too-dark frames always show a privacy slate.
+blank_when_away = true
+blank_when_paused = true
+
 [cards]
 # Offline printable desk action cards (generate a sheet with `python docs/make_desk_cards.py`).
 # Hold up a card for ~2 seconds while seated or standing to pause, resume, or start a

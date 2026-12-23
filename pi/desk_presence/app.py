@@ -68,6 +68,7 @@ class DeskPresence:
         async_faces: bool = False,
         display=None,
         hands=None,
+        webcam=None,
         card_scanner=None,
         ble=None,
         habits: HabitTracker | None = None,
@@ -115,6 +116,7 @@ class DeskPresence:
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
+        self.webcam = webcam  # a webcam.WebcamController, or None when webcam mode is off
         blocked_signs = frozenset(
             sign for sign in ("thumbs_up", "palm", "point", "victory")
             if settings.gestures.enabled and getattr(settings.gestures, sign, False)
@@ -169,6 +171,10 @@ class DeskPresence:
         obs = self.last_obs
         if obs is None:
             return False
+        if self.webcam is not None:
+            paused = self.pause.until is not None and obs.time < self.pause.until
+            if self.webcam.wants_images(obs, paused):
+                return True
         g = self.settings.gestures
         want_hand_frames = (g.enabled and (g.motion_wave or self.hands is not None)) or (
             self.settings.air_macros.enabled and self.hands is not None
@@ -381,6 +387,7 @@ class DeskPresence:
         self.handle_gesture(frame, obs, paused, pc_locked)
         self.handle_cards(frame, obs)
         paused = self.pause.is_paused(frame.time)
+        self.handle_webcam(frame, obs, paused)
         self._note_ble()
         self.handle_lighting(frame, obs)
         blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked)
@@ -545,6 +552,13 @@ class DeskPresence:
             self.policy.armed = False  # you asked for this lock: no second one when you leave
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def handle_webcam(self, frame: Frame, obs: Observation, paused: bool) -> None:
+        """Opt-in Center-Stage USB webcam framing, practice logging, and privacy slates."""
+        if self.webcam is None:
+            return
+        bodies = self.tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+        self.webcam.step(frame, obs, bodies, paused, self.events)
 
     def _default_live_macro(self, action: str) -> str | None:
         """Built-in safe live fallback when no custom macro_handler handles the action."""
@@ -1262,6 +1276,7 @@ class DeskPresence:
             face_result=face_result, face_until=face_until,
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
+            webcam_live=bool(self.webcam is not None and self.webcam.is_live),
             on_call=focus_status.on_call,
             focus_label=focus_status.label,
             focus_progress=focus_status.progress,
@@ -1291,6 +1306,8 @@ class DeskPresence:
             for frame in frames:
                 self.handle(frame)
         finally:
+            if self.webcam is not None:
+                self.webcam.close()
             if self._executor is not None:
                 self._executor.shutdown(wait=False, cancel_futures=True)
             if self.hands is not None:
@@ -1354,7 +1371,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_focus_stop=lambda: holder["app"].stop_focus(),
         call_timeout=settings.focus.call_timeout_seconds,
     )
-    from . import ble_presence, expressions, hands, objects
+    from . import ble_presence, expressions, hands, objects, webcam
 
     habits = None
     if settings.habits.enabled:
@@ -1363,6 +1380,11 @@ def build(settings: Settings, display=None) -> DeskPresence:
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
         display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
+        webcam=webcam.build(
+            settings.webcam,
+            global_practice_mode=settings.practice_mode,
+            min_keypoint_score=settings.presence.min_keypoint_score,
+        ),
         ble=ble_presence.build(settings.ble),
         habits=habits, objects=objects.build(settings.objects),
         expressions=expressions.build(settings.expressions, settings.gestures.hand_python),

@@ -51,6 +51,8 @@ class Snapshot:
     hold: float = 0.0
     # True once the first swing of a wave is seen, for early eye feedback.
     wave_hint: bool = False
+    # True whenever opt-in USB webcam mode is actively transmitting live video.
+    webcam_live: bool = False
     # Meeting guard and Pomodoro focus status (numbers and short labels only).
     on_call: bool = False
     focus_label: str = ""
@@ -87,7 +89,7 @@ def lines(snapshot: Snapshot, now: float) -> tuple[str, ...]:
     """Full text status, before compact labels and visual grouping are applied."""
     s = snapshot
     pc = {"UNLOCKED": "OPEN", "LOCKED": "LOCKED", "LOCK_SCREEN": "LOCKED"}.get(s.pc_status, "?")
-    header = f"{'PRACTICE' if s.practice else 'LIVE'} PC:{pc}"
+    header = f"{'ON AIR' if s.webcam_live else ('PRACTICE' if s.practice else 'LIVE')} PC:{pc}"
     if s.phase == "camera_error":
         return header, "CAM ERROR", "CAMERA FAILED", "CHECK LOG AND CABLE", "", ""
     if s.phase == "starting":
@@ -175,6 +177,7 @@ class Layout:
     detail: str = ""
     emphasis: bool = False
     progress: tuple[int, int] | None = None
+    on_air: bool = False
 
 
 _FACE_LABELS = {
@@ -205,17 +208,19 @@ def layout(snapshot: Snapshot, now: float) -> Layout:
     """Pure display view: shorten labels without losing their diagnostic meaning."""
     s = snapshot
     _, title, _, _, action, face = lines(s, now)
-    mode = "PRACTICE" if s.practice else "LIVE"
+    mode = "ON AIR" if s.webcam_live else ("PRACTICE" if s.practice else "LIVE")
     pc = {"UNLOCKED": "PC:OPEN", "LOCKED": "PC:LOCKED", "LOCK_SCREEN": "PC:LOCKED"}.get(s.pc_status, "PC:?")
     if s.phase == "test":
-        return Layout("OLED TEST", "128X64", "SSD1306", "DISPLAY CHECK",
-                      "CHECK ALL FOUR EDGES", detail="0123456789 0X3C/0X3D")
+        return Layout("ON AIR" if s.webcam_live else "OLED TEST", "128X64", "SSD1306", "DISPLAY CHECK",
+                      "CHECK ALL FOUR EDGES", detail="0123456789 0X3C/0X3D", on_air=s.webcam_live)
     if s.phase == "starting":
-        return Layout(mode, pc, title, "LOADING CAMERA", "ALLOW UP TO 150S")
+        return Layout(mode, pc, title, "LOADING CAMERA", "ALLOW UP TO 150S", on_air=s.webcam_live)
     if s.phase == "camera_error":
-        return Layout(mode, "PC:?", title, "CHECK CAMERA CABLE", "SEE SERVICE LOG", emphasis=True)
+        return Layout(mode, "PC:?", title, "CHECK CAMERA CABLE", "SEE SERVICE LOG",
+                      emphasis=True, on_air=s.webcam_live)
     if s.frame_time is None or now - s.frame_time >= STALE_SECONDS:
-        return Layout(mode, "PC:?", title, "NO RECENT RESULTS", "CHECK CAMERA AND LOG", emphasis=True)
+        return Layout(mode, "PC:?", title, "NO RECENT RESULTS", "CHECK CAMERA AND LOG",
+                      emphasis=True, on_air=s.webcam_live)
 
     if action == "WATCHING":
         action = {
@@ -261,7 +266,7 @@ def layout(snapshot: Snapshot, now: float) -> Layout:
     emphasis = (paused or s.state is State.TOO_DARK or s.second_person
                 or action == "LOCK FAILED" or face in ("FACE REFUSED", "UNLOCK FAILED", "MANUAL UNLOCK NEEDED"))
     return Layout(mode, pc, title, action, footer, metrics=metrics,
-                  emphasis=emphasis, progress=progress)
+                  emphasis=emphasis, progress=progress, on_air=s.webcam_live)
 
 
 def card_showing(s: Snapshot, now: float) -> bool:
@@ -328,6 +333,13 @@ def _text(draw, text, x, y, *, scale=1, fill=1, width=120):
                     draw.rectangle((px, py, px + scale - 1, py + scale - 1), fill=fill)
 
 
+def draw_on_air_badge(draw, x: int = 2, y: int = 0) -> None:
+    """High-contrast inverted ON AIR pill with recording dot for live webcam privacy."""
+    draw.rectangle((x, y, x + 47, y + 10), fill=1)
+    draw.ellipse((x + 3, y + 3, x + 6, y + 6), fill=0)
+    _text(draw, "ON AIR", x + 10, y + 2, fill=0, width=36)
+
+
 def render(snapshot: Snapshot, now: float):
     """Return a new monochrome 128x64 Pillow image; no hardware side effects."""
     from PIL import Image, ImageDraw
@@ -335,7 +347,10 @@ def render(snapshot: Snapshot, now: float):
     image = Image.new("1", (128, 64))
     draw = ImageDraw.Draw(image)
     view = layout(snapshot, now)
-    _text(draw, view.mode, 4, 2)
+    if view.on_air:
+        draw_on_air_badge(draw, 2, 0)
+    else:
+        _text(draw, view.mode, 4, 2)
     _text(draw, view.pc, 124 - text_width(view.pc), 2)
     draw.line((4, 12, 123, 12), fill=1)
     _text(draw, view.title, 4, 18, scale=2)

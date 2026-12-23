@@ -561,6 +561,34 @@ class SpeakerSettings:
 
 
 @dataclass
+class WebcamSettings:
+    # Opt-in AI auto-framing ("Center Stage") USB webcam mode. Off and in practice
+    # mode by default; never writes images to disk or makes network calls.
+    enabled: bool = False
+    # Practice mode computes crop boxes and logs `would_stream_webcam` without opening
+    # /dev/video* or sending any pixels. Live streaming also requires top-level practice_mode = false.
+    practice_mode: bool = True
+    device: str = "/dev/video2"
+    width: int = 1280
+    height: int = 720
+    fps: int = 30
+    min_zoom: float = 1.0
+    max_zoom: float = 2.2
+    # Share of output height reserved above the top of your head (0 to 0.45).
+    headroom: float = 0.25
+    # Ignore target pan/zoom changes smaller than this so fidgets never wobble the frame.
+    deadband: float = 0.04
+    # Exponential smoothing strength per 30 fps frame (higher tracks faster, lower is smoother).
+    smoothing: float = 0.15
+    # Maximum pan speed (fraction of frame per second) and zoom speed (x per second).
+    max_pan_speed: float = 0.6
+    max_zoom_speed: float = 0.8
+    # Send an offline privacy slate ("STEPPED AWAY" / "CAMERA PAUSED") with zero camera pixels.
+    blank_when_away: bool = True
+    blank_when_paused: bool = True
+
+
+@dataclass
 class CardSettings:
     # Offline printable desk action cards (see docs/make_desk_cards.py and cards.py).
     # Scans only while you are seated or standing; pictures stay in memory and are never saved.
@@ -623,6 +651,7 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    webcam: WebcamSettings = field(default_factory=WebcamSettings)
     cards: CardSettings = field(default_factory=CardSettings)
     ble: BleSettings = field(default_factory=BleSettings)
     camera: CameraSettings = field(default_factory=CameraSettings)
@@ -794,6 +823,32 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("presence.flicker_seconds must be between 0 and 5")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    w = settings.webcam
+    if not w.device.strip():
+        raise ValueError("webcam.device must not be empty")
+    if not (160 <= w.width <= 3840) or w.width % 2 != 0:
+        raise ValueError("webcam.width must be an even integer between 160 and 3840")
+    if not (90 <= w.height <= 2160) or w.height % 2 != 0:
+        raise ValueError("webcam.height must be an even integer between 90 and 2160")
+    if not (1 <= w.fps <= 60):
+        raise ValueError("webcam.fps must be between 1 and 60")
+    for name in ("min_zoom", "max_zoom", "headroom", "deadband", "smoothing", "max_pan_speed", "max_zoom_speed"):
+        if not math.isfinite(getattr(w, name)):
+            raise ValueError(f"webcam.{name} must be a finite number")
+    if w.min_zoom < 1.0:
+        raise ValueError("webcam.min_zoom must be at least 1.0")
+    if w.max_zoom < w.min_zoom or w.max_zoom > 8.0:
+        raise ValueError("webcam.max_zoom must be between webcam.min_zoom and 8.0")
+    if not (0.0 <= w.headroom <= 0.45):
+        raise ValueError("webcam.headroom must be between 0.0 and 0.45")
+    if not (0.0 <= w.deadband <= 0.5):
+        raise ValueError("webcam.deadband must be between 0.0 and 0.5")
+    if not (0.0 < w.smoothing <= 1.0):
+        raise ValueError("webcam.smoothing must be more than 0 and at most 1.0")
+    if w.max_pan_speed <= 0.0:
+        raise ValueError("webcam.max_pan_speed must be more than 0")
+    if w.max_zoom_speed <= 0.0:
+        raise ValueError("webcam.max_zoom_speed must be more than 0")
     c = settings.cards
     if not isinstance(c.enabled, bool):
         raise ValueError("cards.enabled must be bool")

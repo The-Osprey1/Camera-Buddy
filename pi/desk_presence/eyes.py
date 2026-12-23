@@ -113,8 +113,26 @@ def toward(look_x: float | None, mirror: bool = False) -> float:
     return max(-1.0, min(1.0, -x if mirror else x))
 
 
+def _with_on_air(look: Look, s) -> Look:
+    """Always display an unmistakable ON AIR alert bar when live USB webcam is active."""
+    if not getattr(s, "webcam_live", False):
+        return look
+    from .display import text_width
+
+    caption = "ON AIR"
+    if look.caption:
+        combined = f"ON AIR: {look.caption}"
+        if text_width(combined) <= 120:
+            caption = combined
+    return replace(look, caption=caption, alert=True)
+
+
 def choose(s, now: float, mirror: bool = False) -> Look:
     """The mood, gaze and caption for a watching-phase snapshot. Pure: no animation."""
+    return _with_on_air(_choose(s, now, mirror), s)
+
+
+def _choose(s, now: float, mirror: bool = False) -> Look:
     from .display import _FACE_LABELS
 
     face = s.face_result if s.face_result and now < s.face_until else s.face
