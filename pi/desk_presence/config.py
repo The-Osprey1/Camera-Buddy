@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 
 
@@ -124,6 +125,46 @@ class GestureSettings:
 
 
 @dataclass
+class CameraSettings:
+    # Optional IMX500 dual-stream mode: keeps 640x480 lores for pose/gestures/hands while
+    # grabbing a sharper high-res picture only during face unlock. Automatically falls back
+    # to single-stream 640x480 if the camera rejects dual-stream.
+    dual_stream: bool = False
+    # Width and height of the high-resolution main stream when dual_stream is true.
+    # 2028x1520 is the IMX500's 2x2 binned native 4:3 mode (keeps full ~30 fps pose rate).
+    highres_size: list[int] = field(default_factory=lambda: [2028, 1520])
+
+
+@dataclass
+class LightingSettings:
+    # Automatically adjust SSD1306 OLED brightness from the camera's room-light reading.
+    auto_contrast: bool = True
+    # Lowest OLED contrast in a dark room (0 to 255) and highest in bright daylight (0 to 255).
+    min_contrast: int = 8
+    max_contrast: int = 220
+    # Room brightness (lux) treated as dark (min_contrast) and bright (max_contrast).
+    dark_lux: float = 10.0
+    bright_lux: float = 400.0
+    # Ignore contrast steps smaller than this so the screen never flickers on I2C.
+    contrast_deadband: int = 8
+    # Minimum seconds between OLED contrast updates.
+    update_interval_seconds: float = 2.0
+    # Smoothing factor for room light readings (0 < smoothing <= 1; smaller is smoother).
+    smoothing: float = 0.2
+    # Practice-first lighting ergonomics hints logged in events.jsonl (never interrupts).
+    ergonomics_hints: bool = True
+    # Below low_light_lux while at your desk -> low_desk_light; above glare_lux -> harsh_glare.
+    low_light_lux: float = 35.0
+    glare_lux: float = 900.0
+    # Below this colour temperature (Kelvin) in indoor light -> warm_night_light.
+    warm_night_kelvin: float = 3200.0
+    # Lighting condition must persist this many seconds before logging a hint.
+    hint_hold_seconds: float = 30.0
+    # Wait at least this many seconds before logging the same lighting hint again.
+    hint_cooldown_seconds: float = 1800.0
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -143,6 +184,8 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    camera: CameraSettings = field(default_factory=CameraSettings)
+    lighting: LightingSettings = field(default_factory=LightingSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -152,6 +195,10 @@ def _apply(target, values: dict, where: str) -> None:
             raise ValueError(f"Unknown setting '{where}{key}'")
         current = getattr(target, key)
         if isinstance(value, dict):
+            if not is_dataclass(current):
+                raise ValueError(
+                    f"Setting '{where}{key}' should be {type(current).__name__}, got table"
+                )
             _apply(current, value, f"{where}{key}.")
         else:
             if isinstance(current, float) and isinstance(value, int) and not isinstance(value, bool):
@@ -161,6 +208,70 @@ def _apply(target, values: dict, where: str) -> None:
                     f"Setting '{where}{key}' should be {type(current).__name__}, got {value!r}"
                 )
             setattr(target, key, value)
+
+
+def _check_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
+    return float(value)
+
+
+def _validate_camera(cam: CameraSettings) -> None:
+    if not isinstance(cam.dual_stream, bool):
+        raise ValueError("camera.dual_stream must be a bool")
+    size = cam.highres_size
+    if not isinstance(size, (list, tuple)) or len(size) != 2:
+        raise ValueError("camera.highres_size must be a 2-element list [width, height]")
+    w, h = size
+    if type(w) is not int or type(h) is not int:
+        raise ValueError("camera.highres_size values must be integers")
+    if not (640 <= w <= 4056 and 480 <= h <= 3040):
+        raise ValueError("camera.highres_size must be between [640, 480] and [4056, 3040]")
+    if w % 2 != 0 or h % 2 != 0:
+        raise ValueError("camera.highres_size width and height must be even integers")
+
+
+def _validate_lighting(lt: LightingSettings) -> None:
+    if not isinstance(lt.auto_contrast, bool):
+        raise ValueError("lighting.auto_contrast must be a bool")
+    if not isinstance(lt.ergonomics_hints, bool):
+        raise ValueError("lighting.ergonomics_hints must be a bool")
+    for name, val in (
+        ("lighting.min_contrast", lt.min_contrast),
+        ("lighting.max_contrast", lt.max_contrast),
+        ("lighting.contrast_deadband", lt.contrast_deadband),
+    ):
+        if type(val) is not int or not (0 <= val <= 255):
+            raise ValueError(f"{name} must be an integer between 0 and 255")
+    if lt.min_contrast > lt.max_contrast:
+        raise ValueError("lighting.min_contrast must be <= lighting.max_contrast")
+    dark_lux = _check_finite(lt.dark_lux, "lighting.dark_lux")
+    bright_lux = _check_finite(lt.bright_lux, "lighting.bright_lux")
+    if dark_lux < 0.0:
+        raise ValueError("lighting.dark_lux must be nonnegative")
+    if bright_lux <= dark_lux:
+        raise ValueError("lighting.bright_lux must be greater than lighting.dark_lux")
+    interval = _check_finite(lt.update_interval_seconds, "lighting.update_interval_seconds")
+    if interval < 0.0:
+        raise ValueError("lighting.update_interval_seconds must be nonnegative")
+    smoothing = _check_finite(lt.smoothing, "lighting.smoothing")
+    if not (0.0 < smoothing <= 1.0):
+        raise ValueError("lighting.smoothing must be greater than 0 and at most 1")
+    low_light = _check_finite(lt.low_light_lux, "lighting.low_light_lux")
+    glare = _check_finite(lt.glare_lux, "lighting.glare_lux")
+    if low_light < 0.0:
+        raise ValueError("lighting.low_light_lux must be nonnegative")
+    if glare <= low_light:
+        raise ValueError("lighting.glare_lux must be greater than lighting.low_light_lux")
+    warm_k = _check_finite(lt.warm_night_kelvin, "lighting.warm_night_kelvin")
+    if not (1000.0 <= warm_k <= 10000.0):
+        raise ValueError("lighting.warm_night_kelvin must be between 1000 and 10000")
+    hold = _check_finite(lt.hint_hold_seconds, "lighting.hint_hold_seconds")
+    cooldown = _check_finite(lt.hint_cooldown_seconds, "lighting.hint_cooldown_seconds")
+    if hold < 0.0:
+        raise ValueError("lighting.hint_hold_seconds must be nonnegative")
+    if cooldown < 0.0:
+        raise ValueError("lighting.hint_cooldown_seconds must be nonnegative")
 
 
 def load(path: str | Path | None) -> Settings:
@@ -184,4 +295,6 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_fps must be more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    _validate_camera(settings.camera)
+    _validate_lighting(settings.lighting)
     return settings

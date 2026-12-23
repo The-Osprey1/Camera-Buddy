@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Any
 
 # Order of the 17 body points in the standard (COCO) pose models.
 NOSE, LEFT_EYE, RIGHT_EYE, LEFT_EAR, RIGHT_EAR = 0, 1, 2, 3, 4
@@ -92,5 +93,12 @@ class Frame:
     people: list[Person] = field(default_factory=list)
     # Scene brightness estimated by the camera, if it reports one.
     lux: float | None = None
-    # The camera's picture (480 x 640, BGR), only when face unlock asked for it. Never saved.
+    # The camera's picture (480 x 640, BGR), only when face unlock or gestures asked for it. Never saved.
     image: object = None
+    # Optional high-resolution picture (e.g. 1520 x 2028, BGR) for face unlock in dual-stream mode. Never saved.
+    highres_image: Any = None
+    # Free ISP metadata arriving on every frame, when reported by the camera.
+    colour_temperature: float | None = None
+    analogue_gain: float | None = None
+    exposure_time: int | None = None
+    focus_fom: int | None = None

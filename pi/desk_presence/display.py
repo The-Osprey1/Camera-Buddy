@@ -319,6 +319,24 @@ class SSD1306Backend:
     def show(self, image) -> None:
         self.device.display(image)
 
+    def set_contrast(self, level: int) -> bool:
+        if isinstance(level, bool):
+            return False
+        try:
+            clamped = max(0, min(255, int(level)))
+        except (TypeError, ValueError, OverflowError):
+            return False
+        device = getattr(self, "device", None)
+        contrast = getattr(device, "contrast", None)
+        if not callable(contrast):
+            return False
+        try:
+            contrast(clamped)
+            return True
+        except Exception as e:
+            log.debug("OLED contrast update failed (%s)", e)
+            return False
+
     def close(self, clear=True) -> None:
         # Clear explicitly on normal shutdown. Leave camera errors visible until
         # restart, while still releasing the I2C file handle.
@@ -347,6 +365,8 @@ class Display:
         self._retry_at = float("-inf")
         self._warning_logged = False
         self._last_pixels = None
+        self._contrast: int | None = None
+        self._last_contrast: int | None = None
         self._clear = True
         self._eyes = None
         self.refresh = EYES_REFRESH_SECONDS if settings.style == "eyes" else REFRESH_SECONDS
@@ -354,6 +374,17 @@ class Display:
     def publish(self, snapshot: Snapshot) -> None:
         with self._lock:
             self._latest = snapshot
+
+    def set_contrast(self, level: int) -> None:
+        """Queue an SSD1306 contrast change (0..255); applied safely on the display worker."""
+        if isinstance(level, bool):
+            return
+        try:
+            clamped = max(0, min(255, int(level)))
+        except (TypeError, ValueError, OverflowError):
+            return
+        with self._lock:
+            self._contrast = clamped
 
     def camera_error(self) -> None:
         with self._lock:
@@ -375,8 +406,18 @@ class Display:
             if self._device is None:
                 self._device = self.backend_factory(self.settings)
                 self._last_pixels = None
+                self._last_contrast = None
             with self._lock:
                 snapshot = self._latest
+                contrast = self._contrast
+            if contrast is not None and contrast != self._last_contrast:
+                setter = getattr(self._device, "set_contrast", None)
+                if callable(setter):
+                    try:
+                        setter(contrast)
+                    except Exception as e:
+                        log.debug("OLED contrast update ignored (%s)", e)
+                self._last_contrast = contrast
             image = self.picture(snapshot, now)
             pixels = image.tobytes()
             if pixels != self._last_pixels:

@@ -17,6 +17,7 @@ from .eyes import HELLO_SECONDS
 from .gestures import GestureDetector
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
+from .lighting import LightingMonitor
 from .pause import PauseSwitch
 from .policy import LockPolicy
 from .pose import Frame, merged, same_person
@@ -88,6 +89,7 @@ class DeskPresence:
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
         self._hand_note = ""
         self.last_had_body = False
+        self.lighting = LightingMonitor(settings.lighting)
 
     @property
     def wants_images(self) -> bool:
@@ -100,6 +102,16 @@ class DeskPresence:
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
             return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
+        return self.unlock.wants_faces(obs, self.helper.status)
+
+    @property
+    def wants_highres(self) -> bool:
+        """Whether face unlock is ready for a high-resolution picture on the next frame."""
+        obs = self.last_obs
+        if obs is None or self.pause.is_paused(obs.time):
+            return False
+        if self._pending_future is not None and not self._pending_future.done():
+            return False
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
@@ -167,6 +179,7 @@ class DeskPresence:
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
 
         self.handle_gesture(frame, obs, paused, pc_locked)
+        self.handle_lighting(frame, obs)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
@@ -264,10 +277,34 @@ class DeskPresence:
             else:
                 self.events.write("hand_tracking_on")
 
+    def handle_lighting(self, frame: Frame, obs: Observation) -> None:
+        """Adjust OLED contrast from ambient light and log gentle lighting hints."""
+        update = self.lighting.update(
+            frame.time,
+            lux=frame.lux,
+            colour_temperature=frame.colour_temperature,
+            present=obs.state in (State.SEATED, State.STOOD_UP),
+        )
+        if update.contrast is not None and self.display is not None:
+            setter = getattr(self.display, "set_contrast", None)
+            if callable(setter):
+                try:
+                    setter(update.contrast)
+                except Exception:
+                    log.debug("OLED contrast update failed; continuing", exc_info=True)
+        for hint in update.hints:
+            details: dict[str, object] = {}
+            if hint.lux is not None:
+                details["lux"] = round(hint.lux, 1)
+            if hint.colour_temperature is not None:
+                details["colour_temperature"] = round(hint.colour_temperature)
+            self.events.write(hint.kind, **details)
+
     def handle_unlock(self, frame: Frame, obs: Observation, paused: bool) -> None:
         status = self.helper.status
         check = None
         want_faces = not paused and self.unlock.wants_faces(obs, status)
+        face_image = frame.highres_image if frame.highres_image is not None else frame.image
         if self._executor is not None:
             if not want_faces:
                 self._face_generation += 1
@@ -285,7 +322,7 @@ class DeskPresence:
 
             if (
                 self._pending_future is None
-                and frame.image is not None
+                and face_image is not None
                 and frame.time - self.last_look >= LOOK_EVERY
                 and want_faces
             ):
@@ -293,14 +330,14 @@ class DeskPresence:
                 bodies = self.tracker.bodies(frame)
                 if bodies:
                     score = self.settings.presence.min_keypoint_score
-                    img = frame.image.copy()
+                    img = face_image.copy() if hasattr(face_image, "copy") else face_image
                     self._pending_gen = self._face_generation
                     self._pending_future = self._executor.submit(
                         faces.look, self.face_engine, img, bodies[0], score, self.faceprint
                     )
         else:
             if (
-                frame.image is not None
+                face_image is not None
                 and frame.time - self.last_look >= LOOK_EVERY
                 and want_faces
             ):
@@ -309,7 +346,7 @@ class DeskPresence:
                 if bodies:
                     score = self.settings.presence.min_keypoint_score
                     try:
-                        check, _ = faces.look(self.face_engine, frame.image, bodies[0], score, self.faceprint)
+                        check, _ = faces.look(self.face_engine, face_image, bodies[0], score, self.faceprint)
                     except Exception as e:  # a face model choking on one picture: skip it
                         self._face_hint = ("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
                         if not self.face_error_logged:
