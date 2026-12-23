@@ -302,6 +302,62 @@ drink_reminder_minutes = 60.0
 # Minimum minutes between repeated drink reminders.
 drink_cooldown_minutes = 30.0
 
+[wellness]
+# Eye health (blink rate and 20-20-20 rest reminders), yawn/drowsiness alerts, and
+# optional active blink liveness for face unlock. Reuses the face numbers already read
+# by [expressions] with zero extra model work; pictures stay in memory and are never saved.
+enabled = true
+# Practice mode for wellness actions: writes down what it would do
+# (would_remind_eyes, low_blink_rate, yawn_detected, would_nudge_drowsy,
+# would_block_unlock_no_blink) without blocking face unlock or triggering live alerts.
+# Both practice_mode above and this must be false before live actions run.
+practice_mode = true
+# Two-eye blink detection with hysteresis (0 to 1 eyelid closure scores). Both eyes
+# must shut to blink_close_threshold and reopen to blink_open_threshold within the
+# natural blink time window, filtering out 1-eye winks and sustained closures.
+blink_close_threshold = 0.55
+blink_open_threshold = 0.25
+blink_min_seconds = 0.08
+blink_max_seconds = 0.70
+blink_max_asymmetry = 0.35
+# Roughly facing the screen (wider than [expressions], since your monitor sits near Buddy).
+screen_max_turn = 0.32
+screen_min_nod = 0.20
+screen_max_nod = 0.82
+screen_max_gaze_away = 0.85
+# Rolling blink-rate window and low-blink warning (0 turns the low-blink check off).
+blink_rate_window_seconds = 60.0
+low_blink_rate_per_min = 6.0
+low_blink_min_looking_seconds = 60.0
+low_blink_cooldown_minutes = 10.0
+# 20-20-20 eye-rest coach: every 20 minutes of continuous screen staring, suggest
+# looking away for 20 seconds (resets automatically if you look away or leave for 20 s).
+# 0 turns 20-20-20 reminders off.
+eye_rest_interval_minutes = 20.0
+eye_rest_break_seconds = 20.0
+eye_rest_cooldown_minutes = 5.0
+# Yawn detection: sustained wide jaw opening (filters out talking and big smiles).
+yawn_jaw_threshold = 0.55
+yawn_min_seconds = 1.2
+yawn_max_smile = 0.70
+yawn_cooldown_seconds = 15.0
+# Drowsiness detection: prolonged eyelid droop (share of time droopy), slow closures,
+# or repeated yawns within a rolling window. 0 turns an individual trigger off.
+drowsy_eye_threshold = 0.60
+drowsy_perclos_window_seconds = 60.0
+drowsy_perclos_threshold = 0.25
+drowsy_slow_closure_seconds = 2.0
+drowsy_yawns_count = 3
+drowsy_yawns_window_minutes = 15.0
+drowsy_cooldown_minutes = 15.0
+# Optional active blink liveness for face unlock: requires a real two-eye blink during
+# the unlock window so a static photo or screen cannot unlock the PC. Off by default;
+# when turned on, starts in practice mode until both practice_mode settings are false.
+require_blink_liveness = false
+liveness_window_seconds = 8.0
+liveness_grace_seconds = 1.5
+liveness_log_cooldown_seconds = 10.0
+
 # ---------------------------------------------------------------------------------------
 # Version 3 body. Every part is off until you build it. First run
 #   sudo /opt/desk-presence/setup/enable-v3-hardware.sh   (then restart the Pi)

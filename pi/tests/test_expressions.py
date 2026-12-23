@@ -58,12 +58,72 @@ def test_reading_from_a_landmarker_result():
     points[face_worker.FOREHEAD] = SimpleNamespace(x=0.5, y=0.1)
     points[face_worker.CHIN] = SimpleNamespace(x=0.5, y=0.9)
     points[face_worker.NOSE_TIP] = SimpleNamespace(x=0.56, y=0.54)
-    scores = {"eyeBlinkLeft": 0.9, "eyeBlinkRight": 0.05, "mouthSmileLeft": 0.6, "mouthSmileRight": 0.8,
-              "eyeLookOutLeft": 0.3}
+    scores = {"eyeBlinkLeft": 0.9, "eyeBlinkRight": 0.05, "jawOpen": 0.42, "mouthSmileLeft": 0.6,
+              "mouthSmileRight": 0.8, "eyeLookOutLeft": 0.3}
     shapes = [SimpleNamespace(category_name=k, score=v) for k, v in scores.items()]
     got = face_worker.reading_from(SimpleNamespace(face_landmarks=[points], face_blendshapes=[shapes]))
-    assert got == {"blink_a": 0.9, "blink_b": 0.05, "smile": 0.7, "turn": 0.6, "nod": 0.55, "gaze_away": 0.3}
+    assert got == {
+        "blink_a": 0.9,
+        "blink_b": 0.05,
+        "blink_left": 0.9,
+        "blink_right": 0.05,
+        "jaw_open": 0.42,
+        "eye_closed": 0.05,
+        "smile": 0.7,
+        "turn": 0.6,
+        "nod": 0.55,
+        "gaze_away": 0.3,
+    }
     assert face_worker.reading_from(SimpleNamespace(face_landmarks=[], face_blendshapes=[])) is None
+
+
+def test_decode_supports_extended_wellness_blendshapes_and_rejects_bad_extras():
+    line = json.dumps({
+        "t": 12,
+        "face": {
+            "blink_a": 0.8,
+            "blink_b": 0.75,
+            "blink_left": 0.8,
+            "blink_right": 0.75,
+            "jaw_open": 0.65,
+            "eye_closed": 0.75,
+            "smile": 0.1,
+            "turn": 0.5,
+            "nod": 0.5,
+            "gaze_away": 0.05,
+        },
+    })
+    decoded = decode(line)
+    assert decoded == (12, FaceReading(0.8, 0.75, 0.1, 0.5, 0.5, 0.05, jaw_open=0.65))
+    reading = decoded[1]
+    assert (reading.blink_left, reading.blink_right, reading.eye_closed) == (0.8, 0.75, 0.75)
+
+    # Also accepts payloads that name blink_left / blink_right without blink_a / blink_b.
+    alias_line = json.dumps({
+        "t": 13,
+        "face": {
+            "blink_left": 0.2,
+            "blink_right": 0.3,
+            "jaw_open": 0.15,
+            "smile": 0.0,
+            "turn": 0.5,
+            "nod": 0.5,
+            "gaze_away": 0.0,
+        },
+    })
+    assert decode(alias_line) == (13, FaceReading(0.2, 0.3, 0.0, 0.5, 0.5, 0.0, jaw_open=0.15))
+
+    for bad_extra in (
+        {"jaw_open": True},
+        {"jaw_open": "wide"},
+        {"jaw_open": float("nan")},
+        {"eye_closed": False},
+        {"blink_left": "bad"},
+        {"blink_right": float("inf")},
+    ):
+        payload = {"blink_a": 0.1, "blink_b": 0.1, "smile": 0.1, "turn": 0.5, "nod": 0.5, "gaze_away": 0.0}
+        payload.update(bad_extra)
+        assert decode(json.dumps({"t": 14, "face": payload})) is None
 
 
 # Finding the head in the picture.

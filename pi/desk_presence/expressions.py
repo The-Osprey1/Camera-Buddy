@@ -41,12 +41,29 @@ FRESH_SECONDS = 0.6
 
 @dataclass(frozen=True)
 class FaceReading:
-    blink_a: float  # how closed one eye is, 0 open to 1 shut
-    blink_b: float  # the other eye
+    blink_a: float  # how closed one eye is, 0 open to 1 shut (eyeBlinkLeft)
+    blink_b: float  # the other eye (eyeBlinkRight)
     smile: float  # 0 to 1
     turn: float  # 0.5 facing the camera; toward 0 or 1 as the head turns
     nod: float  # about 0.5 facing the camera; lower looking up, higher looking down
     gaze_away: float  # how far the eyes look off to a side, up or down (0 to 1)
+    jaw_open: float = 0.0  # how wide the jaw is open (jawOpen, 0 to 1)
+
+    @property
+    def blink_left(self) -> float:
+        return self.blink_a
+
+    @property
+    def blink_right(self) -> float:
+        return self.blink_b
+
+    @property
+    def eye_closed(self) -> float:
+        return min(self.blink_a, self.blink_b)
+
+
+def _finite_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def decode(line: str) -> tuple[int, FaceReading | None] | None:
@@ -62,11 +79,20 @@ def decode(line: str) -> tuple[int, FaceReading | None] | None:
         face = data.get("face")
         if face is None:
             return t, None
-        keys = ("blink_a", "blink_b", "smile", "turn", "nod", "gaze_away")
-        values = [face[k] for k in keys]
-        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+        if not isinstance(face, dict):
             return None
-        return t, FaceReading(*(float(v) for v in values))
+        blink_a = face["blink_a"] if "blink_a" in face else face["blink_left"]
+        blink_b = face["blink_b"] if "blink_b" in face else face["blink_right"]
+        values = [blink_a, blink_b, face["smile"], face["turn"], face["nod"], face["gaze_away"]]
+        if not all(_finite_number(v) for v in values):
+            return None
+        jaw_open = face.get("jaw_open", 0.0)
+        if not _finite_number(jaw_open):
+            return None
+        for extra_key in ("blink_left", "blink_right", "eye_closed"):
+            if extra_key in face and not _finite_number(face[extra_key]):
+                return None
+        return t, FaceReading(*(float(v) for v in values), jaw_open=float(jaw_open))
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -124,6 +150,11 @@ class ExpressionTracker:
     @property
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    @property
+    def active(self) -> bool:
+        """True while the worker is running or still able to start."""
+        return self.running or (self.starts < MAX_STARTS and not self.why_not)
 
     def start(self) -> bool:
         if self.running:
@@ -196,6 +227,14 @@ class ExpressionTracker:
         with self._lock:
             seen_at, reading = self._result
         return reading if now - seen_at <= FRESH_SECONDS else None
+
+    def latest(self, now: float | None = None) -> tuple[int, FaceReading | None]:
+        """Return (result_seq, reading) where reading is None if absent or stale."""
+        now = self.clock() if now is None else now
+        with self._lock:
+            seq = self.results
+            seen_at, reading = self._result
+        return seq, (reading if now - seen_at <= FRESH_SECONDS else None)
 
     def _read(self, proc: subprocess.Popen) -> None:
         became_ready = False
