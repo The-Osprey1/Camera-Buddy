@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log`."""
+"""Command line: `python3 -m desk_presence run|camera-test|hands-test|macro-test|gesture-test|check|oled-test|face|log`."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ def main() -> None:
     sub.add_parser("run", help="watch the desk and lock the PC when you leave")
     sub.add_parser("camera-test", help="print what the camera sees, press nothing")
     sub.add_parser("hands-test", help="print the hands and hand signs the Pi sees, press nothing")
+    sub.add_parser("macro-test", help="test steady finger-count air macros live, press nothing")
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
@@ -104,6 +105,9 @@ def run_camera(settings, command, display) -> None:
     if command == "hands-test":
         hands_test(settings, camera)
         return
+    if command == "macro-test":
+        macro_test(settings, camera)
+        return
     if command == "gesture-test":
         from .display import observed
         from .gestures import GestureDetector
@@ -168,7 +172,7 @@ def run_camera(settings, command, display) -> None:
     app.run(camera.frames(wants_images=lambda: app.wants_images))
 
 
-def format_hands_status(reading) -> str:
+def format_hands_status(reading, *, macro_progress=None, macro_fired=None) -> str:
     """One compact diagnostic line for `hands-test` (no images or secrets)."""
     parts = []
     for h in reading.hands:
@@ -177,11 +181,41 @@ def format_hands_status(reading) -> str:
     text = ", ".join(parts) or "no hands"
     roi = f"{reading.roi_hit_rate * 100:.0f}%({reading.roi_hits}/{reading.roi_attempts})"
     skip = f"{reading.gate_skip_rate * 100:.0f}%({reading.gate_skips}/{reading.gate_checks})"
-    return f"{time.strftime('%H:%M:%S')}  {text}  [fps={reading.fps:.1f} roi={roi} skip={skip}]"
+    extra = ""
+    if macro_fired is not None:
+        extra = f"  WOULD_MACRO={macro_fired.fingers}f:{macro_fired.action}"
+    elif macro_progress is not None:
+        extra = f"  macro={macro_progress.fingers}f:{macro_progress.action}({round(macro_progress.progress * 100)}%)"
+    return f"{time.strftime('%H:%M:%S')}  {text}  [fps={reading.fps:.1f} roi={roi} skip={skip}]{extra}"
+
+
+def format_macro_status(reading, progress=None, fired=None) -> str:
+    """One compact diagnostic line for `macro-test` (no images or secrets)."""
+    from .air_macros import format_progress_bar
+
+    if reading is None:
+        hand_text = "hand tracker warming up"
+    elif not reading.hands:
+        hand_text = "no hands"
+    else:
+        hand_text = ", ".join(
+            f"{h.fingers if h.fingers is not None else '?'}f"
+            f"{'(' + h.sign + ')' if h.sign else ''}@y={h.y:.2f}"
+            for h in reading.hands
+        )
+    if fired is not None:
+        status = f"WOULD_MACRO {fired.fingers}f -> {fired.action} ({fired.held_seconds:.2f}s)"
+    elif progress is not None:
+        status = f"hold {format_progress_bar(progress)}"
+    else:
+        status = "idle"
+    fps = reading.fps if reading is not None else 0.0
+    return f"{time.strftime('%H:%M:%S')}  hands=({hand_text})  {status}  [fps={fps:.1f}]"
 
 
 def hands_test(settings, camera) -> None:
     """Prints what hand tracking sees, twice a second. Ctrl+C stops it."""
+    from .air_macros import AirMacroDetector
     from .hands import build
     from .pose import merged, same_person
     from .presence import PresenceTracker, State
@@ -192,6 +226,16 @@ def hands_test(settings, camera) -> None:
         print("Hand tracking is switched off in the settings ([gestures] hand_tracking).")
         return
     presence = PresenceTracker(settings.presence, settings.second_person)
+    blocked_signs = frozenset(
+        sign for sign in ("thumbs_up", "palm", "point", "victory")
+        if g.enabled and getattr(g, sign, False)
+    )
+    macros = AirMacroDetector(
+        settings.air_macros,
+        global_practice_mode=True,
+        min_sign_score=g.min_sign_score,
+        blocked_signs=blocked_signs,
+    )
     print("Hold a hand up to the camera: open palm, fist, thumbs up or down, a finger")
     print("pointing up, a peace sign, or 0-5 fingers. Ctrl+C stops. Nothing is pressed or saved.")
     last = 0.0
@@ -205,16 +249,77 @@ def hands_test(settings, camera) -> None:
                 copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
                 person = merged(bodies[0], copies)
             tracker.show(frame.image, person=person)
-            if frame.time - last < 0.5:
+            reading = tracker.reading()
+            fired = None
+            if obs.state is State.TOO_DARK:
+                macros.reset()
+            elif reading is not None:
+                fired = macros.update(reading if person is not None else None, frame.time)
+            if fired is None and frame.time - last < 0.5:
                 continue
             last = frame.time
-            reading = tracker.reading()
             if reading is None:
                 print(f"{time.strftime('%H:%M:%S')}  hand tracking not ready: {tracker.why_not or 'loading the model'}")
                 if not tracker.running and tracker.why_not:
                     return
                 continue
-            print(format_hands_status(reading))
+            print(format_hands_status(reading, macro_progress=macros.progress(frame.time), macro_fired=fired))
+    finally:
+        tracker.stop()
+
+
+def macro_test(settings, camera) -> None:
+    """Prints live air-macro finger holds and progress bars. Always practice-only."""
+    from .air_macros import AirMacroDetector
+    from .hands import build
+    from .pose import merged, same_person
+    from .presence import PresenceTracker, State
+
+    g = settings.gestures
+    tracker = build(g, min_pose_score=settings.presence.min_keypoint_score) if g.hand_tracking else None
+    if tracker is None:
+        print("Hand tracking is switched off in the settings ([gestures] hand_tracking).")
+        return
+    presence = PresenceTracker(settings.presence, settings.second_person)
+    blocked_signs = frozenset(
+        sign for sign in ("thumbs_up", "palm", "point", "victory")
+        if g.enabled and getattr(g, sign, False)
+    )
+    macros = AirMacroDetector(
+        settings.air_macros,
+        global_practice_mode=True,
+        min_sign_score=g.min_sign_score,
+        blocked_signs=blocked_signs,
+    )
+    mapped = ", ".join(f"{k}f={v}" for k, v in sorted(macros.action_map.items())) or "none"
+    print(f"Air macro test (practice only; nothing is pressed or saved). Mapped: {mapped}")
+    print("Raise one hand above the desk and hold a mapped finger count still. Ctrl+C stops.")
+    last = 0.0
+    try:
+        for frame in camera.frames(wants_images=lambda: True):
+            obs = presence.update(frame)
+            bodies = presence.bodies(frame) if obs.state is not State.TOO_DARK else []
+            person = None
+            if bodies:
+                score = settings.presence.min_keypoint_score
+                copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+                person = merged(bodies[0], copies)
+            tracker.show(frame.image, person=person)
+            reading = tracker.reading()
+            fired = None
+            if obs.state is State.TOO_DARK:
+                macros.reset()
+            elif reading is not None:
+                fired = macros.update(reading if person is not None else None, frame.time)
+            if fired is None and frame.time - last < 0.2:
+                continue
+            last = frame.time
+            if reading is None:
+                print(f"{time.strftime('%H:%M:%S')}  hand tracking not ready: {tracker.why_not or 'loading the model'}")
+                if not tracker.running and tracker.why_not:
+                    return
+                continue
+            print(format_macro_status(reading, macros.progress(frame.time), fired))
     finally:
         tracker.stop()
 

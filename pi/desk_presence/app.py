@@ -10,11 +10,13 @@ from dataclasses import replace
 from typing import Iterable
 
 from . import faces, protocol
+from .air_macros import AirMacroDetector, AirMacroDispatcher, action_caption
 from .config import Settings
 from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
 from .eyes import HELLO_SECONDS
 from .gestures import GestureDetector
+from .hands import HandReading
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
 from .pause import PauseSwitch
@@ -51,6 +53,7 @@ class DeskPresence:
         async_faces: bool = False,
         display=None,
         hands=None,
+        macro_handler=None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -86,6 +89,22 @@ class DeskPresence:
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
+        blocked_signs = frozenset(
+            sign for sign in ("thumbs_up", "palm", "point", "victory")
+            if settings.gestures.enabled and getattr(settings.gestures, sign, False)
+        )
+        self.air_macros = AirMacroDetector(
+            settings.air_macros,
+            global_practice_mode=settings.practice_mode,
+            min_sign_score=settings.gestures.min_sign_score,
+            blocked_signs=blocked_signs,
+        )
+        self.macro_dispatcher = AirMacroDispatcher(
+            settings.air_macros,
+            global_practice_mode=settings.practice_mode,
+            handler=macro_handler,
+            fallback_handler=self._default_live_macro,
+        )
         self._hand_note = ""
         self.last_had_body = False
 
@@ -96,7 +115,10 @@ class DeskPresence:
         if obs is None:
             return False
         g = self.settings.gestures
-        if g.enabled and (g.motion_wave or self.hands is not None) and obs.state is not State.TOO_DARK and (
+        want_hand_frames = (g.enabled and (g.motion_wave or self.hands is not None)) or (
+            self.settings.air_macros.enabled and self.hands is not None
+        )
+        if want_hand_frames and obs.state is not State.TOO_DARK and (
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
             return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
@@ -213,13 +235,32 @@ class DeskPresence:
             score = self.settings.presence.min_keypoint_score
             copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
             person = merged(bodies[0], copies)
+        reading = None
         hands = None
         if self.hands is not None:
             if person is not None:
                 self.hands.show(frame.image, person=person)
-            hands = self.hands.hands()
+            if hasattr(self.hands, "reading"):
+                reading = self.hands.reading()
+                hands = list(reading.hands) if reading is not None else None
+            else:
+                hands = self.hands.hands()
+                if hands is not None:
+                    reading = HandReading(hands=tuple(hands), fingers=tuple(h.fingers for h in hands))
             self._note_hands()
         gesture = self.gestures.update(person, frame.time, frame.image, hands)
+        if obs.state is State.TOO_DARK:
+            self.air_macros.reset()
+        else:
+            self.handle_air_macros(
+                reading if person is not None else None,
+                frame.time,
+                paused=paused,
+                pc_locked=pc_locked,
+                gesture_fired=gesture is not None,
+                gesture_in_progress=self.gestures.progress(frame.time) is not None,
+                wave_active=self.gestures.wave_started(frame.time),
+            )
         if gesture is None:
             return
         now = frame.time
@@ -251,6 +292,50 @@ class DeskPresence:
             self.policy.armed = False  # you asked for this lock: no second one when you leave
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def _default_live_macro(self, action: str) -> str | None:
+        """Built-in safe live fallback when no custom macro_handler handles the action."""
+        if action == "media_play_pause" and getattr(self.helper, "status", None) is not None:
+            self.helper.send(protocol.MEDIA_PLAY_PAUSE)
+            return "helper"
+        return None
+
+    def handle_air_macros(
+        self,
+        reading: HandReading | None,
+        now: float,
+        *,
+        paused: bool,
+        pc_locked: bool | None,
+        gesture_fired: bool,
+        gesture_in_progress: bool,
+        wave_active: bool,
+    ) -> None:
+        """Steady held finger-count macros (practice-first; never interrupts built-in gestures)."""
+        trigger = self.air_macros.update(
+            reading,
+            now,
+            input_age=self.input_age(),
+            paused=paused,
+            pc_locked=pc_locked,
+            gesture_fired=gesture_fired,
+            gesture_in_progress=gesture_in_progress,
+            wave_active=wave_active,
+        )
+        if trigger is None:
+            return
+        self.gestures.quiet_until = max(
+            self.gestures.quiet_until,
+            now + self.settings.air_macros.cooldown_seconds,
+        )
+        result = self.macro_dispatcher.dispatch(
+            trigger,
+            events=self.events,
+            global_practice_mode=self.settings.practice_mode,
+        )
+        if result.status == "macro" and result.transport == "handler":
+            self.typed_at = self.clock()
+        self._display_action = (action_caption(result), now + RESULT_SECONDS)
 
     def _note_hands(self) -> None:
         """Write down when hand tracking stops working, or starts again."""
