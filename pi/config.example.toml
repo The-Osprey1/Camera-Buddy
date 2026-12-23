@@ -179,6 +179,39 @@ palm = true
 point = true
 victory = true
 
+[camera]
+# Optional IMX500 dual-stream mode: keeps a fast 640x480 stream for pose, gestures and
+# hand tracking while grabbing a sharper 2028x1520 picture only during face unlock.
+# Automatically falls back to single-stream 640x480 if the camera rejects dual-stream.
+# Pictures stay in memory and are never saved.
+dual_stream = false
+highres_size = [2028, 1520]
+
+[lighting]
+# Automatically dim or brighten the OLED screen from the camera's free room-light
+# reading (lux and colour temperature), with hysteresis so the screen never flickers.
+auto_contrast = true
+# Lowest contrast in a dark room (0 to 255) and highest in bright daylight (0 to 255).
+min_contrast = 8
+max_contrast = 220
+# Room brightness (lux) treated as dark (uses min_contrast) and bright (uses max_contrast).
+dark_lux = 10.0
+bright_lux = 400.0
+# Ignore contrast changes smaller than this to avoid flicker and I2C chatter.
+contrast_deadband = 8
+# Wait at least this many seconds between OLED contrast updates.
+update_interval_seconds = 2.0
+# Smoothing factor for room-light readings (0 < smoothing <= 1; smaller is smoother).
+smoothing = 0.2
+# Log gentle desk lighting hints (low_desk_light, harsh_glare, warm_night_light) to
+# events.jsonl with long cooldowns. Purely advisory; never interrupts or presses keys.
+ergonomics_hints = true
+low_light_lux = 35.0
+glare_lux = 900.0
+warm_night_kelvin = 3200.0
+hint_hold_seconds = 30.0
+hint_cooldown_seconds = 1800.0
+
 [air_macros]
 # Steady held finger-count "air macro pad" (uses hand tracking from [gestures]).
 # Hold a raised hand still with a mapped finger count to run a safe allowlisted action.
