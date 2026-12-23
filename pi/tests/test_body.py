@@ -300,3 +300,103 @@ def test_buddys_body_shows_the_practice_week_lock_countdown_and_unlock(tmp_path,
     shown = [c for c in countdowns if c is not None]
     assert shown and shown[0] < 0.5 and max(shown) <= 1.0
     assert desk.pc.keys_from_pi == []  # still practice: the body changes nothing there
+
+
+def test_touched_sets_hello_and_today_card_and_does_not_deadlock_with_display_lock(tmp_path, monkeypatch):
+    from desk_presence.config import HabitSettings
+    from desk_presence.habits import HabitTracker
+    from virtual_desk import VirtualDesk
+
+    desk = VirtualDesk(tmp_path, monkeypatch)
+    desk.app.habits = HabitTracker(HabitSettings(enabled=True, folder=str(tmp_path / "habits")))
+    moments = []
+
+    class Recording(body.Body):
+        def moment(self, kind, now, seconds=1.5):
+            moments.append(kind)
+
+    desk.app.body = Recording()
+
+    # Holding _display_lock while TouchPad's callback thread calls touched() must never deadlock.
+    finished = threading.Event()
+    errors = []
+
+    def call_touched():
+        try:
+            desk.app.touched()
+        except Exception as e:  # pragma: no cover - asserted empty below
+            errors.append(e)
+        finally:
+            finished.set()
+
+    with desk.app._display_lock:
+        t = threading.Thread(target=call_touched)
+        t.start()
+        assert finished.wait(2.0), "touched() deadlocked while _display_lock was held"
+        t.join(timeout=2.0)
+
+    assert not errors
+    assert desk.app._display_action[0] == "HELLO"
+    assert desk.app._card[0] is not None and desk.app._card[0].title == "TODAY"
+    assert moments == ["hello"]
+
+
+def test_touched_is_thread_safe_under_concurrent_display_reports(tmp_path, monkeypatch):
+    from desk_presence.config import HabitSettings
+    from desk_presence.display import RESULT_SECONDS
+    from desk_presence.habits import HabitTracker
+    from desk_presence.presence import Observation
+    from helpers import frame
+    from virtual_desk import VirtualDesk
+
+    desk = VirtualDesk(tmp_path, monkeypatch)
+    desk.app.habits = HabitTracker(HabitSettings(enabled=True, folder=str(tmp_path / "habits")))
+
+    class FakeDisplay:
+        def __init__(self):
+            self.snapshots = []
+
+        def publish(self, snapshot):
+            self.snapshots.append(snapshot)
+
+    display = FakeDisplay()
+    desk.app.display = display
+    errors = []
+    stop = threading.Event()
+    reported = threading.Event()
+
+    def tap_loop():
+        try:
+            reported.wait(timeout=2.0)
+            for _ in range(150):
+                desk.app.touched()
+                desk.app.show_card("TODAY", desk.app.clock() + RESULT_SECONDS)
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+
+    def display_loop():
+        try:
+            obs = Observation(time=0.0, state=SEATED)
+            f = frame(0.0, [person()])
+            while not stop.is_set():
+                desk.app.report_display(f, obs, paused=False)
+                reported.set()
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+
+    taps = [threading.Thread(target=tap_loop), threading.Thread(target=tap_loop)]
+    disp = threading.Thread(target=display_loop)
+    disp.start()
+    for t in taps:
+        t.start()
+    for t in taps:
+        t.join(timeout=5.0)
+        assert not t.is_alive()
+    stop.set()
+    disp.join(timeout=5.0)
+    assert not disp.is_alive()
+
+    assert not errors
+    assert desk.app._display_action[0] == "HELLO"
+    assert desk.app._card[0] is not None and desk.app._card[0].title == "TODAY"
+    assert display.snapshots
