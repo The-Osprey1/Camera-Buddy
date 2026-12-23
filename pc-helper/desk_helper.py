@@ -74,6 +74,8 @@ LOG_NAME = "helper.log"
 HISTORY_NAME = "history.jsonl"
 # The Pi's daily habit totals (desk time, breaks, posture), one entry a day.
 HABITS_NAME = "habits.json"
+# Date string stored inside habits.json so restarting doesn't re-show the daily summary.
+SUMMARY_SHOWN_KEY = "_summary_shown"
 # The PC's date and time go to the Pi this often (it has no clock of its own to trust).
 TIME_EVERY = 60.0
 # The day's summary pops up once a day at this time (hour, minute), if you were at the desk.
@@ -88,8 +90,12 @@ DIM_MAX = 30.0
 WRONG_BEFORE = 3.0
 # ...or, in practice mode, used again this soon after it (you were still there).
 WRONG_AFTER = 5.0
-# A live lock unlocked again this soon after probably locked you out while you were there.
+# A live lock unlocked again this soon after probably locked you out while you were there
+# (by hand: the Pi unlocking you because it recognized you doesn't count).
 WRONG_UNLOCK = 15.0
+# The Pi presses Windows+L itself, and Windows counts that as keyboard use. So a live lock
+# is graded by the keyboard reading from at least this long before LOCKING arrived.
+OWN_KEYS_GAP = 0.5
 # A break counts as missed if the camera saw nobody this long and nothing locked.
 MISSED_NOBODY = 30.0
 # Practice mode can end once this many locks were graded, with both rates under GOAL.
@@ -128,8 +134,15 @@ FROM_PI = {
     "UNDIM": ("",),
     "LOCK_HELD TYPING": ("The camera saw nobody, but you were using the keyboard or mouse, so no lock",),
     "GESTURE WAVE": ("You waved, and Buddy waved back", "hello"),
-    # A hand at your ear: the helper presses the Play/Pause media key.
-    "MEDIA PLAY_PAUSE": ("Hand at your ear: pressed Play/Pause", "play_pause"),
+    # A Play/Pause gesture: the helper presses the Play/Pause media key.
+    "MEDIA PLAY_PAUSE": ("Gesture: pressed Play/Pause", "play_pause"),
+    # Your face while you look at Buddy.
+    "FACE WINK": ("You winked at Buddy, and it winked back", "wink"),
+    "FACE SMILE": ("You smiled at Buddy, and it grinned back", "smile_back"),
+    # Rock, paper, scissors rounds.
+    "GAME YOU_WIN": ("Rock, paper, scissors: you won the round", "game_you_win"),
+    "GAME BUDDY_WINS": ("Rock, paper, scissors: Buddy won the round", "game_buddy_wins"),
+    "GAME DRAW": ("Rock, paper, scissors: a draw", "game_draw"),
     # Habits: Buddy keeps track of your desk time, breaks and posture.
     "BREAK_DUE": ("You've been at your desk a long while without a break: time to stretch your legs", "break_due"),
     "SIT_UP": ("You've been slouching or leaning for a while: sit up tall", "sit_up"),
@@ -337,9 +350,31 @@ SOUNDS = {
         (0, 293.66, 293.66, 165, "tone", 0.94),     # D4
         (115, 440.00, 440.00, 240, "ring", 1.00),   # A4
     ]),
-    "play_pause": ("Hand at your ear: Play/Pause", [
+    "play_pause": ("Gesture: Play/Pause", [
         (0, 587.33, 587.33, 100, "tap", 1.00),      # D5
         (85, 440.00, 440.00, 120, "tap", 0.95),     # A4
+    ]),
+    "wink": ("You winked: Buddy winks back", [
+        (0, 783.99, 783.99, 95, "tap", 0.95),       # G5
+        (70, 659.25, 987.77, 165, "ring", 1.00),    # E5 -> B5
+    ]),
+    "smile_back": ("You smiled: Buddy grins back", [
+        (0, 523.25, 659.25, 130, "tone", 0.95),     # C5 -> E5
+        (100, 659.25, 783.99, 210, "ring", 1.02),   # E5 -> G5
+    ]),
+    "game_you_win": ("Rock, paper, scissors: you won the round", [
+        (0, 392.00, 392.00, 110, "tap", 0.95),      # G4
+        (75, 493.88, 493.88, 110, "tap", 0.96),     # B4
+        (150, 587.33, 587.33, 115, "tap", 0.98),    # D5
+        (225, 783.99, 783.99, 220, "ring", 1.02),   # G5
+    ]),
+    "game_buddy_wins": ("Rock, paper, scissors: Buddy won the round", [
+        (0, 440.00, 659.25, 145, "tone", 0.96),     # A4 -> E5
+        (125, 659.25, 783.99, 190, "ring", 1.00),   # E5 -> G5
+    ]),
+    "game_draw": ("Rock, paper, scissors: a draw", [
+        (0, 523.25, 523.25, 115, "tap", 0.96),      # C5
+        (110, 523.25, 523.25, 145, "tap", 0.96),    # C5
     ]),
     "would_lock": ("Practice: would have locked", [
         (0, 392.00, 392.00, 150, "tone", 0.94),     # G4
@@ -902,98 +937,27 @@ if sys.platform == "win32":
         def __init__(self):
             self.showing = False
             self.broken = False
-            self._want = False
-            self._thread: threading.Thread | None = None
+
+        def _mark_broken(self) -> None:
+            self.broken = True
+            self.showing = False
 
         def show(self) -> None:
             if self.broken:
                 return
-            self._want = self.showing = True
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name="dimmer", daemon=True)
-                self._thread.start()
+            self.showing = True
+            if not _ui_host.set_dimmer(True, self.ALPHA, self._mark_broken):
+                self._mark_broken()
 
         def hide(self) -> None:
-            self._want = self.showing = False
-
-        def _run(self) -> None:
-            try:
-                import tkinter as tk
-
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
-                GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE = -20, 0, 4
-                WS_EX = 0x00080000 | 0x00000020 | 0x00000080 | 0x08000000  # layered, click-through, no taskbar, no focus
-                m = user32.GetSystemMetrics
-                x, y = m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN)
-                w, h = m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN)
-                root = tk.Tk()
-                root.overrideredirect(True)
-                root.attributes("-alpha", 0.0)
-                root.attributes("-topmost", True)
-                root.configure(bg="black")
-                root.geometry(f"{w}x{h}{x:+d}{y:+d}")
-                tk.Label(
-                    root, text="Stepping away? The PC locks in a moment. Move the mouse to stay.",
-                    fg="white", bg="black", font=("Segoe UI", 20),
-                ).place(relx=0.5, rely=0.85, anchor="center")
-                root.update()
-                hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX)
-                user32.ShowWindow(hwnd, SW_HIDE)
-                root.attributes("-alpha", self.ALPHA)
-                shown = [False]
-
-                def poll():
-                    if self._want != shown[0]:
-                        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE if self._want else SW_HIDE)
-                        if self._want:
-                            root.attributes("-topmost", True)
-                        shown[0] = self._want
-                    root.after(100, poll)
-
-                poll()
-                root.mainloop()
-            except Exception:
-                log.exception("Dimming the screen didn't work, so it's off until the helper restarts")
-                self.broken = True
-                self.showing = False
+            self.showing = False
+            if not self.broken:
+                _ui_host.set_dimmer(False, self.ALPHA, self._mark_broken)
 
     def show_note(title: str, text: str, seconds: float = NOTE_SECONDS) -> None:
         """A small note in the bottom right corner of the screen that never takes the focus.
         Click it to close it; it goes by itself after a while."""
-
-        def run():
-            try:
-                import tkinter as tk
-
-                GWL_EXSTYLE, SW_SHOWNOACTIVATE = -20, 4
-                WS_EX = 0x00000080 | 0x08000000  # no taskbar button, never takes the focus
-                root = tk.Tk()
-                root.overrideredirect(True)
-                root.attributes("-topmost", True)
-                root.configure(bg="#06222e")
-                frame = tk.Frame(root, bg="#06222e", padx=18, pady=14)
-                frame.pack()
-                tk.Label(frame, text=title, fg="#ff2e7e", bg="#06222e", font=("Segoe UI", 13, "bold"),
-                         anchor="w", justify="left").pack(fill="x")
-                tk.Label(frame, text=text, fg="#dff1f7", bg="#06222e", font=("Segoe UI", 11),
-                         anchor="w", justify="left", wraplength=360).pack(fill="x", pady=(4, 0))
-                root.update_idletasks()
-                w, h = root.winfo_reqwidth(), root.winfo_reqheight()
-                sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-                root.geometry(f"{w}x{h}+{sw - w - 24}+{sh - h - 72}")
-                root.update()
-                hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX)
-                user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
-                for widget in (root, frame, *frame.winfo_children()):
-                    widget.bind("<Button-1>", lambda _e: root.destroy())
-                root.after(int(seconds * 1000), root.destroy)
-                root.mainloop()
-            except Exception:
-                log.exception("Couldn't show a note")
-
-        threading.Thread(target=run, name="note", daemon=True).start()
+        _ui_host.show_note(title, text, seconds)
 
 else:  # lets the file be imported for tests on other systems
 
@@ -1038,38 +1002,316 @@ else:  # lets the file be imported for tests on other systems
         pass
 
 
+class _UiHost:
+    """One lazy daemon thread owning a single hidden Tk root for dimmer, notes, and PIN box."""
+
+    POLL_MS = 50
+
+    def __init__(self, tk_module=None, user32_api=None):
+        self._tk_override = tk_module
+        self._user32_override = user32_api
+        self._tk = None
+        self._root = None
+        self._queue: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self.broken = False
+        self._quitting = False
+        self._dimmer_win = None
+        self._dimmer_hwnd = None
+        self._dimmer_shown = False
+        self._dimmer_broken = False
+        self._note_win = None
+        self._note_after = None
+
+    def _get_user32(self):
+        if self._user32_override is not None:
+            return self._user32_override
+        return user32 if sys.platform == "win32" else None
+
+    def post(self, action: str, payload=None) -> bool:
+        with self._lock:
+            if self.broken:
+                return False
+            if self._thread is None:
+                self._quitting = False
+                self._thread = threading.Thread(target=self._run, name="ui-host", daemon=True)
+                self._thread.start()
+            self._queue.put((action, payload))
+            return True
+
+    def set_dimmer(self, want: bool, alpha: float = 0.6, on_error=None) -> bool:
+        return self.post("dimmer", (bool(want), alpha, on_error))
+
+    def show_note(self, title: str, text: str, seconds: float = NOTE_SECONDS) -> bool:
+        return self.post("note", (title, text, seconds))
+
+    def ask_pin(self) -> str | None:
+        done = threading.Event()
+        result: dict[str, str | None] = {"pin": None}
+        if not self.post("pin", (done, result)):
+            return None
+        done.wait()
+        return result["pin"]
+
+    def _abort_command(self, action: str, payload) -> None:
+        if action == "pin" and payload is not None:
+            done, _result = payload
+            done.set()
+        elif action == "dimmer" and payload is not None and len(payload) >= 3 and payload[2] is not None:
+            payload[2]()
+
+    def _drain_pending(self, mark_broken: bool) -> None:
+        with self._lock:
+            if mark_broken:
+                self.broken = True
+            self._thread = None
+            pending = []
+            while True:
+                try:
+                    pending.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+        for action, payload in pending:
+            self._abort_command(action, payload)
+
+    def _drain_queue(self) -> None:
+        while True:
+            try:
+                action, payload = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            self._dispatch(action, payload)
+
+    def _dispatch(self, action: str, payload) -> None:
+        if action == "dimmer":
+            want, alpha, on_error = payload
+            self._handle_dimmer(want, alpha, on_error)
+        elif action == "note":
+            title, text, seconds = payload
+            self._handle_note(title, text, seconds)
+        elif action == "pin":
+            done, result = payload
+            self._handle_pin(done, result)
+        elif action == "quit":
+            self._quitting = True
+            if self._root is not None:
+                self._root.quit()
+
+    def _handle_dimmer(self, want: bool, alpha: float, on_error=None) -> None:
+        if self._dimmer_broken:
+            if on_error is not None:
+                on_error()
+            return
+        u32 = self._get_user32()
+        try:
+            if not want:
+                if self._dimmer_win is not None and self._dimmer_shown:
+                    if u32 is not None and self._dimmer_hwnd is not None:
+                        u32.ShowWindow(self._dimmer_hwnd, 0)  # SW_HIDE
+                    else:
+                        self._dimmer_win.withdraw()
+                    self._dimmer_shown = False
+                return
+            if self._dimmer_win is None:
+                tk = self._tk
+                win = tk.Toplevel(self._root)
+                win.overrideredirect(True)
+                win.attributes("-alpha", 0.0)
+                win.attributes("-topmost", True)
+                win.configure(bg="black")
+                if u32 is not None:
+                    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
+                    GWL_EXSTYLE, SW_HIDE = -20, 0
+                    WS_EX = 0x00080000 | 0x00000020 | 0x00000080 | 0x08000000  # layered, click-through, no taskbar, no focus
+                    m = u32.GetSystemMetrics
+                    x, y = m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN)
+                    w, h = m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN)
+                    win.geometry(f"{w}x{h}{x:+d}{y:+d}")
+                    tk.Label(
+                        win, text="Stepping away? The PC locks in a moment. Move the mouse to stay.",
+                        fg="white", bg="black", font=("Segoe UI", 20),
+                    ).place(relx=0.5, rely=0.85, anchor="center")
+                    win.update()
+                    hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+                    u32.SetWindowLongW(hwnd, GWL_EXSTYLE, u32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX)
+                    u32.ShowWindow(hwnd, SW_HIDE)
+                    self._dimmer_hwnd = hwnd
+                else:
+                    tk.Label(
+                        win, text="Stepping away? The PC locks in a moment. Move the mouse to stay.",
+                        fg="white", bg="black", font=("Segoe UI", 20),
+                    ).place(relx=0.5, rely=0.85, anchor="center")
+                win.attributes("-alpha", alpha)
+                self._dimmer_win = win
+            if u32 is not None and self._dimmer_hwnd is not None:
+                u32.ShowWindow(self._dimmer_hwnd, 4)  # SW_SHOWNOACTIVATE
+            else:
+                self._dimmer_win.deiconify()
+            self._dimmer_win.attributes("-topmost", True)
+            self._dimmer_shown = True
+        except Exception:
+            log.exception("Dimming the screen didn't work, so it's off until the helper restarts")
+            self._dimmer_broken = True
+            self._dimmer_shown = False
+            if self._dimmer_win is not None:
+                try:
+                    self._dimmer_win.destroy()
+                except Exception:
+                    pass
+                self._dimmer_win = None
+                self._dimmer_hwnd = None
+            if on_error is not None:
+                on_error()
+
+    def _close_note(self) -> None:
+        after_id, self._note_after = self._note_after, None
+        if after_id is not None and self._root is not None:
+            try:
+                self._root.after_cancel(after_id)
+            except Exception:
+                pass
+        win, self._note_win = self._note_win, None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    def _handle_note(self, title: str, text: str, seconds: float) -> None:
+        self._close_note()
+        u32 = self._get_user32()
+        try:
+            tk = self._tk
+            win = tk.Toplevel(self._root)
+            win.overrideredirect(True)
+            win.attributes("-alpha", 0.0)
+            win.attributes("-topmost", True)
+            win.configure(bg="#06222e")
+            frame = tk.Frame(win, bg="#06222e", padx=18, pady=14)
+            frame.pack()
+            tk.Label(frame, text=title, fg="#ff2e7e", bg="#06222e", font=("Segoe UI", 13, "bold"),
+                     anchor="w", justify="left").pack(fill="x")
+            tk.Label(frame, text=text, fg="#dff1f7", bg="#06222e", font=("Segoe UI", 11),
+                     anchor="w", justify="left", wraplength=360).pack(fill="x", pady=(4, 0))
+            win.update_idletasks()
+            w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            win.geometry(f"{w}x{h}+{sw - w - 24}+{sh - h - 72}")
+            win.update()
+            if u32 is not None:
+                GWL_EXSTYLE, SW_SHOWNOACTIVATE = -20, 4
+                WS_EX = 0x00000080 | 0x08000000  # no taskbar button, never takes the focus
+                hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+                u32.SetWindowLongW(hwnd, GWL_EXSTYLE, u32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX)
+                u32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+            win.attributes("-alpha", 1.0)
+            for widget in (win, frame, *frame.winfo_children()):
+                widget.bind("<Button-1>", lambda _e: self._close_note())
+            self._note_win = win
+            self._note_after = self._root.after(max(1, int(seconds * 1000)), self._close_note)
+        except Exception:
+            log.exception("Couldn't show a note")
+            self._close_note()
+
+    def _handle_pin(self, done: threading.Event, result: dict[str, str | None]) -> None:
+        tk = self._tk
+        finished = False
+        win = None
+
+        def close(pin: str | None = None) -> None:
+            nonlocal finished
+            if finished:
+                return
+            finished = True
+            result["pin"] = pin
+            if win is not None:
+                try:
+                    win.grab_release()
+                except Exception:
+                    pass
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+            done.set()
+
+        try:
+            win = tk.Toplevel(self._root)
+            win.title("Desk presence")
+            win.attributes("-topmost", True)
+            win.resizable(False, False)
+            win.protocol("WM_DELETE_WINDOW", lambda: close(None))
+            tk.Label(win, text=PIN_PROMPT, justify="left", wraplength=380).pack(padx=16, pady=(16, 8))
+            entry = tk.Entry(win, show="*", width=24)
+            entry.pack(padx=16)
+            problem = tk.Label(win, text="", fg="#b00020")
+            problem.pack(padx=16)
+
+            def give(_event=None) -> None:
+                pin = entry.get().strip()
+                if not valid_pin(pin):
+                    problem.config(text="That isn't a PIN: it's 4 to 20 letters and digits.")
+                    return
+                close(pin)
+
+            buttons = tk.Frame(win)
+            buttons.pack(padx=16, pady=(8, 16), anchor="e")
+            tk.Button(buttons, text="Not now", command=lambda: close(None)).pack(side="right", padx=(8, 0))
+            tk.Button(buttons, text="Give it to the Pi", command=give, default="active").pack(side="right")
+            win.bind("<Return>", give)
+            win.bind("<Escape>", lambda _event: close(None))
+            win.lift()
+            try:
+                win.grab_set()
+            except Exception:
+                pass
+            win.after(200, lambda: entry.focus_force() if entry.winfo_exists() else None)
+        except Exception:
+            log.exception("Couldn't open the PIN box")
+            close(None)
+
+    def _run(self) -> None:
+        try:
+            tk = self._tk_override
+            if tk is None:
+                import tkinter as tk
+            root = tk.Tk()
+            root.withdraw()
+            self._tk = tk
+            self._root = root
+        except Exception:
+            log.exception("Could not start the helper UI thread")
+            self._drain_pending(mark_broken=True)
+            return
+
+        def poll() -> None:
+            self._drain_queue()
+            if self._root is not None and not self._quitting:
+                self._root.after(self.POLL_MS, poll)
+
+        crashed = False
+        try:
+            poll()
+            root.mainloop()
+        except Exception:
+            crashed = True
+            log.exception("The helper UI thread stopped unexpectedly")
+        finally:
+            self._close_note()
+            self._dimmer_win = None
+            self._dimmer_hwnd = None
+            self._dimmer_shown = False
+            self._root = None
+            self._drain_pending(mark_broken=crashed)
+
+
+_ui_host = _UiHost()
+
+
 def ask_for_pin() -> str | None:
     """A small box for your Windows PIN. Returns it, or None for "Not now"."""
-    import tkinter as tk
-
-    result: dict[str, str] = {}
-    root = tk.Tk()
-    root.title("Desk presence")
-    root.attributes("-topmost", True)
-    root.resizable(False, False)
-    tk.Label(root, text=PIN_PROMPT, justify="left", wraplength=380).pack(padx=16, pady=(16, 8))
-    entry = tk.Entry(root, show="*", width=24)
-    entry.pack(padx=16)
-    problem = tk.Label(root, text="", fg="#b00020")
-    problem.pack(padx=16)
-
-    def give(_event=None):
-        pin = entry.get().strip()
-        if not valid_pin(pin):
-            problem.config(text="That isn't a PIN: it's 4 to 20 letters and digits.")
-            return
-        result["pin"] = pin
-        root.destroy()
-
-    buttons = tk.Frame(root)
-    buttons.pack(padx=16, pady=(8, 16), anchor="e")
-    tk.Button(buttons, text="Not now", command=root.destroy).pack(side="right", padx=(8, 0))
-    tk.Button(buttons, text="Give it to the Pi", command=give, default="active").pack(side="right")
-    root.bind("<Return>", give)
-    root.bind("<Escape>", lambda _event: root.destroy())
-    root.after(200, entry.focus_force)
-    root.mainloop()
-    return result.get("pin")
+    return _ui_host.ask_pin()
 
 
 def find_pi_port() -> str | None:
@@ -1084,25 +1326,28 @@ def find_pi_port() -> str | None:
 class Helper:
     def __init__(
         self, port_name: str | None, stop: StopSignal | None = None, clock=time.time, ask_pin=ask_for_pin,
-        dimmer=None, history: Path | None = None, habits: Path | None = None, note=None,
+        dimmer=None, history: Path | None = None, habits: Path | None = None, note=None, mono_clock=None,
     ):
         self.port_name = port_name
         self.stop = stop or StopSignal()
         self.clock = clock
+        self.mono_clock = (time.monotonic if clock is time.time else clock) if mono_clock is None else mono_clock
         self.port = None
         self.write_lock = threading.Lock()
         self.locked: bool | None = None
         self.locked_at = 0.0
         # When you last used the keyboard or mouse, while they've been unused for LONG_IDLE.
         self.idle_from: float | None = None
+        self.idle_from_mono: float | None = None
         self.ask_pin = ask_pin
         self.pin_box_open = False
         self.pin_snoozed_until = 0.0
         self.camera = CameraLog()
+        self.camera_heard_mono: float | None = None
         # Since when the camera has said nothing, once that's written down.
         self.camera_quiet_since: float | None = None
         # Since when the Pi could hear the helper (connected, and the PC awake).
-        self.awake_since = clock()
+        self.awake_since = self.mono_clock()
         self.last_check: float | None = None
         self.pi_not_reading = False
         self.dimmer = dimmer if dimmer is not None else ScreenDimmer()
@@ -1110,8 +1355,11 @@ class Helper:
         self.history = history
         self.habits = habits
         self.note = note if note is not None else show_note
-        self.summary_shown_for = ""
+        self.summary_shown_for = read_summary_shown(habits) if habits is not None else ""
         self.last_lock_at: float | None = None
+        # Recent keyboard and mouse readings, (monotonic when, seconds since input), oldest first.
+        self.readings: list[tuple[float, float]] = []
+        self.pi_unlocked_at: float | None = None
         # A lock waiting to be graded, once it's clear whether you were still there.
         self.grading: dict | None = None
 
@@ -1155,17 +1403,18 @@ class Helper:
             "desk_minutes": int(m[2]), "breaks": int(m[3]),
             "upright": None if m[4] == "-" else min(100, int(m[4])), "longest_minutes": int(m[5]),
         }
-        days = read_habits(self.habits)
+        raw = _read_habits_raw(self.habits)
+        days = {
+            k: v for k, v in raw.items()
+            if isinstance(k, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", k) and isinstance(v, dict)
+        }
         if days.get(day) == entry:
             return
         days[day] = entry
-        tmp = self.habits.with_name(self.habits.name + ".tmp")
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(dict(sorted(days.items())[-400:]), f, indent=1)
-            os.replace(tmp, self.habits)
-        except OSError as e:
-            log.warning("Could not write the habit history: %s", e)
+        shown = raw.get(SUMMARY_SHOWN_KEY, "")
+        if not (isinstance(shown, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", shown)):
+            shown = self.summary_shown_for
+        _write_habits(self.habits, days, shown)
 
     def daily_summary(self, now: float) -> None:
         """Once a day, at SUMMARY_AT, a note with the day's desk time, breaks and posture."""
@@ -1175,10 +1424,12 @@ class Helper:
         today = time.strftime("%Y-%m-%d", local)
         if self.summary_shown_for == today or (local.tm_hour, local.tm_min) < SUMMARY_AT:
             return
-        entry = read_habits(self.habits).get(today)
+        days = read_habits(self.habits)
+        entry = days.get(today)
         if not entry or not isinstance(entry.get("desk_minutes"), int) or entry["desk_minutes"] < SUMMARY_MIN_MINUTES:
             return
         self.summary_shown_for = today
+        _write_habits(self.habits, days, today)
         title, text = summary_note(entry)
         log.info("Today's summary: %s", text.replace("\n", " "))
         self.note(title, text)
@@ -1186,7 +1437,7 @@ class Helper:
     def dim(self) -> None:
         if self.locked is False and not self.dimmer.showing:
             self.dimmer.show()
-            self.dimmed_at = self.clock()
+            self.dimmed_at = self.mono_clock()
 
     def undim(self) -> None:
         if self.dimmer.showing:
@@ -1200,7 +1451,7 @@ class Helper:
 
     def offer_pin_box(self) -> None:
         """Shows the PIN box, unless one is open, you said "Not now" lately, or the PC is locked."""
-        if self.pin_box_open or self.locked is not False or self.clock() < self.pin_snoozed_until:
+        if self.pin_box_open or self.locked is not False or self.mono_clock() < self.pin_snoozed_until:
             return
         self.pin_box_open = True
 
@@ -1208,7 +1459,7 @@ class Helper:
             try:
                 pin = self.ask_pin()
                 if pin is None:
-                    self.pin_snoozed_until = self.clock() + PIN_SNOOZE
+                    self.pin_snoozed_until = self.mono_clock() + PIN_SNOOZE
                     log.info("PIN box: not now (it asks again in %s)", span(PIN_SNOOZE))
                     return
                 try:
@@ -1219,7 +1470,7 @@ class Helper:
                     log.info("Gave your PIN to the Pi")
             except Exception:
                 log.exception("The PIN box didn't work")
-                self.pin_snoozed_until = self.clock() + PIN_SNOOZE
+                self.pin_snoozed_until = self.mono_clock() + PIN_SNOOZE
             finally:
                 self.pin_box_open = False
 
@@ -1234,10 +1485,12 @@ class Helper:
 
     def on_message(self, message: str) -> None:
         now = self.clock()
+        mono = self.mono_clock()
         if message in CAMERA:
             if self.camera_quiet_since is not None:
-                log.info("The Pi's camera is reporting again after %s", span(now - self.camera_quiet_since))
+                log.info("The Pi's camera is reporting again after %s", span(mono - self.camera_quiet_since))
                 self.camera_quiet_since = None
+            self.camera_heard_mono = mono
             self.camera.heard(CAMERA[message], now)
             return
         if message.startswith("DAY "):
@@ -1260,6 +1513,10 @@ class Helper:
                 return  # only press once confirmed unlocked
             press_play_pause()
         idle = seconds_since_input()
+        if message == "LOCKING":
+            idle = self.idle_before(mono, idle)
+        if message == "UNLOCKING":
+            self.pi_unlocked_at = mono
         if message == "LOCK_HELD TYPING":
             self.record("held", input_age=idle)
         if message in ("WOULD_LOCK", "LOCKING"):
@@ -1273,15 +1530,22 @@ class Helper:
                 # The Pi never locks a PC it knows is locked.
                 text += ", but the PC was already locked: is the Pi hearing the helper?"
             else:
-                self.last_lock_at = now
+                self.last_lock_at = mono
                 self.finish_grading()
                 self.grading = {
-                    "at": now, "practice": message == "WOULD_LOCK", "input_age": idle, "dimmed": dimmed,
+                    "at": now, "mono_at": mono, "practice": message == "WOULD_LOCK", "input_age": idle, "dimmed": dimmed,
                     "wrong": idle is not None and idle < WRONG_BEFORE,
                 }
         log.info(text)
         if noise:
             play(noise[0])
+
+    def idle_before(self, now: float, idle: float | None) -> float | None:
+        """Seconds since input as it stood OWN_KEYS_GAP ago, before the Pi's own keys."""
+        for at, seconds in reversed(self.readings):
+            if at <= now - OWN_KEYS_GAP:
+                return seconds + (now - at)
+        return idle
 
     def pc_status(self) -> str:
         """LOCK_SCREEN, LOCKED (an admin prompt, say) or UNLOCKED, for the Pi."""
@@ -1294,34 +1558,40 @@ class Helper:
         locked = pc_is_locked()
         idle = seconds_since_input()
         now = self.clock()
-        if self.last_check is not None and now - self.last_check > ASLEEP_GAP:
-            self.awake_since = now  # the PC was asleep, so the Pi couldn't hear the helper
-        self.last_check = now
+        mono = self.mono_clock()
+        if self.last_check is not None and mono - self.last_check > ASLEEP_GAP:
+            self.awake_since = mono  # the PC was asleep, so the Pi couldn't hear the helper
+        self.last_check = mono
+        if idle is not None:
+            self.readings = [r for r in self.readings if mono - r[0] <= 5.0] + [(mono, idle)]
         self.camera.tick(now)
         if self.dimmed_at is not None and (
-            locked or now - self.dimmed_at > DIM_MAX or (idle is not None and idle < now - self.dimmed_at)
+            locked or mono - self.dimmed_at > DIM_MAX or (idle is not None and idle < mono - self.dimmed_at)
         ):
             self.undim()  # you touched the keyboard or mouse, it locked, or it's been too long
-        self.grade(locked, idle, now)
+        self.grade(locked, idle, mono)
         if locked != self.locked:
             if locked:
                 log.info("PC locked%s", aside(last_used(idle)))
             elif self.locked:
-                log.info("PC unlocked after %s", span(now - self.locked_at))
-            self.locked, self.locked_at = locked, now
+                log.info("PC unlocked after %s", span(mono - self.locked_at))
+            self.locked, self.locked_at = locked, mono
         if locked or idle is None:
             self.idle_from = None
+            self.idle_from_mono = None
         elif idle >= LONG_IDLE:
             if self.idle_from is None:
                 self.idle_from = now - idle
+                self.idle_from_mono = mono - idle
         elif self.idle_from is not None:
             since = time.strftime("%H:%M:%S", time.localtime(self.idle_from))
             seen = self.camera.summary(self.idle_from, now)
-            unused = max(0.0, now - idle - self.idle_from)
+            idle_from_mono = self.idle_from_mono if self.idle_from_mono is not None else self.idle_from
+            unused = max(0.0, mono - idle - idle_from_mono)
             self.record(
                 "spell", seconds=round(unused),
                 nobody=self.camera.seconds_of("nobody", self.idle_from, now) if self.camera.heard_at else None,
-                locked=self.last_lock_at is not None and self.last_lock_at >= self.idle_from,
+                locked=self.last_lock_at is not None and self.last_lock_at >= idle_from_mono,
             )
             log.info(
                 "Keyboard and mouse used again after %s unused%s",
@@ -1329,7 +1599,8 @@ class Helper:
                 aside(f"since {since}", seen and f"camera: {seen}"),
             )
             self.idle_from = None
-        self.check_camera(now)
+            self.idle_from_mono = None
+        self.check_camera(now, mono)
         return locked
 
     def grade(self, locked: bool, idle: float | None, now: float) -> None:
@@ -1337,27 +1608,33 @@ class Helper:
         g = self.grading
         if g is None:
             return
-        after = now - g["at"]
+        started = g.get("mono_at", g["at"])
+        after = now - started
         if g["practice"] and after <= WRONG_AFTER and idle is not None and idle < after - 0.5:
             g["wrong"] = True  # you used the PC again straight after a would-be lock
-        if not g["practice"] and not locked and self.locked and after <= WRONG_UNLOCK:
-            g["wrong"] = True  # unlocked again straight away
+        pi_unlocked = self.pi_unlocked_at is not None and self.pi_unlocked_at >= started
+        if not g["practice"] and not locked and self.locked and after <= WRONG_UNLOCK and not pi_unlocked:
+            g["wrong"] = True  # unlocked again by hand straight away
         if after > (WRONG_AFTER if g["practice"] else WRONG_UNLOCK):
             self.finish_grading()
 
     def finish_grading(self) -> None:
         g, self.grading = self.grading, None
         if g is not None:
+            g.pop("mono_at", None)
             at = g.pop("at")
             self.record("lock", **g, when=at)
 
-    def check_camera(self, now: float) -> None:
+    def check_camera(self, now: float, mono: float | None = None) -> None:
         """Writes down, once, that the Pi's camera has stopped reporting."""
-        if self.camera.heard_at is None or self.camera_quiet_since is not None:
+        if self.camera_heard_mono is None or self.camera_quiet_since is not None:
             return
-        since = max(self.camera.heard_at, self.awake_since)
-        if now - since > CAMERA_QUIET:
-            at = time.strftime("%H:%M:%S", time.localtime(since))
+        if mono is None:
+            mono = self.mono_clock()
+        since = max(self.camera_heard_mono, self.awake_since)
+        if mono - since > CAMERA_QUIET:
+            wall_since = now - (mono - since)
+            at = time.strftime("%H:%M:%S", time.localtime(wall_since))
             log.info("The Pi's camera has said nothing since %s: is desk presence running on the Pi?", at)
             self.camera_quiet_since = since
 
@@ -1376,7 +1653,7 @@ class Helper:
 
     def talk(self, port, write_timeout: type[Exception]) -> None:
         """Tells the Pi whether the PC is locked and handles what it says, until stopped."""
-        self.awake_since = self.clock()
+        self.awake_since = self.mono_clock()
         last_sent, last_state, time_sent = 0.0, None, None
         while not self.stop.is_set():
             status = self.pc_status()
@@ -1467,19 +1744,43 @@ def read_history(path: Path) -> list[dict]:
     return entries
 
 
-def read_habits(path: Path) -> dict:
-    """{"2026-12-21": {"desk_minutes": ..., ...}} from habits.json, or {} if there's none."""
+def _read_habits_raw(path: Path) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
-    if not isinstance(data, dict):
-        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_habits(path: Path) -> dict:
+    """{"2026-12-21": {"desk_minutes": ..., ...}} from habits.json, or {} if there's none."""
+    data = _read_habits_raw(path)
     return {
         k: v for k, v in data.items()
         if isinstance(k, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", k) and isinstance(v, dict)
     }
+
+
+def read_summary_shown(path: Path) -> str:
+    """Last date string for which the daily summary note was shown, or ''."""
+    value = _read_habits_raw(path).get(SUMMARY_SHOWN_KEY, "")
+    return value if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) else ""
+
+
+def _write_habits(path: Path, days: dict, summary_shown: str = "") -> bool:
+    payload: dict = dict(sorted(days.items())[-400:])
+    if summary_shown:
+        payload[SUMMARY_SHOWN_KEY] = summary_shown
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=1)
+        os.replace(tmp, path)
+        return True
+    except OSError as e:
+        log.warning("Could not write the habit history: %s", e)
+        return False
 
 
 def hours_minutes(minutes: int) -> str:

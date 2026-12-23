@@ -57,9 +57,11 @@ MAX_PIPE_DIM = 832
 FRESH_SECONDS = 3.0
 # If an in-flight frame takes longer than this, allow sending a fresh one.
 STUCK_SECONDS = 5.0
-# Wait this long before restarting a worker that stopped, and give up after MAX_STARTS.
+# Wait this long before restarting a worker that stopped (doubling after each stop),
+# and give up after MAX_STARTS tries or MAX_EARLY_DEATHS exits before becoming ready.
 RESTART_SECONDS = 30.0
 MAX_STARTS = 5
+MAX_EARLY_DEATHS = 2
 # Log rolling latency/FPS summary every this many completed worker frames.
 STATS_LOG_EVERY = 100
 
@@ -280,6 +282,8 @@ class ObjectTracker:
         self.proc: subprocess.Popen | None = None
         self.starts = 0
         self.stopped_at = float("-inf")
+        self.retry_after = RESTART_SECONDS
+        self.early_deaths = 0
         self.why_not = ""
         self._lock = threading.Lock()
         self._busy = False
@@ -295,7 +299,8 @@ class ObjectTracker:
 
     @property
     def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+        proc = self.proc
+        return proc is not None and proc.poll() is None
 
     @property
     def active(self) -> bool:
@@ -308,7 +313,7 @@ class ObjectTracker:
     def start(self) -> bool:
         if self.running:
             return True
-        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < RESTART_SECONDS:
+        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < self.retry_after:
             return False
         if self.model_path and not Path(self.model_path).expanduser().exists():
             self.why_not = (
@@ -339,8 +344,11 @@ class ObjectTracker:
             self.why_not = f"couldn't start the object worker: {e}"
             log.warning("Desk object detection off: %s", self.why_not)
             self.stopped_at = self.clock()
+            self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
             return False
-        self._busy = False
+        with self._lock:
+            self._busy = False
+            self._sent.clear()
         self._ready.clear()
         threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="objects").start()
         log.info("Desk object detection started (%s)", " ".join(self.command))
@@ -373,10 +381,15 @@ class ObjectTracker:
             framed = image[::step, ::step, :3]
         else:
             framed = image[::step, ::step]
+        proc = self.proc
         try:
-            write_frame(self.proc.stdin, framed, millis)
+            if proc is None or proc.stdin is None:
+                raise BrokenPipeError("object worker stopped")
+            write_frame(proc.stdin, framed, millis)
         except (BrokenPipeError, OSError, ValueError, AttributeError):
-            self._gone()
+            with self._lock:
+                self._busy = False
+                self._sent.pop(millis, None)
 
     def latest(self, now: float | None = None) -> tuple[int, list[DetectedObject] | None]:
         """Return (result_seq, detections), or (seq, None) when detection isn't ready/running."""
@@ -411,6 +424,7 @@ class ObjectTracker:
         return ObjectStats(frames=frames, last_ms=last_ms, avg_ms=avg_ms, fps=fps)
 
     def _read(self, proc: subprocess.Popen) -> None:
+        became_ready = False
         try:
             assert proc.stdout is not None
             for raw in proc.stdout:
@@ -419,6 +433,7 @@ class ObjectTracker:
                     continue
                 if line.startswith('{"ready"'):
                     self.why_not = ""
+                    became_ready = True
                     self._ready.set()
                     log.info("Desk object detection ready")
                     continue
@@ -480,6 +495,8 @@ class ObjectTracker:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        if not became_ready and proc is self.proc:
+            self.early_deaths += 1
         self._gone()
 
     def _gone(self) -> None:
@@ -492,11 +509,16 @@ class ObjectTracker:
                 self._busy = False
                 if not self.why_not:
                     self.why_not = "the object worker stopped"
-                log.warning(
-                    "Desk object detection stopped (%s); will try again in %.0f s",
-                    self.why_not,
-                    RESTART_SECONDS,
-                )
+                self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
+                if self.early_deaths >= MAX_EARLY_DEATHS or self.starts >= MAX_STARTS:
+                    self.starts = MAX_STARTS
+                    log.warning("Desk object detection off (%s)", self.why_not)
+                else:
+                    log.warning(
+                        "Desk object detection stopped (%s); will try again in %.0f s",
+                        self.why_not,
+                        self.retry_after,
+                    )
 
     def stop(self) -> None:
         proc, self.proc = self.proc, None
@@ -722,6 +744,32 @@ class DeskObjectMonitor:
                     )
 
         return block_unlock, decisions
+
+
+class Pacer:
+    """When desk objects are worth looking for. Always during a face check, for the phone
+    guard. Otherwise only the drink reminder needs them, so it looks in short bursts, long
+    enough to confirm a cup, every `idle_seconds`. That saves about half a processor core."""
+
+    def __init__(self, settings):
+        self.idle_seconds = float(settings.idle_seconds)
+        self.burst = (settings.confirm_frames + 1) / max(float(settings.fps), 0.05) + 0.5
+        self._since = float("-inf")  # when the latest burst began
+
+    def peek(self, now: float, checking_face: bool) -> bool:
+        """Non-mutating check matching due() for whether objects should be looked at now."""
+        if checking_face or self.idle_seconds <= 0:
+            return True
+        if now - self._since >= max(self.idle_seconds, self.burst):
+            return True
+        return now - self._since < self.burst
+
+    def due(self, now: float, checking_face: bool) -> bool:
+        if checking_face or self.idle_seconds <= 0:
+            return True
+        if now - self._since >= max(self.idle_seconds, self.burst):
+            self._since = now
+        return now - self._since < self.burst
 
 
 def build(settings) -> ObjectTracker | None:

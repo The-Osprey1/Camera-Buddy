@@ -46,11 +46,14 @@ for part in desk_presence setup; do
     mv "/opt/desk-presence/$part.new" "/opt/desk-presence/$part"
 done
 rm -rf /opt/desk-presence/desk_presence.old /opt/desk-presence/setup.old
+cp "$HERE/config.example.toml" /opt/desk-presence/config.example.toml.new
+chmod 644 /opt/desk-presence/config.example.toml.new
+mv /opt/desk-presence/config.example.toml.new /opt/desk-presence/config.example.toml
 sync
-chmod +x /opt/desk-presence/setup/*.sh /opt/desk-presence/setup/desk-check /opt/desk-presence/setup/desk-face
+chmod +x /opt/desk-presence/setup/*.sh /opt/desk-presence/setup/desk-check /opt/desk-presence/setup/desk-face /opt/desk-presence/setup/desk-ready /opt/desk-presence/setup/desk-body
 # desk-check or desk-face may be the one running this (through update.sh), so swap
 # them in one step instead of writing over them.
-for tool in desk-check desk-face; do
+for tool in desk-check desk-face desk-ready desk-body; do
     cp "/opt/desk-presence/setup/$tool" "/usr/local/bin/$tool.new"
     mv "/usr/local/bin/$tool.new" "/usr/local/bin/$tool"
 done
@@ -82,6 +85,12 @@ raspi-config nonint do_i2c 0
 printf 'i2c-dev\n' > /etc/modules-load.d/desk-presence-i2c.conf
 modprobe i2c-dev || true
 [ -e /dev/i2c-1 ] || RESTART_NEEDED=yes
+# The Pi runs this bus at 100 kHz unless told otherwise, which caps the OLED at about
+# 10 pictures a second. The SSD1306 is made for 400 kHz ("fast mode"): about 35 a second.
+if ! grep -q '^dtparam=i2c_arm_baudrate=' "$BOOT_CONFIG"; then
+    printf '\n[all]\n# Desk presence: faster OLED updates (I2C fast mode)\ndtparam=i2c_arm_baudrate=400000\n' >> "$BOOT_CONFIG"
+    RESTART_NEEDED=yes
+fi
 cp "$HERE/setup/99-desk-presence.rules" /etc/udev/rules.d/
 usermod -aG plugdev,dialout,video,i2c "$USER_NAME"
 

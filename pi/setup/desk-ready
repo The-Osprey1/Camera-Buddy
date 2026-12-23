@@ -1,0 +1,21 @@
+#!/bin/bash
+# desk-ready: the splitter-day check. Once the Pi is powered through the USB-C power
+# and data splitter and plugged into the PC, this proves the PC helper hears the Pi
+# and the PC receives the Pi's keys (it taps Shift once, which types nothing). Only if
+# you say yes, it presses Windows+L once to test locking. It changes no settings.
+# It pauses the background program while it uses the cable and starts it again
+# afterwards, even if you stop it with Ctrl+C.
+
+# Everything is inside main, so an update replacing this file mid-run is harmless.
+main() {
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "Type desk-ready without sudo."
+        return 1
+    fi
+    sudo systemctl stop desk-presence
+    trap 'sudo systemctl start desk-presence' EXIT
+    trap ':' INT # Ctrl+C stops the check, not this script
+    cd /opt/desk-presence && python3 -m desk_presence --config "$HOME/desk-presence/config.toml" ready
+}
+main "$@"
+exit

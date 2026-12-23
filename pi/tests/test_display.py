@@ -332,8 +332,8 @@ def test_countdown_uses_policy_and_pause_does_not_change_it(tmp_path):
                        clock=lambda: now[0], display=screen)
     app.handle(frame(0, [person()]))
     app.handle(frame(0.5, [person()]))
-    app.handle(frame(1))
-    assert screen.snapshots[-1].lock_seconds == 5
+    app.handle(frame(1))  # one missed frame: no countdown on the screen yet
+    assert screen.snapshots[-1].lock_seconds is None
     app.handle(frame(2))
     assert screen.snapshots[-1].lock_seconds == 4
     now[0] = 2

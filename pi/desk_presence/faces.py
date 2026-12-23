@@ -143,6 +143,9 @@ class FaceCheck:
 
     found: bool  # a face sits where the pose model put your head
     fits_body: bool = False
+    fit_reason: str = ""  # why it doesn't sit on your body (see body_fit)
+    shoulder_ratio: float | None = None  # face width / shoulder width
+    usual_ratio: float | None = None  # face width / your enrolled face width
     too_dark: bool = False
     similarity: float | None = None  # 0 to 1, how alike it is to your enrolled face
     real_score: float | None = None  # above the threshold: a real face; below: a photo or screen
@@ -155,6 +158,7 @@ class FaceCheck:
     pitch_ratio: float | None = None
     sharpness: float | None = None
     spoof_reason: str = ""
+    real_parts: dict | None = None  # each fake-face model's own score, for the log
     best_similarity: float | None = None
     model_mismatch: bool = False
     face_score: float | None = None
@@ -830,21 +834,55 @@ def on_head(box: tuple[float, float, float, float], point: tuple[float, float], 
     )
 
 
-def fits_body(box: tuple[float, float, float, float], body: Person, min_score: float, usual_width: float | None) -> bool:
-    """The face has to sit on a seated body at your normal distance from the camera.
+# A shoulder this close to the picture's edge, or past it, may simply be out of view.
+EDGE_MARGIN = 0.04
+
+
+def body_fit(
+    box: tuple[float, float, float, float], body: Person, min_score: float, usual_width: float | None
+) -> tuple[str, float | None, float | None]:
+    """Why the face doesn't sit on a seated body at your normal distance ("" if it does),
+    with the face's width as a share of the shoulders' and of your enrolled face's.
     A photo held up close is too big for the shoulders, and one held away is too small."""
     point = head_point(body, min_score)
-    if point is None or not on_head(box, point):
-        return False
-    if not (body.visible(LEFT_SHOULDER, min_score) and body.visible(RIGHT_SHOULDER, min_score)):
-        return False
-    shoulders = abs(body.keypoints[LEFT_SHOULDER][0] - body.keypoints[RIGHT_SHOULDER][0])
+    if point is None:
+        return "no_head", None, None
+    if not on_head(box, point):
+        return "off_head", None, None
     width = box[2]
-    if shoulders <= 0 or not FACE_TO_SHOULDERS[0] <= width / shoulders <= FACE_TO_SHOULDERS[1]:
-        return False
-    if usual_width:
-        return FACE_TO_USUAL[0] <= width / usual_width <= FACE_TO_USUAL[1]
-    return True
+    usual_ratio = width / usual_width if usual_width else None
+    left = body.visible(LEFT_SHOULDER, min_score)
+    right = body.visible(RIGHT_SHOULDER, min_score)
+    shoulder_ratio = None
+    if left and right:
+        (lx, ly), (rx, ry) = body.keypoints[LEFT_SHOULDER][:2], body.keypoints[RIGHT_SHOULDER][:2]
+        # Straight-line distance, so leaning to one side doesn't make the shoulders look narrow.
+        shoulders = math.hypot(lx - rx, ly - ry)
+        shoulder_ratio = width / shoulders if shoulders > 0 else None
+        if shoulder_ratio is None or shoulder_ratio > FACE_TO_SHOULDERS[1]:
+            return "big_for_shoulders", shoulder_ratio, usual_ratio
+        if shoulder_ratio < FACE_TO_SHOULDERS[0]:
+            return "small_for_shoulders", shoulder_ratio, usual_ratio
+    elif left or right:
+        # Sitting near the side of the picture: the other shoulder can be out of view.
+        # Only then, and only once your face size is known, that size has to do alone.
+        seen = body.keypoints[LEFT_SHOULDER if left else RIGHT_SHOULDER][0]
+        hidden = 2 * point[0] - seen  # mirrored about your head
+        if usual_ratio is None or EDGE_MARGIN <= hidden <= 1 - EDGE_MARGIN:
+            return "no_shoulders", None, usual_ratio
+    else:
+        return "no_shoulders", None, usual_ratio
+    if usual_ratio is not None:
+        if usual_ratio > FACE_TO_USUAL[1]:
+            return "bigger_than_usual", shoulder_ratio, usual_ratio
+        if usual_ratio < FACE_TO_USUAL[0]:
+            return "smaller_than_usual", shoulder_ratio, usual_ratio
+    return "", shoulder_ratio, usual_ratio
+
+
+def fits_body(box: tuple[float, float, float, float], body: Person, min_score: float, usual_width: float | None) -> bool:
+    """The face has to sit on a seated body at your normal distance from the camera."""
+    return body_fit(box, body, min_score, usual_width)[0] == ""
 
 
 def square_crop(image: np.ndarray, box: tuple[float, float, float, float], scale: float) -> np.ndarray:
@@ -1081,6 +1119,8 @@ def align_face_crop(cv2, image: np.ndarray, face: Face, size: int = 112) -> np.n
 class FaceEngine:
     """The offline face models. Pictures are BGR (OpenCV's usual colour order)."""
 
+    supports_crop = True
+
     def __init__(self, models_dir: str, unlock=None, preferred_model: str | None = None):
         try:
             import cv2
@@ -1242,6 +1282,9 @@ class FaceEngine:
         scales = (1.5, 2.0) if self.anti_spoof_multicrop else (1.5,)
         primary_scores = [self._real_score_primary(image, face, s) for s in scales]
         silent = self._real_score_silent_fas(image, face) if self.anti_spoof_multicrop else None
+        self.last_real_parts = {f"crop_{s}": round(float(v), 1) for s, v in zip(scales, primary_scores)}
+        if silent is not None:
+            self.last_real_parts["silent"] = round(float(silent), 1)
         return fuse_spoof_scores(primary_scores, silent)
 
     def brightness(self, image: np.ndarray, face: Face) -> float:
@@ -1315,6 +1358,36 @@ def benchmark_engine(engine, runs: int = 10, image_size: tuple[int, int] = (640,
     }
 
 
+def _offset_face(face: Face, dx: int, dy: int) -> Face:
+    """Shift a face detected inside a cropped region back into full-frame pixel space."""
+    x, y, fw, fh = face.box
+    row = np.array(face.row, copy=True)
+    if row.size >= 2:
+        row[0] += dx
+        row[1] += dy
+    if row.size >= 14:
+        row[4:14:2] += dx
+        row[5:14:2] += dy
+    return Face((x + dx, y + dy, fw, fh), face.score, row)
+
+
+def _head_crop_bounds(
+    point: tuple[float, float], w: int, h: int, fraction: float = 0.55, max_area_ratio: float = 0.7
+) -> tuple[int, int, int, int] | None:
+    """Return a generous (x1, y1, x2, y2) crop centered on the head point, or None."""
+    if w < 320 or h < 240:
+        return None
+    crop_w = int(round(w * fraction))
+    crop_h = int(round(h * fraction))
+    if crop_w <= 0 or crop_h <= 0 or (crop_w * crop_h) >= max_area_ratio * (w * h):
+        return None
+    cx = int(round(point[0] * w))
+    cy = int(round(point[1] * h))
+    x1 = max(0, min(w - crop_w, cx - crop_w // 2))
+    y1 = max(0, min(h - crop_h, cy - crop_h // 2))
+    return x1, y1, x1 + crop_w, y1 + crop_h
+
+
 def look(
     engine: FaceEngine,
     image: np.ndarray,
@@ -1326,6 +1399,7 @@ def look(
     temporal_spoof: TemporalAntiSpoof | None = None,
     now: float | None = None,
     spoof_generation: int | None = None,
+    check_real_on_mismatch: bool = False,
 ) -> tuple[FaceCheck, np.ndarray | None]:
     """Finds the face on the main body, checks orientation/light, matches and runs anti-spoof.
     Also returns its embedding vector, for enrolling."""
@@ -1334,16 +1408,35 @@ def look(
     if point is None:
         return FaceCheck(found=False), None
     candidates = []
-    for face in engine.find(image):
-        x, y, fw, fh = face.box
-        box = (x / w, y / h, fw / w, fh / h)
-        if on_head(box, point):
-            candidates.append((fw * fh, face, box))
+    crop_bounds = (
+        _head_crop_bounds(point, w, h)
+        if getattr(engine, "supports_crop", True)
+        else None
+    )
+    if crop_bounds is not None:
+        x1, y1, x2, y2 = crop_bounds
+        crop = np.ascontiguousarray(image[y1:y2, x1:x2])
+        for raw_face in engine.find(crop):
+            face = _offset_face(raw_face, x1, y1)
+            x, y, fw, fh = face.box
+            box = (x / w, y / h, fw / w, fh / h)
+            if on_head(box, point):
+                candidates.append((fw * fh, face, box))
+    if not candidates:
+        for face in engine.find(image):
+            x, y, fw, fh = face.box
+            box = (x / w, y / h, fw / w, fh / h)
+            if on_head(box, point):
+                candidates.append((fw * fh, face, box))
     if not candidates:
         return FaceCheck(found=False), None
     _, face, box = max(candidates, key=lambda c: c[0])
     usual = faceprint.usual_width if faceprint is not None else None
-    check = FaceCheck(found=True, fits_body=fits_body(box, body, min_score, usual), width=box[2])
+    fit_reason, shoulder_ratio, usual_ratio = body_fit(box, body, min_score, usual)
+    check = FaceCheck(
+        found=True, fits_body=fit_reason == "", width=box[2], fit_reason=fit_reason,
+        shoulder_ratio=shoulder_ratio, usual_ratio=usual_ratio,
+    )
     check.face_score = float(face.score)
     check.brightness = engine.brightness(image, face)
     check.too_dark = check.brightness < MIN_FACE_BRIGHTNESS
@@ -1387,7 +1480,18 @@ def look(
         check.similarity = sim
         check.best_similarity = best_sim
 
+    if (
+        faceprint is not None
+        and unlock is not None
+        and check.similarity is not None
+        and check.similarity < unlock.match_threshold
+        and not check_real_on_mismatch
+    ):
+        check.real_score = None
+        return check, vector
+
     raw_real = engine.real_score(image, face)
+    check.real_parts = getattr(engine, "last_real_parts", None)
     if temporal_spoof is not None:
         ts = time.monotonic() if now is None else float(now)
         real, spoof_reason = temporal_spoof.update(

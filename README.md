@@ -104,7 +104,7 @@ asleep, a "?" or "!". Buddy is cheerier for a while after you come back or wave,
 drowsier late at night (by the Pi's clock). A caption under them says what's happening when it matters: the
 countdown, a lock held because you're typing, someone behind you, a face-unlock result or a
 problem (on a lit bar). Starting up, camera problems and `desk-check` still use the text
-screen. If the eyes look away from you rather than at you, set `eyes_mirror = true`. For
+screen. A small mouth under the eyes smiles, frowns, gapes and chatters with the mood (`mouth = false` hides it). The eyes run at 30 pictures a second (`fps`); setup switches the I2C bus to 400 kHz for that, since the Pi's default 100 kHz caps this screen at about 10 (it takes effect after a restart). If the eyes look away from you rather than at you, set `eyes_mirror = true`. For
 the text status screen all the time, set `style = "status"`.
 
 Switch the Pi off before wiring. Check the module's specifications confirm **3.3 V
@@ -214,7 +214,7 @@ Buddy reads whole-arm gestures from the same body points it uses for locking, an
 | --- | --- |
 | **Wave** | Buddy waves back on its screen, then shows the list of gestures. Nothing else. |
 | **Both hands up**, above your head, for 1 second | Pause or resume, like Ctrl + Alt + P. |
-| **One hand at your ear** for 1 second, as when you take a call | The PC helper presses the Play/Pause media key, so music or a video stops. |
+| **One hand at your ear** for 1 second, as when you take a call (off unless you set `phone = true`, because resting your head on your hand sets it off) | The PC helper presses the Play/Pause media key, so music or a video stops. |
 | **One arm straight up**, still, for 2 seconds | Locks the PC now. Face unlock won't undo a lock you asked for. In practice mode it only writes it down. |
 
 ### Hand signs (hand tracking)
@@ -234,6 +234,24 @@ A sign only counts with your hand raised (not resting on the desk) and when the 
 
 While you hold a pose, the screen shows a bar filling up, so you can see it's been understood. Buddy also perks up on the first swing of a wave, cancels a dimming/lock countdown if you wave, and shows urgent alerts, countdowns, and hold bars right over the gesture guide. Hands resting on or behind your head don't count. Switch any of them off under `[gestures]` in `~/desk-presence/config.toml`. The Pi's event log notes each gesture (`gesture`), and `helper.log` notes waves and Play/Pause. To tune framing and motion thresholds live (pressing no keys): `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml gesture-test`.
 
+### Rock, paper, scissors
+
+Hold up a fist for a moment (a bar fills under "HOLD TO PLAY"). Buddy counts **ROCK... PAPER... SCISSORS... SHOOT!** while pumping its own fist on the screen. On SHOOT, throw a fist (rock), an open palm (paper) or a peace sign (scissors); Buddy picks its throw at random before it looks at yours. It shows both throws, who won and the score, then plays the next round, until one of you has 3 wins (`first_to`). It stops early if it sees no hand in two rounds, or if you leave. While a game is on, your throws never pause Buddy, play music or lock the PC. The PC helper chirps for each round (`GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`), and the event log notes each round (`game`). Settings are under `[games]`.
+
+### Winks and smiles (look straight at Buddy)
+
+Sit and look straight at Buddy for half a second and it smiles back at you with soft, happy eyes. While you look at it:
+
+| You | Buddy |
+| --- | --- |
+| **Wink** (one eye shut for a moment) | Winks back, and the PC helper chirps. |
+| **Smile** for about half a second | Grins and hops with a beating heart. |
+| **Thumbs up** | Says thanks with a heart (see Hand signs). |
+
+The body pose model knows where your head is but not your eyelids or mouth, so Buddy crops a small picture of your head (at most 192 pixels a side) about 6 times a second and hands it to MediaPipe's face landmarker, running in the same Python folder as hand tracking. Only a few numbers come back: how shut each eye is, how much you smile, and which way your head faces. Pictures go through a pipe in memory and are never saved. It only runs while you sit facing Buddy (both eyes and your nose in view), never while paused or while the PC is locked. A blink shuts both eyes and is quicker, so it isn't taken for a wink; facing another screen or looking down at the keyboard doesn't count as looking at Buddy.
+
+Install and updates download the face model (`sudo /opt/desk-presence/setup/get-hands.sh` does it by hand). Tune or switch reactions off under `[expressions]` in `~/desk-presence/config.toml`: `max_turn`, `min_nod` and `max_nod` set how straight on you must face it, `fps` trades reaction speed for processor time, and `wink`, `smile` and `look_back` switch single reactions off. The event log notes each one (`expression`), and `expressions_off` with the reason if the face reader can't run.
+
 ## Setting up the PC helper (optional, recommended)
 
 Locking works without it. The helper adds the Ctrl + Alt + P pause switch and Buddy's sounds (a short robot chirp for each event; `py desk_helper.py --sounds` plays them all and says what each means), tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
@@ -249,6 +267,10 @@ To run it in a window instead: `py desk_helper.py`. To stop it and take it out o
 ## The PC doesn't see the Pi
 
 If the helper keeps waiting and no COM port appears, follow [the step-by-step check](docs/pi-not-showing-up.md). It starts with the cable and the Pi's lights and ends with the card.
+
+## Splitter day: `desk-ready`
+
+Once the Pi runs from its own supply through the USB-C power and data splitter and the PC shows its COM port again, type `desk-ready` on the Pi. In about a minute it checks that the Pi is set up as a USB keyboard, that the PC helper is talking to it (lock status, keyboard use and the time), and that the PC really receives the Pi's keys: you keep your hands off for 5 seconds and the Pi taps Shift once, which types nothing. Only if you answer yes does it press Windows+L once and wait for you to unlock by hand. It changes no settings, stays in practice mode, and ends with what your settings say and the steps to go live.
 
 ## Practice week, then going live
 
@@ -296,7 +318,7 @@ To switch it on for real, set `practice_mode = false` and, under `[unlock]`, `mo
 - It looks for 30 seconds after you sit down (`give_up_seconds`), then waits for you to leave and come back. Too dark to judge, or paused (Ctrl + Alt + P), means it does nothing.
 - A digits-only PIN is typed without Enter (Windows signs in by itself after the last digit). A PIN with letters gets Enter straight after. Letters assume an English keyboard layout.
 
-Honest limits: this stops printed photos, phone and tablet screens and anyone at home trying a trick, but it isn't as strong as a Windows Hello infrared camera, and it won't stop a determined attacker with a realistic mask. Not built yet from the plan: the phone-in-view check, the LED ring challenge and the phone-nearby (Bluetooth) check.
+Honest limits: this stops printed photos, phone and tablet screens and anyone at home trying a trick, but it isn't as strong as a Windows Hello infrared camera, and it won't stop a determined attacker with a realistic mask. Not built yet from the plan: the LED ring challenge and the phone-nearby (Bluetooth) check.
 
 Works on Raspberry Pi OS Bookworm (OpenCV 4.6, with the first YuNet face finder) and Trixie or newer (OpenCV 4.8+, with the newer one).
 
@@ -321,12 +343,29 @@ It lists each day (desk time, breaks, longest stretch, upright share, first and 
 
 The Pi has no clock battery, so it takes the date and time from the PC helper, or from its own clock once that has been set from the internet. Until one of them says, it keeps the totals in memory; with neither for half an hour it uses its own clock anyway. The day starts at 4 AM (`day_starts_hour`), so a late night counts with the evening before. All settings are under `[habits]` in `config.example.toml`.
 
+## Version 3 body: motors, light ring, touch pad and speaker
+
+The version 3 body adds pan and tilt servos, a 16-light ring, a touch pad and a speaker. The software for them is ready and **off by default**, so a Buddy without them is unchanged. Once the body is built:
+
+1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It turns on the two servo PWM channels (GPIO12 and 13), SPI for the ring (GPIO10), the I2S sound card, and turns off the headphone audio that shares the servos' PWM. It keeps a copy of the old `config.txt`.
+2. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch) and says what to switch on.
+3. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
+
+What they do:
+
+- **Motors** turn the head left and right to keep you in the middle of the picture, which also helps the face check. They only follow the person in the chair, never search the room, and go back to rest 20 seconds after you leave. Tilting to follow you is off by default, because Buddy tells sitting from standing by how high your head is in the picture. While the head turns, motion-based waving is ignored.
+- **The light ring** shows what Buddy is doing: teal while you sit, amber when you stand, red filling up as a lock gets close, purple for a practice lock, green when it recognizes you, blue while paused, and dark when nobody is there.
+- **The touch pad**: a tap says hello and shows today's summary; holding it pauses or resumes Buddy.
+- **The speaker** plays Buddy's chirps (made on the Pi, nothing recorded). The microphone is wired but not used yet.
+
+A part that can't start (no overlay, a loose wire) is noted in the log as `body_part_off` and left off; the rest of Buddy keeps running.
+
 ## Messages on the cable
 
 The Pi and the helper only ever send these lines, and ignore anything else:
 
 - PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `TIME` followed by the PC's local date and time as digits (every minute, for the habit history), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 
@@ -339,5 +378,5 @@ The tests don't need a Pi or a camera.
 
 ## Not done yet
 
-- The rest of the anti-spoofing layers: phone-in-view check, LED ring challenge, phone nearby over Bluetooth
+- The rest of the anti-spoofing layers: LED ring challenge, phone nearby over Bluetooth
 - Extras: pausing music when you leave

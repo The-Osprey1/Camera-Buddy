@@ -47,7 +47,7 @@ def play(detector, poses, step=0.1, start=0.0):
 
 
 def detector(**changes):
-    return GestureDetector(GestureSettings(**changes))
+    return GestureDetector(GestureSettings(**{"phone": True, **changes}))
 
 
 def waving(seconds=2.0, hz=1.5, step=0.1):
@@ -175,7 +175,7 @@ def frames(people, start, seconds, step=0.1):
 
 
 def buddy(tmp_path):
-    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"), gestures=GestureSettings(phone=True))
     helper = FakeHelper()
     helper.pc_locked = False
     kb = PracticeKeyboard()
@@ -343,8 +343,9 @@ def test_wants_images_persists_across_brief_away_flicker(tmp_path):
     app.tracker.update = lambda f, real=app.tracker.update: replace(real(f), state=State.AWAY)
     app.handle(Frame(2.0, [body()], 100.0))
     assert app.wants_images
-    # Once no body is detected at all, stop requesting full images.
+    # Once no body is detected for longer than a flicker, stop requesting full images.
     app.handle(Frame(2.1, [], 100.0))
+    app.handle(Frame(3.2, [], 100.0))
     assert not app.wants_images
 
 

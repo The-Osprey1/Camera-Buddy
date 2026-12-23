@@ -849,6 +849,7 @@ class HandTracker:
         self._last_millis = -1
         self._sent: dict[int, _PendingFrame] = {}  # picture time (ms): metadata when sent
         self._result: tuple[float, list[Hand]] = (float("-inf"), [])
+        self._raw_result: tuple[float, list[Hand]] = (float("-inf"), [])
         self._ready = threading.Event()
         self._smoother = HandSmoother(window=smooth_window)
 
@@ -1071,6 +1072,20 @@ class HandTracker:
             return []
         return list(hands)
 
+    def hands_raw(self, now: float | None = None) -> list[Hand] | None:
+        """The latest unsmoothed hands (no temporal smoother lag), [] for none, or
+        None when hand tracking isn't working."""
+        now = self.clock() if now is None else now
+        if not self.running:
+            return None
+        if not self._ready.is_set():
+            return None  # still loading the model
+        with self._lock:
+            seen_at, hands = self._raw_result
+        if now - seen_at > FRESH_SECONDS:
+            return []
+        return list(hands)
+
     def _read(self, proc: subprocess.Popen) -> None:
         became_ready = False
         for raw in proc.stdout:
@@ -1123,6 +1138,7 @@ class HandTracker:
                     self._last_hand_at = sent
 
                 smoothed = self._smoother.update(remapped, sent)
+                self._raw_result = (sent, remapped)
                 self._result = (sent, smoothed)
                 self._busy = False
         try:

@@ -35,6 +35,10 @@ MEDIAPIPE=mediapipe==0.10.18
 MODEL_URL=https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task
 MODEL_SUM=97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482
 MODEL="$MODELS/gesture_recognizer.task"
+# The face model behind winks and smiles (expressions.py), run by the same Python folder.
+FACE_URL=https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+FACE_SUM=64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+FACE_MODEL="$MODELS/face_landmarker.task"
 
 FAILED=no
 if [ "$(uname -m)" != aarch64 ]; then
@@ -52,6 +56,18 @@ if ! echo "$MODEL_SUM  $MODEL" | sha256sum -c --status 2>/dev/null; then
     else
         rm -f "$MODEL.part"
         echo "Couldn't download the hand gesture model (is the Pi online?)."
+        FAILED=yes
+    fi
+fi
+if ! echo "$FACE_SUM  $FACE_MODEL" | sha256sum -c --status 2>/dev/null; then
+    echo "Downloading the face model (for winks and smiles)..."
+    if curl -fsSL --max-time 300 -o "$FACE_MODEL.part" "$FACE_URL" &&
+        echo "$FACE_SUM  $FACE_MODEL.part" | sha256sum -c --status; then
+        mv "$FACE_MODEL.part" "$FACE_MODEL"
+        chmod 644 "$FACE_MODEL"
+    else
+        rm -f "$FACE_MODEL.part"
+        echo "Couldn't download the face model; Buddy won't see winks or smiles."
         FAILED=yes
     fi
 fi

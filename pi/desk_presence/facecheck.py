@@ -88,12 +88,16 @@ class Tally:
     too_blurry: int = 0
     model_mismatch: bool = False
     facing_reasons: list[str] = field(default_factory=list)
+    fit_reasons: list[str] = field(default_factory=list)
     checks: list[faces.FaceCheck] = field(default_factory=list)  # the usable ones
     vectors: list[np.ndarray] = field(default_factory=list)
     qualities: list[float] = field(default_factory=list)
     poses: list[tuple[float, float, float]] = field(default_factory=list)
     unlock_after: float | None = None  # practice unlock rules: seconds until it would have unlocked
     refused_as_fake: bool = False
+
+    def _off_body_note(self) -> str:
+        return _off_body_note_for(self.fit_reasons)
 
     def main_trouble(self) -> str:
         """The likeliest reason it didn't get good looks at you."""
@@ -109,13 +113,33 @@ class Tally:
             (self.nobody, "it couldn't see anyone in the chair. Point the camera at your chair."),
             (self.someone_else_too, "someone else was in view. Try again on your own."),
             (self.no_face, "it saw your body but not your face. Face the screen, and check your face isn't at the edge of the picture."),
-            (self.not_on_body, "the face it found didn't line up with your body. Sit square to the camera."),
+            (self.not_on_body, self._off_body_note()),
             (self.too_dark, "your face was too dark. Turn on a lamp or the room light."),
             (self.not_facing, facing_note),
             (self.too_blurry, "your face was blurred. Hold steady for a moment while it looks."),
         ]
         count, text = max(troubles, key=lambda t: t[0])
         return text if count else "it didn't get enough good looks at you."
+
+
+_FIT_ADVICE = {
+    "no_head": "it couldn't place your head. Sit so your head and shoulders are in view",
+    "off_head": "the face it found wasn't on your head. Sit so you're nearer the middle of the picture",
+    "no_shoulders": "it couldn't see both your shoulders. Sit so both shoulders are in view, or turn Buddy towards you",
+    "big_for_shoulders": "your face looked big for your shoulders, as if turned side-on to the camera. Turn Buddy so it faces you",
+    "small_for_shoulders": "your face looked small for your shoulders. Lean in a little",
+    "bigger_than_usual": "you were much closer than when you enrolled. Sit back, or type desk-face add from here",
+    "smaller_than_usual": "you were much further away than when you enrolled. Sit closer, or type desk-face add from here",
+}
+
+
+def _off_body_note_for(reasons: list[str]) -> str:
+    base = "the face it found didn't line up with your body"
+    if not reasons:
+        return base + ". Sit square to the camera."
+    top = Counter(reasons).most_common(1)[0][0]
+    hint = _FIT_ADVICE.get(top)
+    return f"{base}: {hint}." if hint else base + ". Sit square to the camera."
 
 
 def _image_has_variation(image: np.ndarray) -> bool:
@@ -208,11 +232,14 @@ def look(
     check, vector = faces.look(
         engine, frame.image, bodies[0], score, faceprint,
         unlock=unlock, temporal_spoof=temporal_spoof, now=frame.time,
+        check_real_on_mismatch=True,
     )
     if not check.found:
         tally.no_face += 1
     elif not check.fits_body:
         tally.not_on_body += 1
+        if check.fit_reason:
+            tally.fit_reasons.append(check.fit_reason)
     elif check.too_dark:
         tally.too_dark += 1
     elif not check.facing_screen:

@@ -125,6 +125,41 @@ def test_face_needs_both_shoulders():
     assert not faces.fits_body(face_box(), body, 0.3, None)
 
 
+def test_each_off_body_look_says_why():
+    body = person()
+    assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == ""
+    assert faces.body_fit(face_box(x=0.8), body, 0.3, None)[0] == "off_head"
+    why, to_shoulders, _ = faces.body_fit(face_box(width=0.35), body, 0.3, None)
+    assert why == "big_for_shoulders" and to_shoulders == pytest.approx(0.35 / 0.3)
+    assert faces.body_fit(face_box(width=0.04), body, 0.3, None)[0] == "small_for_shoulders"
+    why, _, to_usual = faces.body_fit(face_box(width=0.2), body, 0.3, 0.1)
+    assert why == "bigger_than_usual" and to_usual == pytest.approx(2.0)
+
+
+def test_leaning_shoulders_are_measured_straight_across():
+    body = person()
+    # Leaning: the left shoulder drops, so side to side they're only 0.2 apart, 0.3 in a line.
+    body.keypoints[5] = (0.4, 0.82, 0.9)
+    body.keypoints[6] = (0.6, 0.6, 0.9)
+    assert faces.fits_body(face_box(width=0.2), body, 0.3, None)
+
+
+def test_a_shoulder_out_of_view_at_the_edge_is_allowed_once_your_size_is_known():
+    body = person(x=0.12)  # at the picture's left edge: the left shoulder is out of view
+    body.keypoints[5] = (0.0, 0.0, 0.0)
+    box = face_box(x=0.12)
+    assert faces.fits_body(box, body, 0.3, usual_width=0.12)
+    # Not without your enrolled size, and a photo held up close is still too big.
+    assert faces.body_fit(box, body, 0.3, None)[0] == "no_shoulders"
+    assert faces.body_fit(face_box(x=0.12, width=0.25), body, 0.3, 0.12)[0] == "bigger_than_usual"
+
+
+def test_a_missing_shoulder_in_the_middle_of_the_picture_still_refuses():
+    body = person()
+    body.keypoints[5] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == "no_shoulders"
+
+
 def test_look_finds_you():
     engine = FakeEngine()
     check, vector = faces.look(engine, IMAGE, person(), 0.3, faceprint())
@@ -616,3 +651,145 @@ def test_unlock_config_backward_compat_and_validation(tmp_path):
         f.write_text(bad)
         with pytest.raises(ValueError, match="."):
             config.load(f)
+
+
+def test_look_skips_real_score_on_mismatch_unless_requested():
+    class CountingEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.real_calls = 0
+
+        def real_score(self, _image, _face):
+            self.real_calls += 1
+            return 2.5
+
+    class CountingSpoof(faces.TemporalAntiSpoof):
+        def __init__(self):
+            super().__init__()
+            self.updates = 0
+
+        def update(self, *args, **kwargs):
+            self.updates += 1
+            return super().update(*args, **kwargs)
+
+    eng = CountingEngine()
+    eng.faces = [(face_box(), SOMEONE_ELSE, 2.5)]
+    spoof = CountingSpoof()
+    unlock = UnlockSettings(match_threshold=0.5)
+
+    check, _ = faces.look(eng, IMAGE, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.0)
+    assert check.usable and check.similarity < 0.5
+    assert check.real_score is None
+    assert eng.real_calls == 0 and spoof.updates == 0
+
+    check2, _ = faces.look(
+        eng, IMAGE, person(), 0.3, faceprint(), unlock=unlock,
+        temporal_spoof=spoof, now=1.2, check_real_on_mismatch=True,
+    )
+    assert check2.real_score == pytest.approx(2.5)
+    assert eng.real_calls == 1 and spoof.updates == 1
+
+
+def test_look_head_crop_hit_offsets_box_and_landmarks():
+    # person() nose is at (0.5, 0.4) -> crop on 640x480 is 352x264 at (x1=144, y1=60).
+    full_box = face_box()
+    full_px = (full_box[0] * W, full_box[1] * H, full_box[2] * W, full_box[3] * H)
+    full_face = make_face(box=full_px, yaw_shift=0.0, roll_deg=0.0, pitch_ratio=0.5)
+    x1, y1 = 144, 60
+    crop_row = full_face.row.copy()
+    crop_row[0] -= x1
+    crop_row[1] -= y1
+    crop_row[4:14:2] -= x1
+    crop_row[5:14:2] -= y1
+    crop_face = Face((full_px[0] - x1, full_px[1] - y1, full_px[2], full_px[3]), 0.95, crop_row)
+
+    class CropEngine:
+        supports_crop = True
+
+        def __init__(self):
+            self.shapes = []
+            self.seen_face = None
+
+        def find(self, image):
+            self.shapes.append(image.shape[:2])
+            if image.shape[:2] == (264, 352):
+                return [crop_face]
+            raise AssertionError("full-frame find should not run after a crop hit")
+
+        def describe(self, _image, face):
+            self.seen_face = face
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = CropEngine()
+    check, vec = faces.look(eng, IMAGE, person(), 0.3, faceprint())
+    assert eng.shapes == [(264, 352)]
+    assert check.usable and vec is not None
+    assert eng.seen_face.box == pytest.approx(full_px)
+    assert np.allclose(eng.seen_face.row[:14], full_face.row[:14])
+
+
+def test_look_head_crop_falls_back_to_full_frame_on_miss():
+    full_box = face_box()
+    full_px = (full_box[0] * W, full_box[1] * H, full_box[2] * W, full_box[3] * H)
+    full_face = make_face(box=full_px)
+
+    class FallbackEngine:
+        supports_crop = True
+
+        def __init__(self):
+            self.shapes = []
+
+        def find(self, image):
+            self.shapes.append(image.shape[:2])
+            if image.shape[:2] == (264, 352):
+                return []
+            return [full_face]
+
+        def describe(self, _image, _face):
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = FallbackEngine()
+    check, vec = faces.look(eng, IMAGE, person(), 0.3, faceprint())
+    assert eng.shapes == [(264, 352), (480, 640)]
+    assert check.usable and vec is not None
+
+
+def test_look_skips_crop_for_small_image():
+    small_img = np.zeros((200, 300, 3), dtype=np.uint8)
+    small_face = make_face(box=(132.0, 58.0, 36.0, 47.0))
+
+    class SmallEngine:
+        supports_crop = True
+
+        def __init__(self):
+            self.shapes = []
+
+        def find(self, image):
+            self.shapes.append(image.shape[:2])
+            return [small_face]
+
+        def describe(self, _image, _face):
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = SmallEngine()
+    check, vec = faces.look(eng, small_img, person(), 0.3, faceprint())
+    assert eng.shapes == [(200, 300)]
+    assert check.usable and vec is not None
