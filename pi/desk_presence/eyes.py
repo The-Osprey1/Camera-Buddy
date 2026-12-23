@@ -167,6 +167,12 @@ def choose(s, now: float, mirror: bool = False) -> Look:
         return Look("sleepy", caption="TOO DARK TO SEE", extra="zzz")
     if action == "HELD: TYPING":
         return Look("curious", you, caption="TYPING: LOCK HELD", extra="question")
+    if action == "HELD: ON CALL":
+        return Look("calm", you, caption="CALL: LOCK HELD")
+    if action == "FOCUS DONE":
+        return Look("happy", you, caption="FOCUS DONE!", bounce=True)
+    if action == "BREAK DONE":
+        return Look("happy", you, caption="BREAK OVER", bounce=True)
     if action in ("WOULD LOCK", "LOCK SENT"):
         return Look("sleep", caption="TEST: WOULD LOCK" if action == "WOULD LOCK" else "LOCKED", extra="zzz")
     if locked:
@@ -175,6 +181,18 @@ def choose(s, now: float, mirror: bool = False) -> Look:
         return Look("sleep", extra="zzz")
     if s.wave_hint:
         return Look("curious", you, 0.0)
+    progress = s.focus_progress if (s.focus_progress is not None and math.isfinite(s.focus_progress)) else None
+    wander = s.state is State.AWAY
+    gx = 0.0 if wander else you
+    gy = 0.0 if wander else (-0.9 if s.state is State.STOOD_UP else 0.1)
+    if s.on_call:
+        caption = f"ON CALL / {s.focus_label}" if s.focus_label else "ON CALL"
+        return Look("calm", gx, gy, caption=caption, wander=wander, progress=progress if s.focus_label else None)
+    if s.focus_label:
+        if wander:
+            return Look("calm", wander=True, caption=s.focus_label, progress=progress)
+        mood = "happy" if s.focus_label.startswith("BREAK") else "focused"
+        return Look(mood, gx, gy, caption=s.focus_label, progress=progress)
     if s.state is State.STOOD_UP:
         return Look("calm", you, -0.9)
     if s.state is State.AWAY:
@@ -561,7 +579,7 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         _mark(d, now, "!")
     if look.game is not None:
         _game(d, look.game, now)
-    if look.progress is not None:
+    if look.progress is not None and math.isfinite(look.progress):
         d.rectangle((14, CAPTION_Y - 5, 113, CAPTION_Y - 3), outline=1)
         d.rectangle((14, CAPTION_Y - 5, 14 + round(99 * max(0.0, min(1.0, look.progress))), CAPTION_Y - 3), fill=1)
     if look.caption:

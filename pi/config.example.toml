@@ -211,6 +211,27 @@ three_fingers = "mic_mute"
 four_fingers = "media_next"
 five_fingers = ""
 
+[focus]
+# "On Call" meeting guard and visual OLED Pomodoro focus timer.
+# The Windows helper checks locally whether an app is using your mic or webcam (no
+# network calls, no camera capture) and tells the Pi "CALL ON" / "CALL OFF".
+enabled = true
+# Practice mode first: logs when a call would have held an auto-lock (would_hold_lock_call)
+# without changing real locking. Set to false once you're happy with the logs.
+practice_mode = true
+# Hold brief slouch or camera-dropout auto-locks while you're listening on a call.
+hold_lock_on_call = true
+# Safety default (false): if you actually walk away during a call, still lock once
+# call_dropout_grace_seconds passes. Set true only if you want calls to hold locks while away.
+hold_lock_while_away = false
+# How many seconds a brief slouch or camera dropout is held during a call (0 to 300).
+call_dropout_grace_seconds = 20.0
+# If the PC helper stops refreshing CALL ON for this long (5 to 600 s), clear "on call" safely.
+call_timeout_seconds = 30.0
+# Default Pomodoro focus and break lengths in minutes (work: 1 to 240, break: 0 to 120).
+work_minutes = 25
+break_minutes = 5
+
 [media]
 # Native USB media keys (/dev/hidg1, Consumer Control) created by setup/usb-gadget.sh.
 # Works directly over USB-C without needing the PC helper, once the USB-C splitter is fitted.
