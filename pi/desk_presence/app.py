@@ -95,6 +95,7 @@ class DeskPresence:
         self._state_lock = threading.Lock()
         self.display = display
         self._display_lock = threading.Lock()
+        self._ui_state_lock = threading.Lock()  # never acquire while holding _display_lock
         self._display_snapshot: Snapshot | None = None
         self._display_action = ("", 0.0)
         self._face_result = ("", 0.0)
@@ -213,7 +214,7 @@ class DeskPresence:
                 self.events.write("undimmed", reason=decision.reason)
                 self.helper.send(protocol.UNDIM)
             elif decision.action == "lock_held":
-                self._display_action = ("HELD: TYPING", frame.time + RESULT_SECONDS)
+                self._set_display_action("HELD: TYPING", frame.time + RESULT_SECONDS)
                 self.events.write("lock_held", reason=decision.reason)
                 self.helper.send(protocol.LOCK_HELD)
             elif decision.action == "warn_second_person":
@@ -253,18 +254,23 @@ class DeskPresence:
         if self.body is not None:
             self.body.moment(kind, now)
 
+    def _set_display_action(self, text: str, until: float) -> None:
+        with self._ui_state_lock:
+            self._display_action = (text, until)
+
     def touched(self) -> None:
         """A tap on the touch pad: hello, and today's summary."""
         now = self.clock()
-        self._display_action = ("HELLO", now + RESULT_SECONDS)
-        self.show_card("TODAY", now + RESULT_SECONDS)
+        with self._ui_state_lock:
+            self._display_action = ("HELLO", now + RESULT_SECONDS)
+            self._show_card_locked("TODAY", now + RESULT_SECONDS)
         self.body_moment("hello", now)
 
     def press_lock(self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool) -> None:
         """Windows+L, or in practice mode what it would have done. Face unlock only follows
         a lock because you walked away, never one you asked for with a gesture."""
         if self.settings.practice_mode:
-            self._display_action = ("WOULD LOCK", now + RESULT_SECONDS)
+            self._set_display_action("WOULD LOCK", now + RESULT_SECONDS)
             self.body_moment("would_lock", now)
             self.events.write("would_lock", reason=reason, pc_locked=pc_locked)
             self.helper.send(protocol.WOULD_LOCK)
@@ -277,12 +283,12 @@ class DeskPresence:
         try:
             self.keyboard.lock_pc()
         except OSError as e:
-            self._display_action = ("LOCK FAILED", now + RESULT_SECONDS)
+            self._set_display_action("LOCK FAILED", now + RESULT_SECONDS)
             # Usually the cable isn't plugged into the PC.
             self.events.write("lock_failed", reason=reason, error=str(e))
             log.warning("Could not press Windows+L: %s", e)
         else:
-            self._display_action = ("LOCK SENT", now + RESULT_SECONDS)
+            self._set_display_action("LOCK SENT", now + RESULT_SECONDS)
             self.body_moment("lock", now)
             self.events.write("locked", reason=reason)
             if face_unlock:
@@ -314,11 +320,11 @@ class DeskPresence:
             return
         now = frame.time
         if paused and gesture not in ("wave", "hands_up", "palm", "thumbs_up"):
-            self._display_action = ("PAUSED", now + RESULT_SECONDS)
+            self._set_display_action("PAUSED", now + RESULT_SECONDS)
             return  # nothing happened, so nothing to note down
         self.events.write("gesture", name=gesture)
         if gesture == "wave":
-            self._display_action = ("HELLO", now + HELLO_SECONDS)
+            self._set_display_action("HELLO", now + HELLO_SECONDS)
             if not paused and self.policy.absent_since is not None:
                 # Waving proves you're still at your desk even if an arm hid a shoulder.
                 self.policy.absent_since = None
@@ -329,15 +335,16 @@ class DeskPresence:
             self.helper.send(protocol.GESTURE_WAVE)
             self.body_moment("wave", now)
         elif gesture == "thumbs_up":
-            self._display_action = ("THUMBS UP", now + RESULT_SECONDS)
-            self.show_card("TODAY", now + RESULT_SECONDS)
+            with self._ui_state_lock:
+                self._display_action = ("THUMBS UP", now + RESULT_SECONDS)
+                self._show_card_locked("TODAY", now + RESULT_SECONDS)
         elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
             with self._state_lock:
                 until = self.pause.until
-            self._display_action = ("PAUSED" if until is not None else "RESUMED", now + RESULT_SECONDS)
+            self._set_display_action("PAUSED" if until is not None else "RESUMED", now + RESULT_SECONDS)
         elif gesture in ("phone", "victory"):
-            self._display_action = ("PLAY/PAUSE", now + RESULT_SECONDS)
+            self._set_display_action("PLAY/PAUSE", now + RESULT_SECONDS)
             self.helper.send(protocol.MEDIA_PLAY_PAUSE)
         elif gesture in ("lock", "point"):
             if pc_locked is True:
@@ -368,12 +375,12 @@ class DeskPresence:
                 self.looking = False
             elif moment == "wink":
                 self.events.write("expression", name="wink")
-                self._display_action = ("WINK", now + WINK_SECONDS)
+                self._set_display_action("WINK", now + WINK_SECONDS)
                 self.body_moment("wave", now)
                 self.helper.send(protocol.FACE_WINK)
             elif moment == "smile":
                 self.events.write("expression", name="smile")
-                self._display_action = ("SMILE BACK", now + RESULT_SECONDS)
+                self._set_display_action("SMILE BACK", now + RESULT_SECONDS)
                 self.body_moment("smile", now)
                 self.helper.send(protocol.FACE_SMILE)
 
@@ -390,11 +397,15 @@ class DeskPresence:
             else:
                 self.events.write("expressions_on")
 
-    def show_card(self, title: str, start: float, stats=None) -> None:
-        """A daily summary on the screen for a few seconds, from `start`."""
+    def _show_card_locked(self, title: str, start: float, stats=None) -> None:
         if self.habits is None:
             return
         self._card = (self.habits.card(title, stats), start, start + self.settings.habits.summary_seconds)
+
+    def show_card(self, title: str, start: float, stats=None) -> None:
+        """A daily summary on the screen for a few seconds, from `start`."""
+        with self._ui_state_lock:
+            self._show_card_locked(title, start, stats)
 
     def handle_habits(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
         """Adds this frame to the day's desk time, breaks and posture, and acts on what it noticed."""
@@ -415,12 +426,12 @@ class DeskPresence:
                 self.day_sent_at = float("-inf")  # tell the helper the new count
             elif noticed == "break_due":
                 minutes = self.habits.stretch_minutes(now)
-                self._display_action = ("BREAK TIME", now + 2 * RESULT_SECONDS)
+                self._set_display_action("BREAK TIME", now + 2 * RESULT_SECONDS)
                 self.body_moment("break", now)
                 self.events.write("break_due", minutes=minutes)
                 self.helper.send(protocol.BREAK_DUE)
             elif noticed == "posture_nudge":
-                self._display_action = ("SIT UP", now + RESULT_SECONDS)
+                self._set_display_action("SIT UP", now + RESULT_SECONDS)
                 self.events.write("posture_nudge", posture=self.habits.posture)
                 self.helper.send(protocol.SIT_UP)
         today = self.habits.today
@@ -692,10 +703,11 @@ class DeskPresence:
                 and self.policy.absent_since is not None and not paused
                 and self.helper.pc_locked is not True):
             remaining = max(0.0, self.settings.presence.away_seconds - (obs.time - self.policy.absent_since))
-        action, until = self._display_action
+        with self._ui_state_lock:
+            action, until = self._display_action
+            card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
         face_result, face_until = self._face_result
         holding = self.gestures.progress(obs.time)
-        card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
         if card is not None and obs.time < card_from:
             card = None  # a wave or thumbs up plays first
         with self._state_lock:

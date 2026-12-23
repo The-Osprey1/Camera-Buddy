@@ -617,3 +617,198 @@ def test_update_repairs_missing_models_even_when_code_unchanged(tmp_path):
     )
     assert done2.returncode == 0, done2.stderr + done2.stdout
     assert ran_log.read_text(encoding="utf-8") == ""
+
+
+# --- enable-v3-hardware.sh, PWM udev rule, systemd drop-in ---
+
+
+ENABLE_V3_SH = SETUP / "enable-v3-hardware.sh"
+V3_RULES = SETUP / "99-desk-presence-v3.rules"
+V3_DROPIN = SETUP / "desk-presence-v3.conf"
+BASE_SERVICE = SETUP / "desk-presence.service"
+
+
+def _setup_v3_env(tmp_path: Path, *, uid: int = 0, boot_text: str = "dtparam=audio=on\n",
+                  reload_exit: int = 0):
+    bin_dir = _make_bin(tmp_path, uid=uid)
+    log_file = tmp_path / "calls.log"
+    _write_exec(bin_dir / "getent", 'exit 0')
+    _write_exec(bin_dir / "groupadd", f'echo "groupadd $*" >> "{log_file.as_posix()}"')
+    _write_exec(bin_dir / "usermod", f'echo "usermod $*" >> "{log_file.as_posix()}"')
+    _write_exec(bin_dir / "udevadm", f'echo "udevadm $*" >> "{log_file.as_posix()}"\nexit {reload_exit}')
+    _write_exec(bin_dir / "systemctl", f'echo "systemctl $*" >> "{log_file.as_posix()}"\nexit {reload_exit}')
+    boot = tmp_path / "config.txt"
+    boot.write_text(boot_text, encoding="utf-8", newline="\n")
+    udev_dir = tmp_path / "udev" / "rules.d"
+    systemd_dir = tmp_path / "systemd" / "system"
+    return bin_dir, log_file, boot, udev_dir, systemd_dir
+
+
+def test_enable_v3_hardware_requires_root(tmp_path):
+    bin_dir, _, boot, udev_dir, systemd_dir = _setup_v3_env(tmp_path, uid=1000)
+    done = subprocess.run(
+        [BASH, str(ENABLE_V3_SH)],
+        env=_env(
+            bin_dir,
+            DESK_BOOT_CONFIG=boot.as_posix(),
+            DESK_UDEV_DIR=udev_dir.as_posix(),
+            DESK_SYSTEMD_DIR=systemd_dir.as_posix(),
+            DESK_SKIP_SYSTEMCTL="1",
+        ),
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 1
+    assert "sudo" in done.stdout
+    assert not (udev_dir / "99-desk-presence-v3.rules").exists()
+    assert not (systemd_dir / "desk-presence.service.d" / "v3-hardware.conf").exists()
+
+
+def test_enable_v3_hardware_installs_rules_dropin_and_is_idempotent(tmp_path):
+    bin_dir, log_file, boot, udev_dir, systemd_dir = _setup_v3_env(tmp_path)
+    env = _env(
+        bin_dir,
+        SUDO_USER="alice",
+        DESK_BOOT_CONFIG=boot.as_posix(),
+        DESK_UDEV_DIR=udev_dir.as_posix(),
+        DESK_SYSTEMD_DIR=systemd_dir.as_posix(),
+        DESK_SKIP_SYSTEMCTL="1",
+    )
+    first = subprocess.run([BASH, str(ENABLE_V3_SH)], env=env, capture_output=True, text=True)
+    assert first.returncode == 0, first.stderr + first.stdout
+
+    expected_boot = boot.read_text(encoding="utf-8")
+    assert "dtoverlay=pwm-2chan,pin=12,func=4,pin2=13,func2=4" in expected_boot
+    assert "dtparam=spi=on" in expected_boot
+    assert "core_freq_min=500" in expected_boot
+    assert "dtoverlay=googlevoicehat-soundcard" in expected_boot
+    assert "dtparam=audio=off" in expected_boot
+    assert "dtparam=audio=on" not in expected_boot
+    assert (boot.with_name("config.txt.before-v3")).read_text(encoding="utf-8") == "dtparam=audio=on\n"
+
+    rules_dst = udev_dir / "99-desk-presence-v3.rules"
+    dropin_dst = systemd_dir / "desk-presence.service.d" / "v3-hardware.conf"
+    assert rules_dst.read_text(encoding="utf-8") == V3_RULES.read_text(encoding="utf-8")
+    assert dropin_dst.read_text(encoding="utf-8") == V3_DROPIN.read_text(encoding="utf-8")
+
+    # Running a second time must be idempotent and keep the original backup.
+    second = subprocess.run([BASH, str(ENABLE_V3_SH)], env=env, capture_output=True, text=True)
+    assert second.returncode == 0, second.stderr + second.stdout
+    assert boot.read_text(encoding="utf-8") == expected_boot
+    assert (boot.with_name("config.txt.before-v3")).read_text(encoding="utf-8") == "dtparam=audio=on\n"
+    assert expected_boot.count("dtoverlay=pwm-2chan") == 1
+    assert expected_boot.count("dtparam=spi=on") == 1
+    assert expected_boot.count("core_freq_min=500") == 1
+    assert expected_boot.count("dtoverlay=googlevoicehat-soundcard") == 1
+    assert expected_boot.count("dtparam=audio=off") == 1
+
+    calls = log_file.read_text(encoding="utf-8")
+    assert "usermod -aG gpio,spi,audio alice" in calls
+    assert "udevadm" not in calls
+    assert "systemctl" not in calls
+
+
+def test_enable_v3_hardware_reloads_udev_and_systemd_best_effort(tmp_path):
+    bin_dir, log_file, boot, udev_dir, systemd_dir = _setup_v3_env(tmp_path, reload_exit=1)
+    env = _env(
+        bin_dir,
+        SUDO_USER="alice",
+        DESK_BOOT_CONFIG=boot.as_posix(),
+        DESK_UDEV_DIR=udev_dir.as_posix(),
+        DESK_SYSTEMD_DIR=systemd_dir.as_posix(),
+    )
+    env.pop("DESK_SKIP_SYSTEMCTL", None)
+    done = subprocess.run([BASH, str(ENABLE_V3_SH)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr + done.stdout
+    calls = log_file.read_text(encoding="utf-8")
+    assert "udevadm control --reload-rules" in calls
+    assert "udevadm trigger --subsystem-match=pwm" in calls
+    assert "systemctl daemon-reload" in calls
+
+
+def test_v3_pwm_udev_rule_and_systemd_dropin_contents():
+    rules = V3_RULES.read_text(encoding="utf-8")
+    assert 'SUBSYSTEM=="pwm*"' in rules
+    assert 'PROGRAM="/bin/sh -c ' in rules
+    for token in ("gpio", "export", "unexport", "period", "duty_cycle", "enable", "0660", "0770", "g+x"):
+        assert token in rules, token
+
+    # Verify the embedded /bin/sh -c script parses cleanly and targets the right files.
+    prefix = "PROGRAM=\"/bin/sh -c '"
+    start = rules.index(prefix) + len(prefix)
+    end = rules.rindex("'\"")
+    inner = rules[start:end].replace('\\"', '"')
+    syntax = subprocess.run([BASH, "-n", "-c", inner], capture_output=True, text=True)
+    assert syntax.returncode == 0, syntax.stderr
+
+    # Run the embedded script with stubbed chgrp/chmod against a fake /sys/devices/.../pwmchip0.
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        chip = td_path / "devices" / "platform" / "pwm" / "pwmchip0"
+        pwm0 = chip / "pwm0"
+        pwm0.mkdir(parents=True)
+        for name in ("export", "unexport", "npwm"):
+            (chip / name).write_text("0", encoding="utf-8")
+        for name in ("period", "duty_cycle", "enable"):
+            (pwm0 / name).write_text("0", encoding="utf-8")
+        log_file = td_path / "ops.log"
+        bin_dir = _make_bin(td_path)
+        _write_exec(bin_dir / "chgrp", f'echo "chgrp $*" >> "{log_file.as_posix()}"')
+        _write_exec(bin_dir / "chmod", f'echo "chmod $*" >> "{log_file.as_posix()}"')
+        rel_chip = "/devices/platform/pwm/pwmchip0"
+        script = inner.replace("/sys%p", _bash_path(td_path) + rel_chip)
+        run = subprocess.run([BASH, "-c", script], env=_env(bin_dir), capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        ops = log_file.read_text(encoding="utf-8")
+        chip_p = _bash_path(td_path) + rel_chip
+        assert f"chmod g+x {chip_p}" in ops
+        assert f"chmod 0660 {chip_p}/export" in ops
+        assert f"chmod 0660 {chip_p}/unexport" in ops
+        assert f"chmod 0770 {chip_p}/pwm0" in ops
+        for attr in ("period", "duty_cycle", "enable"):
+            assert f"chmod 0660 {chip_p}/pwm0/{attr}" in ops
+        assert "npwm" not in ops
+
+    dropin = V3_DROPIN.read_text(encoding="utf-8")
+    assert "[Service]" in dropin
+    assert "ReadWritePaths=/sys/class/pwm" in dropin
+
+    # Base non-V3 service sandbox must remain strict and untouched.
+    base = BASE_SERVICE.read_text(encoding="utf-8")
+    assert "ProtectSystem=strict" in base
+    assert "NoNewPrivileges=yes" in base
+    assert "RestrictAddressFamilies=AF_UNIX AF_NETLINK" in base
+    assert "ReadWritePaths=__HOME__/desk-presence" in base
+    assert "/sys/class/pwm" not in base
+
+
+def test_v3_setup_files_have_lf_line_endings_in_git_blobs():
+    repo_root = SETUP.parents[1]
+    if not (repo_root / ".git").exists() or shutil.which("git") is None:
+        pytest.skip("not inside a git checkout")
+    paths = [
+        "pi/setup/enable-v3-hardware.sh",
+        "pi/setup/99-desk-presence-v3.rules",
+        "pi/setup/desk-presence-v3.conf",
+        "pi/setup/desk-body",
+        "pi/setup/desk-ready",
+    ]
+    checked = 0
+    for rel in paths:
+        exists = subprocess.run(
+            ["git", "-C", str(repo_root), "cat-file", "-e", f"HEAD:{rel}"],
+            capture_output=True,
+        )
+        if exists.returncode != 0:
+            # Before a new file's first commit, check the staged index blob if present, else working file.
+            staged = subprocess.run(
+                ["git", "-C", str(repo_root), "show", f":{rel}"],
+                capture_output=True,
+            )
+            data = staged.stdout if staged.returncode == 0 else (repo_root / rel).read_bytes()
+        else:
+            data = subprocess.check_output(["git", "-C", str(repo_root), "show", f"HEAD:{rel}"])
+        assert b"\r" not in data, f"CR byte found in {rel}"
+        checked += 1
+    assert checked == len(paths)
