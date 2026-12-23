@@ -2,7 +2,7 @@
 
 _Dec 23, 2026 · written while designing version 3; nothing has been bought yet_
 
-This replaces every earlier parts suggestion. It was chosen from Buddy’s goals: lock and unlock the PC reliably by recognizing you, a face that turns toward you, reactions to touch with light and sound, and parts you can buy and fit with little or no soldering. The fit was checked against the version 3 body model: it fits with the body about 14 mm taller (Buddy about 162 mm tall with the 11 mm light cap).
+This replaces every earlier parts suggestion. It was chosen from Buddy’s goals: lock and unlock the PC reliably by recognizing you, a face that turns toward you, reactions to touch with light and sound, and parts you can buy and fit with little or no soldering. The fit was checked against the version 3 body model: it fits with the body about 14 mm taller (Buddy about 177 mm tall with the 11 mm light cap).
 
 ## Already owned
 

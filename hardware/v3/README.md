@@ -10,7 +10,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 | | |
 |---|---|
-| Size | About 162 mm tall at rest (top of the light cap), on a 128 mm round foot |
+| Size | About 177 mm tall at rest (top of the light cap), on a 128 mm round foot |
 | Movement | Pan ±90 degrees (MG90S servo under the deck), tilt −10 to +35 degrees (MG90S in the head) |
 | Printed parts | 12, all support-free: about 190 g of PLA and 120 g of PETG |
 | Fasteners | Button-head M2, M2.5 and M3 machine screws into metal nuts; no self-tapping screws, no heat-set inserts |
