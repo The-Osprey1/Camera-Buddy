@@ -703,6 +703,7 @@ def test_gesture_play_pause_prefers_native_hid_and_falls_back_to_helper(tmp_path
     # 4. Practice mode + use_for_gestures=True -> NEVER writes /dev/hidg1, logs would_media, falls back to helper.
     media_dev.write_bytes(b"")
     s4 = config.Settings(practice_mode=True, event_log=str(tmp_path / "g4.jsonl"))
+    s4.gestures.phone = True
     s4.media.device = str(media_dev)
     s4.media.use_for_gestures = True
     helper4 = FakeHelper()
