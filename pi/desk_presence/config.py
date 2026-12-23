@@ -2,9 +2,26 @@
 
 from __future__ import annotations
 
+import math
+import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+
+_BLE_MAC_RE = re.compile(r"\A[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\Z")
+_BLE_INVALID_MACS = frozenset({"00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"})
+
+
+def validate_ble_mac(mac: str) -> str:
+    """Validate and normalize a Bluetooth MAC address (AA:BB:CC:DD:EE:FF)."""
+    if not isinstance(mac, str) or not _BLE_MAC_RE.fullmatch(mac):
+        raise ValueError(
+            "ble.device_mac must be a Bluetooth MAC address like AA:BB:CC:DD:EE:FF"
+        )
+    normalized = mac.upper()
+    if normalized in _BLE_INVALID_MACS:
+        raise ValueError(f"ble.device_mac {normalized!r} is not a valid device address")
+    return normalized
 
 
 @dataclass
@@ -124,6 +141,33 @@ class GestureSettings:
 
 
 @dataclass
+class BleSettings:
+    # Offline Bluetooth 5.0 phone-nearby check using local BlueZ readings only.
+    enabled: bool = False
+    # Bluetooth MAC address of your paired phone (e.g. "AA:BB:CC:DD:EE:FF").
+    # Run pi/setup/desk-ble-pair once so BlueZ stores the phone's IRK locally.
+    device_mac: str = ""
+    # Require your phone to be nearby before face unlock types your PIN.
+    # Only blocks real unlocks when both practice_mode flags are false.
+    require_for_unlock: bool = False
+    # Practice mode for the Bluetooth check: log what it would allow or block
+    # without blocking face unlock yet.
+    practice_mode: bool = True
+    # Hysteresis RSSI thresholds in dBm (closer to 0 is stronger/closer):
+    # >= enter_rssi counts as near the desk; <= leave_rssi counts as away.
+    enter_rssi: int = -68
+    leave_rssi: int = -78
+    # How often to check BlueZ in the background (seconds).
+    poll_seconds: float = 5.0
+    # Stationary phones pause BLE adverts when the screen is off: once seen near
+    # (or actively Connected), keep treating the phone as near for this long.
+    stale_grace_seconds: float = 180.0
+    # If Bluetooth is off or missing on the Pi, fall back to face-only unlock
+    # instead of locking you out.
+    fail_open_if_unavailable: bool = True
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -143,6 +187,7 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    ble: BleSettings = field(default_factory=BleSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -184,4 +229,31 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_fps must be more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    _validate_ble(settings.ble)
     return settings
+
+
+def _validate_ble(ble: BleSettings) -> None:
+    for name in ("enabled", "require_for_unlock", "practice_mode", "fail_open_if_unavailable"):
+        if not isinstance(getattr(ble, name), bool):
+            raise ValueError(f"ble.{name} must be a boolean")
+    if not isinstance(ble.device_mac, str):
+        raise ValueError("ble.device_mac must be a string")
+    if ble.device_mac != "":
+        ble.device_mac = validate_ble_mac(ble.device_mac)
+    for name in ("enter_rssi", "leave_rssi"):
+        value = getattr(ble, name)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"ble.{name} must be an integer in dBm")
+        if not (-127 <= value <= 0):
+            raise ValueError(f"ble.{name} must be between -127 and 0 dBm")
+    if ble.leave_rssi >= ble.enter_rssi:
+        raise ValueError("ble.leave_rssi must be less than ble.enter_rssi")
+    if isinstance(ble.poll_seconds, bool) or not isinstance(ble.poll_seconds, (int, float)):
+        raise ValueError("ble.poll_seconds must be a number")
+    if not math.isfinite(ble.poll_seconds) or not (0.5 <= ble.poll_seconds <= 300.0):
+        raise ValueError("ble.poll_seconds must be finite and between 0.5 and 300 seconds")
+    if isinstance(ble.stale_grace_seconds, bool) or not isinstance(ble.stale_grace_seconds, (int, float)):
+        raise ValueError("ble.stale_grace_seconds must be a number")
+    if not math.isfinite(ble.stale_grace_seconds) or not (0.0 <= ble.stale_grace_seconds <= 3600.0):
+        raise ValueError("ble.stale_grace_seconds must be finite and between 0 and 3600 seconds")
