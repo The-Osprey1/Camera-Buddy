@@ -342,7 +342,8 @@ class HabitTracker:
             return []
         if self.started is None:
             self.started = t
-        dt = 0.0 if self.last_t is None else max(0.0, min(MAX_STEP, t - self.last_t))
+        passed = 0.0 if self.last_t is None else max(0.0, t - self.last_t)
+        dt = min(MAX_STEP, passed)
         self.last_t = t
         happened: list[str] = []
 
@@ -355,7 +356,10 @@ class HabitTracker:
 
         at_desk = state in (State.SEATED, State.STOOD_UP)
         if state is State.TOO_DARK:
-            pass  # can't tell: count nothing, and change nothing
+            # Can't tell: count nothing. The stretch at the desk stands still too, or an
+            # evening with the lights off would end in "take a break" when they come on.
+            if self.at_desk_since is not None:
+                self.at_desk_since += passed
         elif at_desk:
             if not self.was_at_desk:
                 happened += self._arrived(t, stats, now)
