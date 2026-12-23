@@ -235,6 +235,7 @@ def test_a_tap_and_a_hold_do_different_things():
 def test_a_part_that_fails_is_noted_and_the_rest_carry_on(tmp_path):
     s = Settings()
     s.motors.enabled = True
+    s.motors.driver = "pwm"
     built = body.build(s, lambda: None, lambda: None, pwm_root=str(tmp_path))
     assert built.motors is None and "PWM" in built.failed["motors"]
 
@@ -266,14 +267,18 @@ def test_desk_body_tries_each_part_and_says_what_to_switch_on(tmp_path):
             if name == "when_released":
                 threading.Timer(0.01, value).start()  # someone touches the pad
 
+    s = Settings()
+    s.motors.driver = "pwm"
+    s.light_ring.driver = "spi"
+    s.light_ring.count = 16
     code = body.try_parts(
-        Settings(), say=said.append, ask=lambda q: "y", sleep=lambda s: None, pwm_root=str(tmp_path),
+        s, say=said.append, ask=lambda q: "y", sleep=lambda s: None, pwm_root=str(tmp_path),
         ring_opener=lambda d: os.open(spi, os.O_WRONLY | os.O_APPEND), runner=lambda *a, **k: None,
-        button_factory=Pressing,
+        button_factory=Pressing, input_factory=lambda pin: FakeRadarPin([True, False]),
     )
     text = "\n".join(said)
     assert code == 0
-    for part in ("Motors", "Light ring", "Speaker", "Touch pad"):
+    for part in ("Motors", "Light ring", "Speaker", "Touch pad", "Radar"):
         assert f"{part:11} OK" in text
     assert read(chip, 0, "enable") == 0  # let go afterwards
     assert spi.read_bytes().endswith(body.ws2812_bytes([body.OFF] * 16))
@@ -400,3 +405,126 @@ def test_touched_is_thread_safe_under_concurrent_display_reports(tmp_path, monke
     assert desk.app._display_action[0] == "HELLO"
     assert desk.app._card[0] is not None and desk.app._card[0].title == "TODAY"
     assert display.snapshots
+
+
+# --- the final build: servo board, NeoDriver ring, radar ---------------------------------
+
+
+class FakeBus:
+    """Records every write to each address on a pretend /dev/i2c-1."""
+
+    def __init__(self, missing=()):
+        self.writes: dict[int, list[bytes]] = {}
+        self.missing = set(missing)
+
+    def opener(self, path, address):
+        assert path == "/dev/i2c-1"
+        if address in self.missing:
+            raise OSError(121, "Remote I/O error")
+        self.writes.setdefault(address, [])
+        return address  # the "file" is just the address
+
+    def install(self, monkeypatch):
+        monkeypatch.setattr(body.os, "write", lambda fd, data: self.writes[fd].append(bytes(data)) or len(data))
+        monkeypatch.setattr(body.os, "close", lambda fd: None)
+
+
+class FakeRadarPin:
+    def __init__(self, values):
+        self.values = list(values)
+        self.closed = False
+
+    @property
+    def value(self):
+        return self.values.pop(0) if len(self.values) > 1 else self.values[0]
+
+    def close(self):
+        self.closed = True
+
+
+def test_the_final_build_is_the_default_wiring():
+    s = Settings()
+    assert (s.motors.driver, s.motors.i2c_address, s.motors.pan_channel, s.motors.tilt_channel) == ("pca9685", 0x40, 0, 1)
+    assert (s.light_ring.driver, s.light_ring.i2c_address, s.light_ring.count) == ("neodriver", 0x60, 20)
+    assert (s.radar.enabled, s.radar.pin) == (False, 27)
+    assert not (s.motors.enabled or s.light_ring.enabled or s.radar.enabled)
+
+
+def test_servo_board_runs_at_50_hz_and_maps_degrees_to_pulses(monkeypatch):
+    bus = FakeBus()
+    bus.install(monkeypatch)
+    m = MotorSettings()
+    pan, tilt = body.make_servos(m, i2c_device=body.I2CDevice(1, 0x40, opener=bus.opener), sleep=lambda s: None)
+    w = bus.writes[0x40]
+    assert w[:2] == [bytes([0x00, 0x10]), bytes([0xFE, 121])]  # asleep, then 50 a second
+    assert w[-1] == bytes([0x00, 0xA0])
+    board = pan.board
+    assert abs(board.period_us - 20_000) < 100
+    pan.move(0.0)  # 1500 microseconds on channel 0
+    on_off = bus.writes[0x40][-1]
+    assert on_off[0] == 0x06
+    assert abs((on_off[3] | on_off[4] << 8) * board.period_us / 4096 - 1500) < 6
+    tilt.move(90.0)  # 2500 on channel 1
+    reg = bus.writes[0x40][-1]
+    assert reg[0] == 0x0A and abs((reg[3] | reg[4] << 8) * board.period_us / 4096 - 2500) < 6
+    tilt.release()
+    assert bus.writes[0x40][-1] == bytes([0x0A, 0, 0, 0, 0x10])  # fully off: no buzzing
+
+
+def test_neodriver_ring_sends_green_red_blue_in_chunks_at_most_half_bright(monkeypatch):
+    bus = FakeBus()
+    bus.install(monkeypatch)
+    r = LightRingSettings(brightness=1.0)  # asks for full: gets half
+    ring = body.NeoDriverRing(r, device=body.I2CDevice(1, 0x60, opener=bus.opener), sleep=lambda s: None)
+    setup = bus.writes[0x60]
+    assert setup[0] == bytes([0x00, 0x7F, 0xFF])
+    assert bytes([0x0E, 0x03, 0, 60]) in setup  # 20 lights x 3 colours
+    assert bytes([0x0E, 0x01, 15]) in setup
+    bus.writes[0x60].clear()
+    ring.show([(200, 100, 50)] * 20)
+    w = bus.writes[0x60]
+    assert w[-1] == bytes([0x0E, 0x05])
+    data = b"".join(x[4:] for x in w[:-1])
+    assert all(len(x) <= 32 for x in w)
+    assert data == bytes([50, 100, 25]) * 20  # green, red, blue at half
+    assert [x[2] << 8 | x[3] for x in w[:-1]] == [0, 28, 56]
+    ring.show([(200, 100, 50)] * 20)
+    assert len(bus.writes[0x60]) == len(w)  # nothing new to send
+
+
+def test_a_missing_board_leaves_that_part_off_and_the_radar_on(monkeypatch):
+    bus = FakeBus(missing={0x40, 0x60})
+    bus.install(monkeypatch)
+    s = Settings()
+    s.motors.enabled = s.light_ring.enabled = s.radar.enabled = True
+    pin = FakeRadarPin([True])
+    built = body.build(s, lambda: None, lambda: None, i2c_opener=bus.opener, input_factory=lambda p: pin)
+    assert built.motors is None and built.ring is None
+    assert set(built.failed) == {"motors", "ring"}
+    assert built.any and built.radar_present() is True
+    built.close()
+    assert pin.closed
+
+
+@pytest.mark.parametrize("text", [
+    "[radar]\npin = 17\n",  # the touch pad's pin
+    '[motors]\ndriver = "gpio"\n',
+    "[motors]\npan_channel = 16\n",
+    '[light_ring]\ndriver = "usb"\n',
+])
+def test_body_settings_are_checked(tmp_path, text):
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        config.load(path)
+
+
+def test_the_radar_only_watches_each_lock_and_never_stops_one(tmp_path, monkeypatch):
+    from virtual_desk import VirtualDesk
+
+    desk = VirtualDesk(tmp_path, monkeypatch)
+    desk.app.body = body.Body(radar=body.Radar(Settings().radar, input_factory=lambda p: FakeRadarPin([True])))
+    desk.sit(3)
+    desk.leave(8)  # the camera sees nobody; the radar still senses someone
+    locks = [e for e in desk.events() if e["event"] == "would_lock"]
+    assert locks and locks[0]["radar_present"] is True
