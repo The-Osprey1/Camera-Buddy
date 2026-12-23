@@ -13,6 +13,7 @@ import functools
 import math
 import os
 import queue
+import shutil
 import statistics
 import subprocess
 import sys
@@ -458,6 +459,180 @@ def judge_keyboard(state: str | None, devices: bool) -> Result:
     return Result(WARNING, name, f"your PC is still setting it up ({state}). Type desk-check again in a minute.")
 
 
+@dataclass
+class SystemStats:
+    """Best-effort Linux readings; fields stay None off Linux or when unreadable."""
+
+    temp_c: float | None = None
+    avail_mb: int | None = None
+    load_1m: float | None = None
+    free_disk_mb: int | None = None
+
+
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def read_system_stats(
+    settings: Settings | None = None,
+    *,
+    temp_path: Path = Path("/sys/class/thermal/thermal_zone0/temp"),
+    meminfo_path: Path = Path("/proc/meminfo"),
+    loadavg_path: Path = Path("/proc/loadavg"),
+) -> SystemStats:
+    """Reads CPU temp, free RAM, 1-minute load, and free disk space without subprocesses."""
+    temp_c: float | None = None
+    try:
+        temp_c = int(temp_path.read_text(encoding="utf-8").strip()) / 1000.0
+    except (OSError, ValueError):
+        temp_c = None
+
+    avail_mb: int | None = None
+    try:
+        for line in meminfo_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                kb = int(line.split()[1])
+                if kb >= 0:
+                    avail_mb = kb // 1024
+                break
+    except (OSError, ValueError, IndexError):
+        avail_mb = None
+
+    load_1m: float | None = None
+    try:
+        val = float(loadavg_path.read_text(encoding="utf-8").split()[0])
+        if math.isfinite(val) and val >= 0:
+            load_1m = val
+    except (OSError, ValueError, IndexError):
+        load_1m = None
+
+    event_log = settings.event_log if settings is not None else Settings().event_log
+    disk_target = Path(event_log).expanduser().parent
+    while not _safe_exists(disk_target) and disk_target != disk_target.parent:
+        disk_target = disk_target.parent
+    try:
+        free_disk_mb: int | None = shutil.disk_usage(disk_target).free // (1024 * 1024)
+    except OSError:
+        free_disk_mb = None
+
+    return SystemStats(temp_c=temp_c, avail_mb=avail_mb, load_1m=load_1m, free_disk_mb=free_disk_mb)
+
+
+def judge_system(
+    temp_c: float | None,
+    avail_mb: int | float | None,
+    free_disk_mb: int | float | None,
+    load_1m: float | None = None,
+) -> Result:
+    """Judges CPU temperature, free memory, and free disk space for the Pi."""
+    name = "System"
+    status = OK
+    parts: list[str] = []
+    tips: list[str] = []
+
+    if temp_c is not None:
+        if temp_c >= 82:
+            status = PROBLEM
+            parts.append(f"CPU very hot ({temp_c:.0f}°C)")
+            tips.append("Give it some air.")
+        elif temp_c >= 75:
+            if status == OK:
+                status = WARNING
+            parts.append(f"CPU warm ({temp_c:.0f}°C)")
+            tips.append("Check ventilation if it climbs higher.")
+        else:
+            parts.append(f"CPU {temp_c:.0f}°C")
+
+    if avail_mb is not None:
+        if avail_mb < 256:
+            if status == OK:
+                status = WARNING
+            parts.append(f"low free memory ({avail_mb:.0f} MB)")
+        else:
+            parts.append(f"RAM {avail_mb:.0f} MB free")
+
+    if free_disk_mb is not None:
+        if free_disk_mb < 150:
+            status = PROBLEM
+            parts.append(f"very low disk space ({free_disk_mb:.0f} MB free)")
+            tips.append("Free up space on the SD card.")
+        elif free_disk_mb < 500:
+            if status == OK:
+                status = WARNING
+            parts.append(f"low disk space ({free_disk_mb:.0f} MB free)")
+            tips.append("Free up space on the SD card.")
+        else:
+            parts.append(f"disk {free_disk_mb:.0f} MB free")
+
+    if not parts:
+        return Result(WARNING, name, "couldn't read system status.")
+    if load_1m is not None:
+        parts.append(f"load {load_1m:.2f}")
+    detail = ", ".join(parts) + "."
+    if tips:
+        detail += " " + " ".join(tips)
+    return Result(status, name, detail)
+
+
+def judge_features(settings: Settings) -> list[Result]:
+    """Read-only existence checks for optional extras; never opens face.npz contents."""
+    results: list[Result] = []
+
+    i2c_dev = Path(f"/dev/i2c-{settings.display.i2c_bus}")
+    has_i2c = _safe_exists(i2c_dev)
+    if not settings.display.enabled:
+        results.append(Result(OK, "OLED", f"turned off in config.toml ({i2c_dev.as_posix()} {'present' if has_i2c else 'missing'})."))
+    elif has_i2c:
+        results.append(Result(OK, "OLED", f"{i2c_dev.as_posix()} present."))
+    else:
+        results.append(Result(WARNING, "OLED", f"{i2c_dev.as_posix()} missing (optional)."))
+
+    if settings.unlock.mode == "off":
+        results.append(Result(OK, "Face unlock", "turned off in config.toml."))
+    else:
+        face_exists = _safe_is_file(Path(settings.unlock.face_file).expanduser())
+        models_dir = Path(settings.unlock.models_dir).expanduser()
+        try:
+            onnx_count = sum(1 for p in models_dir.glob("*.onnx") if _safe_is_file(p))
+        except OSError:
+            onnx_count = 0
+        model_word = "model file" if onnx_count == 1 else "model files"
+        if face_exists and onnx_count > 0:
+            results.append(Result(OK, "Face unlock", f"enrolled, {onnx_count} {model_word} found ({settings.unlock.mode})."))
+        elif not face_exists and onnx_count > 0:
+            results.append(Result(NOT_YET, "Face unlock", f"{onnx_count} {model_word} found, no face enrolled yet (run desk-face)."))
+        elif face_exists:
+            results.append(Result(WARNING, "Face unlock", "face enrolled, but no .onnx models found (run setup/get-models.sh)."))
+        else:
+            results.append(Result(NOT_YET, "Face unlock", "not set up (no .onnx models or enrolled face yet)."))
+
+    if not settings.gestures.hand_tracking:
+        results.append(Result(OK, "Hand tracking", "turned off in config.toml."))
+    else:
+        has_py = _safe_is_file(Path(settings.gestures.hand_python).expanduser())
+        has_model = _safe_is_file(Path(settings.gestures.hand_model).expanduser())
+        if has_py and has_model:
+            results.append(Result(OK, "Hand tracking", "ready."))
+        elif not has_py and not has_model:
+            results.append(Result(NOT_YET, "Hand tracking", "not installed (optional; run setup/get-hands.sh)."))
+        elif not has_py:
+            results.append(Result(WARNING, "Hand tracking", "Python environment missing (run setup/get-hands.sh)."))
+        else:
+            results.append(Result(WARNING, "Hand tracking", "model file missing (run setup/get-hands.sh)."))
+
+    return results
+
+
 def next_step(results: list[Result]) -> str:
     problem = next((r for r in results if r.status == PROBLEM), None)
     if problem:
@@ -492,13 +667,25 @@ def installed_version(dest: Path = Path("/opt/desk-presence")) -> str:
     return version or branch
 
 
-def report(results: list[Result], seen: dict[str, list[Sample]], practice_mode: bool, version: str = "") -> str:
+def report(
+    results: list[Result],
+    seen: dict[str, list[Sample]],
+    practice_mode: bool,
+    version: str = "",
+    extra_results: list[Result] | None = None,
+) -> str:
     width = len(PROBLEM)
     lines = ["", "RESULTS", ""]
     for r in results:
         lines += textwrap.wrap(
             f"{r.status:<{width}}  {r.name}: {r.detail}", width=78, subsequent_indent=" " * (width + 2)
         )
+    if extra_results:
+        lines += ["", "SYSTEM AND OPTIONAL FEATURES"]
+        for r in extra_results:
+            lines += textwrap.wrap(
+                f"{r.status:<{width}}  {r.name}: {r.detail}", width=78, subsequent_indent=" " * (width + 2)
+            )
     lines.append("")
     if seen:
         lines += textwrap.wrap(
@@ -580,7 +767,18 @@ def main(
             judge_second_person(everything),
         ]
     results.append(judge_keyboard(*read_usb(settings)))
-    text = report(results, seen, settings.practice_mode, version=installed_version())
+    stats = read_system_stats(settings)
+    extra_results = [
+        judge_system(stats.temp_c, stats.avail_mb, stats.free_disk_mb, stats.load_1m),
+        *judge_features(settings),
+    ]
+    text = report(
+        results,
+        seen,
+        settings.practice_mode,
+        version=installed_version(),
+        extra_results=extra_results,
+    )
     folder = Path(settings.event_log).expanduser().parent / "checks"
     folder.mkdir(parents=True, exist_ok=True)
     saved = folder / time.strftime("%Y-%m-%d_%H%M%S.txt")

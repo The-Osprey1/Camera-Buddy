@@ -19,7 +19,6 @@ from .presence import State
 log = logging.getLogger(__name__)
 REFRESH_SECONDS = 0.25
 # The eyes redraw faster, so blinks and turns look smooth.
-EYES_REFRESH_SECONDS = 0.1
 RETRY_SECONDS = 30.0
 STALE_SECONDS = 15.0
 RESULT_SECONDS = 3.0
@@ -52,6 +51,17 @@ class Snapshot:
     hold: float = 0.0
     # True once the first swing of a wave is seen, for early eye feedback.
     wave_hint: bool = False
+    # Meeting guard and Pomodoro focus status (numbers and short labels only).
+    on_call: bool = False
+    focus_label: str = ""
+    focus_progress: float | None = None
+    # You're sitting and looking straight at Buddy (from expressions.py).
+    looking: bool = False
+    # Rock, paper, scissors in progress (games.GameView: labels and numbers only).
+    game: object = None
+    # A daily summary (habits.Card: numbers only) to show until card_until.
+    card: object = None
+    card_until: float = 0.0
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
@@ -108,6 +118,12 @@ def lines(snapshot: Snapshot, now: float) -> tuple[str, ...]:
         action = s.action
     elif s.lock_seconds is not None:
         action = f"{'WOULD LOCK' if s.practice else 'LOCK'} IN {max(0, s.lock_seconds):.1f}S"
+    elif s.on_call and s.focus_label:
+        action = f"ON CALL / {s.focus_label}"
+    elif s.on_call:
+        action = "ON CALL"
+    elif s.focus_label:
+        action = s.focus_label
     else:
         action = "WATCHING"
     if s.instruction:
@@ -142,7 +158,7 @@ _FONT = {
         "6": "0E10101E11110E", "7": "1F010204080808", "8": "0E11110E11110E",
         "9": "0E11110F01010E", " ": "00000000000000", ":": "00040400040400",
         "/": "01010204081010", ".": "00000000000C0C", "?": "0E110102040004", "!": "04040404040004",
-        "-": "0000001F000000", "+": "0004041F040400",
+        "-": "0000001F000000", "+": "0004041F040400", "%": "18190204081303",
     }.items()
 }
 
@@ -248,6 +264,50 @@ def layout(snapshot: Snapshot, now: float) -> Layout:
                   emphasis=emphasis, progress=progress)
 
 
+def card_showing(s: Snapshot, now: float) -> bool:
+    """A daily summary is up, and nothing more urgent (a lock countdown, someone behind
+    you, a problem) needs the screen."""
+    return (s.card is not None and now < s.card_until and s.phase == "watching"
+            and s.lock_seconds is None and not s.second_person and not s.instruction)
+
+
+def render_card(card, now: float = 0.0):
+    """A daily summary on the 128x64 screen: time at the desk, breaks, longest stretch,
+    posture, and a bar for each hour of the day."""
+    from PIL import Image, ImageDraw
+
+    from .habits import minutes_text
+
+    image = Image.new("1", (128, 64))
+    draw = ImageDraw.Draw(image)
+    _text(draw, card.title, 4, 1)
+    label = "AT DESK"
+    if text_width(card.title) + text_width(label) + 8 <= 120:
+        _text(draw, label, 124 - text_width(label), 1)
+    draw.line((4, 10, 123, 10), fill=1)
+    _text(draw, minutes_text(card.desk_minutes), 4, 14, scale=2)
+    right = f"{card.breaks} BREAK{'' if card.breaks == 1 else 'S'}"
+    _text(draw, right, 124 - text_width(right), 18)
+    _text(draw, f"LONGEST {minutes_text(card.longest_minutes)}", 4, 31)
+    posture = "UPRIGHT -" if card.upright is None else f"UPRIGHT {card.upright}%"
+    _text(draw, posture, 4, 40)
+    if card.upright is not None:  # a small gauge beside the number
+        x0 = 8 + text_width(posture)
+        draw.rectangle((x0, 41, 123, 45), outline=1)
+        draw.rectangle((x0, 41, x0 + round((123 - x0) * card.upright / 100), 45), fill=1)
+    # Hour by hour from the start of the day: 24 bars, 5 pixels apart, up to 12 high.
+    base = 63
+    draw.line((4, base, 123, base), fill=1)
+    for i, minutes in enumerate(card.hours[:24]):
+        h = round(12 * min(60, max(0, minutes)) / 60)
+        if h:
+            x = 4 + i * 5
+            draw.rectangle((x, base - h, x + 3, base - 1), fill=1)
+        elif i % 6 == 0:
+            draw.point((4 + i * 5 + 1, base - 1), fill=1)  # a tick every 6 hours
+    return image
+
+
 def text_width(text: str, scale: int = 1) -> int:
     return max(0, len(text) * (5 * scale + 1) - 1)
 
@@ -349,7 +409,7 @@ class Display:
         self._last_pixels = None
         self._clear = True
         self._eyes = None
-        self.refresh = EYES_REFRESH_SECONDS if settings.style == "eyes" else REFRESH_SECONDS
+        self.refresh = 1.0 / settings.fps if settings.style == "eyes" else REFRESH_SECONDS
 
     def publish(self, snapshot: Snapshot) -> None:
         with self._lock:
@@ -368,7 +428,8 @@ class Display:
     def _tick(self, now: float) -> None:
         if not self.settings.enabled or now < self._next_tick:
             return
-        self._next_tick = now + self.refresh
+        # Keep a steady beat; after a hiccup, start again from now rather than rushing.
+        self._next_tick = max(self._next_tick + self.refresh, now + self.refresh * 0.5)
         if now < self._retry_at:
             return
         try:
@@ -394,12 +455,14 @@ class Display:
 
     def picture(self, snapshot: Snapshot, now: float):
         """The eyes while watching, if chosen; the status screen otherwise and for problems."""
+        if card_showing(snapshot, now):
+            return render_card(snapshot.card, now)
         if (self.settings.style == "eyes" and snapshot.phase == "watching" and not snapshot.instruction
                 and snapshot.frame_time is not None and now - snapshot.frame_time < STALE_SECONDS):
             if self._eyes is None:
                 from .eyes import EyeAnimator
 
-                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror)
+                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror, mouth=self.settings.mouth)
             return self._eyes.render(snapshot, now)
         return render(snapshot, now)
 
@@ -415,7 +478,9 @@ class Display:
         try:
             while not self._stop.is_set():
                 self._tick(self.clock())
-                self._stop.wait(self.refresh)
+                # Wait only until the next picture is due, so drawing and sending time
+                # doesn't slow the frame rate.
+                self._stop.wait(max(0.002, self._next_tick - self.clock()))
         finally:
             if not self._clear and self._device is not None:
                 try:

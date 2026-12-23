@@ -1,3 +1,6 @@
-# Let the desk presence program (running as your user) use the keyboard and data line.
-KERNEL=="hidg[0-9]*", GROUP="plugdev", MODE="0660"
-KERNEL=="ttyGS[0-9]*", GROUP="dialout", MODE="0660"
+# Let the desk presence program (running as your user) access the USB gadget
+# keyboard (/dev/hidg*), helper serial link (/dev/ttyGS*), and header OLED bus (/dev/i2c-1).
+# Scoped to i2c-1 only so internal camera/HDMI I2C buses are not widened by this rule.
+SUBSYSTEM=="hidg", KERNEL=="hidg[0-9]*", GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="tty", KERNEL=="ttyGS[0-9]*", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-1", GROUP="i2c", MODE="0660"

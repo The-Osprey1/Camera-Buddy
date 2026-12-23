@@ -17,6 +17,8 @@ def face_box(x=0.5, nose_y=0.4, width=0.12):
 class FakeEngine:
     """Shows whatever the test puts in `faces`: a list of (box as shares, vector, real score)."""
 
+    supports_crop = False  # ignores image shape and returns full-frame WxH coordinates
+
     def __init__(self):
         self.faces = [(face_box(), YOU, 3.0)]
         self.bright = 120.0

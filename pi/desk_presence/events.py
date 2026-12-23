@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -17,6 +18,7 @@ class EventLog:
         self.path = Path(path).expanduser()
         self.max_bytes = max_bytes
         self.backup_count = backup_count
+        self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _rotate_if_needed(self) -> None:
@@ -37,17 +39,21 @@ class EventLog:
                 src.replace(dst)
 
     def write(self, event: str, **details) -> None:
-        self._rotate_if_needed()
         entry = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "event": event, **details}
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        line = json.dumps(entry) + "\n"
+        with self._lock:
+            self._rotate_if_needed()
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(line)
 
 
 SHOWN = {
-    "would_lock", "locked", "second_person", "paused", "resumed", "started",
+    "would_lock", "locked", "lock_failed", "second_person", "paused", "resumed", "started",
     "would_unlock", "unlocked", "unlock_failed", "unlock_skipped", "not_recognized",
     "fake_face", "pin_received", "face_unlock_off", "lock_held",
     "would_card_action", "card_action",
+    "would_block_unlock_phone", "unlock_blocked_phone",
+    "hand_tracking_off", "objects_off", "expressions_off", "body_part_off",
 }
 
 
