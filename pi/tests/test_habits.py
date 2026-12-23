@@ -74,6 +74,16 @@ def test_darkness_counts_nothing_and_changes_nothing(tmp_path):
     assert run(t, clock, SEATED, 5) == []  # not "back from a break"
 
 
+def test_an_evening_in_the_dark_is_not_a_long_stretch_at_the_desk(tmp_path):
+    t, clock = tracker_for(tmp_path, remind_after_minutes=60)
+    run(t, clock, SEATED, 1800)
+    run(t, clock, DARK, 4300)  # lights off for over an hour, as really happened
+    assert "break_due" not in run(t, clock, SEATED, 60)
+    assert t.today.longest_stretch_seconds == pytest.approx(1860, abs=2)
+    # The stretch goes on from where it was: due after an hour in the light.
+    assert "break_due" in run(t, clock, SEATED, 1800)
+
+
 def test_camera_stalls_dont_count_as_desk_time(tmp_path):
     t, clock = tracker_for(tmp_path)
     run(t, clock, SEATED, 10)
