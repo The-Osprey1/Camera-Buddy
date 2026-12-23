@@ -51,6 +51,7 @@ class DeskPresence:
         async_faces: bool = False,
         display=None,
         hands=None,
+        webcam=None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -86,6 +87,7 @@ class DeskPresence:
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
+        self.webcam = webcam  # a webcam.WebcamController, or None when webcam mode is off
         self._hand_note = ""
         self.last_had_body = False
 
@@ -95,6 +97,10 @@ class DeskPresence:
         obs = self.last_obs
         if obs is None:
             return False
+        if self.webcam is not None:
+            paused = self.pause.until is not None and obs.time < self.pause.until
+            if self.webcam.wants_images(obs, paused):
+                return True
         g = self.settings.gestures
         if g.enabled and (g.motion_wave or self.hands is not None) and obs.state is not State.TOO_DARK and (
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
@@ -167,6 +173,7 @@ class DeskPresence:
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
 
         self.handle_gesture(frame, obs, paused, pc_locked)
+        self.handle_webcam(frame, obs, paused)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
@@ -251,6 +258,13 @@ class DeskPresence:
             self.policy.armed = False  # you asked for this lock: no second one when you leave
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def handle_webcam(self, frame: Frame, obs: Observation, paused: bool) -> None:
+        """Opt-in Center-Stage USB webcam framing, practice logging, and privacy slates."""
+        if self.webcam is None:
+            return
+        bodies = self.tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+        self.webcam.step(frame, obs, bodies, paused, self.events)
 
     def _note_hands(self) -> None:
         """Write down when hand tracking stops working, or starts again."""
@@ -455,6 +469,7 @@ class DeskPresence:
             face_result=face_result, face_until=face_until,
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
+            webcam_live=bool(self.webcam is not None and self.webcam.is_live),
         ))
 
     def report_camera(self, obs: Observation, pc_locked: bool | None) -> None:
@@ -475,6 +490,8 @@ class DeskPresence:
             for frame in frames:
                 self.handle(frame)
         finally:
+            if self.webcam is not None:
+                self.webcam.close()
             if self.hands is not None:
                 self.hands.stop()
 
@@ -506,11 +523,16 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_pause=lambda: holder["app"].toggle_pause(),
         on_pin=lambda pin: holder["app"].receive_pin(pin),
     )
-    from . import hands
+    from . import hands, webcam
 
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
         display=display, hands=hands.build(settings.gestures),
+        webcam=webcam.build(
+            settings.webcam,
+            global_practice_mode=settings.practice_mode,
+            min_keypoint_score=settings.presence.min_keypoint_score,
+        ),
     )
     holder["app"] = app
     helper.start()

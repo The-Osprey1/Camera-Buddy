@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|webcam-test|check|oled-test|face|log`."""
 
 from __future__ import annotations
 
@@ -20,6 +20,11 @@ def main() -> None:
     sub.add_parser("camera-test", help="print what the camera sees, press nothing")
     sub.add_parser("hands-test", help="print the hands and hand signs the Pi sees, press nothing")
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
+    wt = sub.add_parser("webcam-test", help="dry-run AI auto-framing crop math without opening /dev/video*")
+    wt.add_argument(
+        "--camera", action="store_true",
+        help="read live poses from the Pi camera in dry-run mode (still opens no /dev/video*)",
+    )
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
@@ -43,6 +48,11 @@ def main() -> None:
         from .display import oled_test
 
         raise SystemExit(oled_test(settings.display))
+
+    if args.command == "webcam-test" and not args.camera:
+        from .webcam import webcam_test
+
+        raise SystemExit(webcam_test(settings.webcam))
 
     if args.command == "face":
         from . import facecheck
@@ -103,6 +113,9 @@ def run_camera(settings, command, display) -> None:
     camera = PoseCamera(settings.camera_model, rotate=settings.camera_rotate)
     if command == "hands-test":
         hands_test(settings, camera)
+        return
+    if command == "webcam-test":
+        webcam_camera_test(settings, camera, display)
         return
     if command == "gesture-test":
         from .display import observed
@@ -198,6 +211,38 @@ def hands_test(settings, camera) -> None:
             print(f"{time.strftime('%H:%M:%S')}  {text}")
     finally:
         tracker.stop()
+
+
+def webcam_camera_test(settings, camera, display) -> None:
+    """Live camera dry-run of Center-Stage framing (opens no /dev/video*, saves no frames)."""
+    from dataclasses import replace
+
+    from .display import observed
+    from .presence import PresenceTracker, State
+    from .webcam import WebcamController, format_webcam_status
+
+    tracker = PresenceTracker(settings.presence, settings.second_person)
+    dry = replace(settings.webcam, enabled=True, practice_mode=True)
+    controller = WebcamController(
+        dry, global_practice_mode=True, min_keypoint_score=settings.presence.min_keypoint_score,
+    )
+    print("Webcam dry-run with live poses (no /dev/video* opened, no frames saved). Ctrl+C stops.")
+    last = 0.0
+    try:
+        for frame in camera.frames():
+            obs = tracker.update(frame)
+            bodies = tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+            step = controller.step(frame, obs, bodies, paused=False)
+            display.publish(observed(
+                frame, obs, tracker, practice=settings.practice_mode,
+                instruction="WEBCAM DRY RUN", face="FACE NOT CHECKED",
+                webcam_live=False,
+            ))
+            if frame.time - last >= 0.5:
+                last = frame.time
+                print(f"{time.strftime('%H:%M:%S')}  {format_webcam_status(step, len(bodies))}")
+    finally:
+        controller.close()
 
 if __name__ == "__main__":
     main()
