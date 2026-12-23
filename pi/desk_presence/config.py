@@ -488,18 +488,24 @@ class WellnessSettings:
 
 @dataclass
 class MotorSettings:
-    # Version 3 body: pan and tilt servos (MG90S on GPIO12, SG90 on GPIO13, through
-    # setup/enable-v3-hardware.sh). Off until the body is built: today's Buddy has no motors.
+    # Version 3 body: pan and tilt servos. Off until the body is built: today's Buddy has no motors.
     enabled: bool = False
+    # "pca9685": the servo board on the two-wire bus (the final build: pan on channel 0,
+    # tilt on channel 1). "pwm": the Pi's own PWM pins, GPIO12 and GPIO13 (pwm-2chan overlay).
+    driver: str = "pca9685"
+    # The servo board's bus and address (the Pi's pins 3 and 5 are bus 1).
+    i2c_bus: int = 1
+    i2c_address: int = 0x40
     # Turn the head left and right so you stay in the middle of the picture. Off: it stays put.
     follow: bool = True
     # Also tilt to follow you up and down. Off by default: Buddy tells sitting from
     # standing by how high your head is in the picture, so following that would hide it.
     follow_tilt: bool = False
-    # The Pi's hardware PWM channels (pwm-2chan overlay): 0 is GPIO12, 1 is GPIO13.
+    # Servo board channels (0 to 15), or with driver "pwm" the Pi's PWM channels
+    # (0 is GPIO12, 1 is GPIO13).
     pan_channel: int = 0
     tilt_channel: int = 1
-    # Which /sys/class/pwm/pwmchipN to use; -1 finds the one with two channels.
+    # driver "pwm" only: which /sys/class/pwm/pwmchipN to use; -1 finds the one with two channels.
     pwm_chip: int = -1
     # Servo pulse widths in microseconds for -90 and +90 degrees, and the middle.
     min_pulse_us: int = 500
@@ -521,20 +527,32 @@ class MotorSettings:
     camera_vfov_degrees: float = 52.0
     # Don't move for a head this close to the middle (share of the picture).
     deadband: float = 0.08
-    # Top speed, in degrees a second, so the head moves calmly.
+    # Top speed, in degrees a second, so the head moves calmly. At most 120: the
+    # servos are only strong enough if a 90 degree turn takes 0.75 s or more.
     max_speed: float = 60.0
+    # How quickly a move speeds up and slows down, in degrees a second per second.
+    # Every move eases in and out; at most 640 for the same reason. With 120 and a top
+    # speed of 60, a 90 degree turn takes 2 s and a 20 degree one about 0.8 s.
+    max_accel: float = 120.0
     # Let go of a servo this long after it stops (no buzzing, less power).
     release_after_seconds: float = 0.6
 
 
 @dataclass
 class LightRingSettings:
-    # Version 3 body: a 16-light NeoPixel ring on GPIO10 (the SPI data pin), through a
-    # 74AHCT125 level shifter. Shows what Buddy is doing. Off until the body is built.
+    # Version 3 body: a light ring that shows what Buddy is doing. Off until the body is built.
     enabled: bool = False
+    # "neodriver": the final build, a 20-light Grove RGB LED Ring (WS2813) driven by an
+    # Adafruit NeoDriver on the two-wire bus. "spi": a ring on GPIO10 (pin 19) through
+    # a level shifter, sent over SPI.
+    driver: str = "neodriver"
+    i2c_bus: int = 1
+    i2c_address: int = 0x60
+    # driver "spi" only.
     device: str = "/dev/spidev0.0"
-    count: int = 16
-    # 0 to 1. The ring runs from the Pi's 5 V, so keep it low (0.15 is about 0.3 A at most).
+    count: int = 20
+    # 0 to 1. Never brighter than 0.5 whatever this says: the ring's power supply is
+    # sized for half brightness.
     brightness: float = 0.15
     # Dark when nobody is there.
     off_when_away: bool = True
@@ -550,11 +568,23 @@ class TouchSettings:
 
 
 @dataclass
-class SpeakerSettings:
-    # Version 3 body: a speaker on a MAX98357A amplifier (I2S, googlevoicehat-soundcard
-    # overlay). Buddy plays its own chirps. Off until the body is built.
+class RadarSettings:
+    # Version 3 body: an LD2410C radar presence sensor. It senses a person sitting still,
+    # which the camera can miss. Only its presence output is wired: GPIO27 (pin 13).
+    # For now Buddy only logs what the radar says next to each lock, so the two can be
+    # compared; it never changes when Buddy locks. Off until the body is built.
     enabled: bool = False
-    # ALSA device for aplay; "default" once the overlay is on.
+    pin: int = 27
+
+
+@dataclass
+class SpeakerSettings:
+    # Version 3 body: a speaker. In the final build it's on the Waveshare USB sound card
+    # (lower USB 2 port), which Linux treats as an ordinary sound card. Buddy plays its
+    # own chirps. Off until the body is built.
+    enabled: bool = False
+    # Sound device for aplay. "default" works once the Pi's own headphone audio is off
+    # (enable-v3-hardware.sh does that), because the USB card is then the only one.
     device: str = "default"
     # 0 to 1.
     volume: float = 0.4
@@ -667,6 +697,7 @@ class Settings:
     light_ring: LightRingSettings = field(default_factory=LightRingSettings)
     touch: TouchSettings = field(default_factory=TouchSettings)
     speaker: SpeakerSettings = field(default_factory=SpeakerSettings)
+    radar: RadarSettings = field(default_factory=RadarSettings)
     media: MediaSettings = field(default_factory=MediaSettings)
 
 
@@ -913,7 +944,7 @@ def load(path: str | Path | None) -> Settings:
 
 
 def _check_body(settings: Settings) -> None:
-    m = settings.motors
+    m, r = settings.motors, settings.light_ring
     if m.pan_channel == m.tilt_channel or min(m.pan_channel, m.tilt_channel) < 0:
         raise ValueError("motors.pan_channel and tilt_channel must be two different channels, 0 or more")
     if not 300 <= m.min_pulse_us < m.max_pulse_us <= 3000:
@@ -928,9 +959,24 @@ def _check_body(settings: Settings) -> None:
         raise ValueError("motors camera field of view must be between 0 and 180 degrees")
     if not 0 <= m.deadband < 0.5 or m.max_speed <= 0 or m.home_after_seconds < 0 or m.release_after_seconds < 0:
         raise ValueError("motors.deadband must be 0 to 0.5, max_speed more than 0, and times 0 or more")
-    r = settings.light_ring
+    # The servo check: they only hold up if a 90 degree turn takes at least 0.75 s.
+    if not 0 < m.max_speed <= 120 or not 0 < m.max_accel <= 640:
+        raise ValueError("motors.max_speed must be above 0 and at most 120, max_accel above 0 and at most 640 "
+                         "(a 90 degree turn must take 0.75 s or more)")
+    if m.driver not in ("pca9685", "pwm"):
+        raise ValueError('motors.driver must be "pca9685" or "pwm"')
+    if m.driver == "pca9685" and max(m.pan_channel, m.tilt_channel) > 15:
+        raise ValueError("motors.pan_channel and tilt_channel must be 0 to 15 on the servo board")
+    if not 0 <= m.i2c_bus <= 20 or not 0x03 <= m.i2c_address <= 0x77:
+        raise ValueError("motors.i2c_bus must be 0 to 20 and i2c_address 0x03 to 0x77")
+    if r.driver not in ("neodriver", "spi"):
+        raise ValueError('light_ring.driver must be "neodriver" or "spi"')
+    if not 0 <= r.i2c_bus <= 20 or not 0x03 <= r.i2c_address <= 0x77:
+        raise ValueError("light_ring.i2c_bus must be 0 to 20 and i2c_address 0x03 to 0x77")
     if not 1 <= r.count <= 64 or not 0 <= r.brightness <= 1:
         raise ValueError("light_ring.count must be 1 to 64 and brightness 0 to 1")
+    if not 0 <= settings.radar.pin <= 27 or settings.radar.pin == settings.touch.pin:
+        raise ValueError("radar.pin must be a GPIO number 0 to 27, not the touch pad's")
     if not 0 <= settings.touch.pin <= 27 or settings.touch.hold_seconds <= 0:
         raise ValueError("touch.pin must be a GPIO number 0 to 27, and hold_seconds more than 0")
     if not 0 <= settings.speaker.volume <= 1:

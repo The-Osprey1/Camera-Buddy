@@ -526,8 +526,14 @@ liveness_log_cooldown_seconds = 10.0
 # then switch on the parts that worked, and sudo systemctl restart desk-presence.
 
 [motors]
-# Pan and tilt servos on GPIO12 (pin 32) and GPIO13 (pin 33).
+# Pan and tilt servos on the PCA9685 servo board (two-wire bus, address 0x40):
+# pan on channel 0, tilt on channel 1. For servos on the Pi's GPIO12 and GPIO13 instead,
+# set driver = "pwm".
 enabled = false
+driver = "pca9685"
+i2c_address = 0x40
+pan_channel = 0
+tilt_channel = 1
 # Turn left and right so you stay in the middle of the picture.
 follow = true
 # Also tilt up and down to follow you. Off: Buddy tells sitting from standing by how high
@@ -547,14 +553,21 @@ tilt_home = 10.0
 home_after_seconds = 20.0
 # Degrees a second.
 max_speed = 60.0
+# Every move eases in and out (degrees a second per second). The servos are only strong
+# enough if a 90 degree turn takes 0.75 s or more, so max_speed is capped at 120 and
+# max_accel at 640.
+max_accel = 120.0
 
 [light_ring]
-# 16-light NeoPixel ring on GPIO10 (pin 19), through the level shifter.
+# 20-light Grove RGB LED Ring (WS2813) on the Adafruit NeoDriver (two-wire bus, address 0x60).
+# For a ring on GPIO10 through a level shifter instead, set driver = "spi".
 # Teal while you sit, amber when you stand, red filling up as a lock gets close,
 # purple for a practice lock, green when it knows you, blue while paused, dark when away.
 enabled = false
-count = 16
-# 0 to 1. It runs from the Pi's 5 V, so keep it low.
+driver = "neodriver"
+i2c_address = 0x60
+count = 20
+# 0 to 1, and never more than 0.5 whatever this says (the ring's supply is sized for half).
 brightness = 0.15
 off_when_away = true
 
@@ -565,6 +578,13 @@ pin = 17
 hold_seconds = 1.5
 
 [speaker]
-# Speaker on the MAX98357A amplifier. Buddy plays its own chirps.
+# Speaker on the Waveshare USB sound card. Buddy plays its own chirps.
 enabled = false
 volume = 0.4
+
+[radar]
+# LD2410C radar presence sensor, presence output on GPIO27 (pin 13). Senses someone
+# sitting still. For now it only adds radar_present to each lock in the log; it never
+# stops a lock.
+enabled = false
+pin = 27
