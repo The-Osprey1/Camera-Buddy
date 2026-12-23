@@ -53,6 +53,7 @@ class GameView:
     you_score: int = 0
     buddy_score: int = 0
     beat: int = 0  # which count word (0 to 2), for a fist pump on each
+    beat_progress: float = 0.0  # 0.0 to 1.0 progress within the current count word
 
 
 def throw_of(hand, min_score: float) -> str | None:
@@ -200,7 +201,8 @@ class RockPaperScissors:
         into = now - self.round_start
         beat = int(into // WORD_SECONDS)
         if beat < len(COUNT_WORDS):
-            return GameView("count", COUNT_WORDS[beat], beat=beat, **score)
+            beat_progress = (into % WORD_SECONDS) / WORD_SECONDS
+            return GameView("count", COUNT_WORDS[beat], beat=beat, beat_progress=beat_progress, **score)
         if not self.outcome or self.buddy_throw is None:
             return GameView("shoot", "SHOOT!", self.buddy_throw, **score)
         caption = {

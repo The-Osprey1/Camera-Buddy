@@ -283,8 +283,12 @@ class DeskPresence:
             self._note_hands()
         gesture = self.gestures.update(person, frame.time, frame.image, hands)
         now = frame.time
-        if self.hands is not None and self.handle_game(person, hands, now, obs, paused, pc_locked):
-            return  # a game is on: throws aren't gestures
+        if self.hands is not None:
+            game_hands = (
+                self.hands.hands_raw() if self.game.active and hasattr(self.hands, "hands_raw") else hands
+            )
+            if self.handle_game(person, game_hands, now, obs, paused, pc_locked):
+                return  # a game is on: throws aren't gestures
         if gesture is None:
             return
         if paused and gesture not in ("wave", "hands_up", "palm", "thumbs_up"):
@@ -345,8 +349,8 @@ class DeskPresence:
                 self.events.write("game", stage="over", you_score=self.game.you_score,
                                   buddy_score=self.game.buddy_score)
         if self.game.active or was_active or now < self.game.quiet_until:
-            if not self.game.active:
-                # Start gestures afresh, so a throw still held doesn't fire one.
+            if was_active and not self.game.active:
+                # Start gestures afresh once, so a throw still held doesn't fire one.
                 self.gestures = GestureDetector(self.settings.gestures, self.settings.presence.min_keypoint_score)
             return True
         return False
@@ -357,7 +361,7 @@ class DeskPresence:
         if self.expressions is None:
             return
         reading = None
-        if obs.state is State.SEATED and not paused and pc_locked is not True:
+        if obs.state is State.SEATED and not paused and pc_locked is not True and not self.game.active:
             bodies = self.tracker.bodies(frame)
             if bodies and frame.image is not None:
                 height, width = frame.image.shape[:2]
@@ -447,7 +451,10 @@ class DeskPresence:
         if self.objects is None:
             return False
         want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
-        if (obs.state in (State.SEATED, State.STOOD_UP) or want_faces) and self.object_pacer.due(frame.time, want_faces):
+        if (
+            (want_faces or (not self.game.active and obs.state in (State.SEATED, State.STOOD_UP)))
+            and self.object_pacer.due(frame.time, want_faces)
+        ):
             self.objects.show(frame.image)
         if hasattr(self.objects, "latest"):
             seq, detections = self.objects.latest()

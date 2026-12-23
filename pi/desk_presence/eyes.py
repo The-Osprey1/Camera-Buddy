@@ -436,7 +436,7 @@ def _game(d, g, now: float) -> None:
     from .display import _text
 
     if g.phase == "count":
-        into = (now * 1000 % 600) / 600  # a pump each count word
+        into = g.beat_progress  # a pump each count word, synced to round_start
         _throw(d, "rock", 114, 24 + round(5 * math.sin(into * math.pi)))
     elif g.buddy:
         _throw(d, g.buddy, 114, 24)
