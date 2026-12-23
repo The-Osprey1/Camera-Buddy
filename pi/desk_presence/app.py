@@ -20,6 +20,7 @@ from .gestures import GestureDetector
 from .habits import HabitTracker, day_line
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
+from .media_hid import MediaController, MediaHid
 from .objects import DeskObjectMonitor, Pacer
 from .pause import PauseSwitch
 from .policy import LockPolicy
@@ -66,6 +67,7 @@ class DeskPresence:
         objects=None,
         expressions=None,
         body=None,
+        media: MediaHid | None = None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -122,6 +124,9 @@ class DeskPresence:
         self._expression_note = ""
         self.habits = habits  # desk time, breaks and posture; None to keep no history
         self.body = body  # the version 3 body's motors, light ring, speaker (body.Body), or None
+        media_practice = settings.practice_mode or settings.media.practice_mode
+        self.media_hid = media if media is not None else MediaHid(settings.media.device, practice_mode=media_practice)
+        self.media = MediaController(settings.media, self.media_hid, global_practice_mode=settings.practice_mode)
 
         self._card = (None, 0.0, 0.0)
         self.day_sent_at = float("-inf")
@@ -227,7 +232,18 @@ class DeskPresence:
                 self.events.write("second_person", reason=decision.reason)
                 self.helper.send(protocol.WARN_SECOND_PERSON)
             elif decision.action == "lock":
+                if obs.state is State.AWAY and self.media.on_leave(frame.time, decision.reason, self.events):
+                    self.typed_at = self.clock()
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
+
+        confirmed_seated = (
+            self.policy.armed
+            and obs.state is State.SEATED
+            and not paused
+            and pc_locked is not True
+        )
+        if self.media.on_return(confirmed_seated, self.events):
+            self.typed_at = self.clock()
 
         self.handle_body(frame, obs, paused)
         self.handle_gesture(frame, obs, paused, pc_locked)
@@ -365,7 +381,8 @@ class DeskPresence:
             self._set_display_action("PAUSED" if until is not None else "RESUMED", now + RESULT_SECONDS)
         elif gesture in ("phone", "victory"):
             self._set_display_action("PLAY/PAUSE", now + RESULT_SECONDS)
-            self.helper.send(protocol.MEDIA_PLAY_PAUSE)
+            if self.media.gesture_play_pause(self.helper, self.events):
+                self.typed_at = self.clock()
         elif gesture in ("lock", "point"):
             if pc_locked is True:
                 return
