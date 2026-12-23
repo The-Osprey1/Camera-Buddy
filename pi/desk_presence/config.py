@@ -181,6 +181,17 @@ class GestureSettings:
 
 
 @dataclass
+class GameSettings:
+    # Rock, paper, scissors (see games.py): hold up a fist to start, then throw a fist,
+    # an open palm or a peace sign on SHOOT. Needs hand tracking.
+    enabled: bool = True
+    # Hold a raised fist this long to start a game.
+    start_hold_seconds: float = 1.5
+    # The game ends when one of you has this many wins.
+    first_to: int = 3
+
+
+@dataclass
 class ExpressionSettings:
     # Your face, read when you look straight at Buddy (see expressions.py): Buddy smiles
     # back while you look at it, winks when you wink, grins when you smile. Uses the
@@ -375,6 +386,7 @@ class Settings:
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
     expressions: ExpressionSettings = field(default_factory=ExpressionSettings)
+    games: GameSettings = field(default_factory=GameSettings)
     habits: HabitSettings = field(default_factory=HabitSettings)
     objects: ObjectSettings = field(default_factory=ObjectSettings)
     motors: MotorSettings = field(default_factory=MotorSettings)
@@ -436,6 +448,10 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_roi_refresh_frames must be at least 1")
     if not (1 <= settings.gestures.hand_smooth_window <= 30):
         raise ValueError("gestures.hand_smooth_window must be between 1 and 30")
+    if not 1 <= settings.games.first_to <= 9:
+        raise ValueError("games.first_to must be 1 to 9")
+    if not 0.3 <= settings.games.start_hold_seconds <= 10:
+        raise ValueError("games.start_hold_seconds must be 0.3 to 10")
     e = settings.expressions
     if not 0 < e.fps <= 30:
         raise ValueError("expressions.fps must be more than 0 and at most 30")

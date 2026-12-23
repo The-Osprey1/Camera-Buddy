@@ -234,6 +234,10 @@ A sign only counts with your hand raised (not resting on the desk) and when the 
 
 While you hold a pose, the screen shows a bar filling up, so you can see it's been understood. Buddy also perks up on the first swing of a wave, cancels a dimming/lock countdown if you wave, and shows urgent alerts, countdowns, and hold bars right over the gesture guide. Hands resting on or behind your head don't count. Switch any of them off under `[gestures]` in `~/desk-presence/config.toml`. The Pi's event log notes each gesture (`gesture`), and `helper.log` notes waves and Play/Pause. To tune framing and motion thresholds live (pressing no keys): `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml gesture-test`.
 
+### Rock, paper, scissors
+
+Hold up a fist for a moment (a bar fills under "HOLD TO PLAY"). Buddy counts **ROCK... PAPER... SCISSORS... SHOOT!** while pumping its own fist on the screen. On SHOOT, throw a fist (rock), an open palm (paper) or a peace sign (scissors); Buddy picks its throw at random before it looks at yours. It shows both throws, who won and the score, then plays the next round, until one of you has 3 wins (`first_to`). It stops early if it sees no hand in two rounds, or if you leave. While a game is on, your throws never pause Buddy, play music or lock the PC. The PC helper chirps for each round (`GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`), and the event log notes each round (`game`). Settings are under `[games]`.
+
 ### Winks and smiles (look straight at Buddy)
 
 Sit and look straight at Buddy for half a second and it smiles back at you with soft, happy eyes. While you look at it:
@@ -361,7 +365,7 @@ A part that can't start (no overlay, a loose wire) is noted in the log as `body_
 The Pi and the helper only ever send these lines, and ignore anything else:
 
 - PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `TIME` followed by the PC's local date and time as digits (every minute, for the habit history), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 

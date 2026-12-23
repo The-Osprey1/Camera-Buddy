@@ -137,6 +137,10 @@ FROM_PI = {
     # Your face while you look at Buddy.
     "FACE WINK": ("You winked at Buddy, and it winked back", "wink"),
     "FACE SMILE": ("You smiled at Buddy, and it grinned back", "smile_back"),
+    # Rock, paper, scissors rounds.
+    "GAME YOU_WIN": ("Rock, paper, scissors: you won the round", "game_you_win"),
+    "GAME BUDDY_WINS": ("Rock, paper, scissors: Buddy won the round", "game_buddy_wins"),
+    "GAME DRAW": ("Rock, paper, scissors: a draw", "game_draw"),
     # Habits: Buddy keeps track of your desk time, breaks and posture.
     "BREAK_DUE": ("You've been at your desk a long while without a break: time to stretch your legs", "break_due"),
     "SIT_UP": ("You've been slouching or leaning for a while: sit up tall", "sit_up"),
@@ -297,6 +301,15 @@ SOUNDS = {
     ]),
     "smile_back": ("You smiled: Buddy grins back", [
         (700, 900, 90, "glide"), (0, 0, 20, "rest"), (900, 1250, 200, "wobble"),
+    ]),
+    "game_you_win": ("Rock, paper, scissors: you won the round", [
+        (523, 523, 60, "blip"), (659, 659, 60, "blip"), (784, 784, 60, "blip"), (1047, 1047, 140, "blip"),
+    ]),
+    "game_buddy_wins": ("Rock, paper, scissors: Buddy won the round", [
+        (600, 1200, 120, "wobble"), (0, 0, 30, "rest"), (1200, 1500, 90, "glide"),
+    ]),
+    "game_draw": ("Rock, paper, scissors: a draw", [
+        (700, 700, 70, "blip"), (0, 0, 40, "rest"), (700, 700, 70, "blip"),
     ]),
     "would_lock": ("Practice: would have locked", [
         (720, 430, 230, "glide"),
