@@ -362,22 +362,37 @@ These came in with the V1 release candidate. Anything that acts (presses a key, 
 | **Screen brightness from room light** | Dims or brightens the OLED from the camera's light reading, and logs gentle hints about desk lighting | `[lighting]` | On (display only) |
 | **AI webcam** | Buddy can act as a USB webcam that keeps you framed. It shows ON AIR on the OLED while streaming and a privacy picture when you step away. Enable the webcam USB setup with `sudo /opt/desk-presence/setup/usb-gadget-webcam.sh enable` | `[webcam]` | Off |
 
-## Version 3 body: motors, light ring, touch pad and speaker
+## Version 3 body: motors, light ring, touch pad, speaker and radar
 
-> The body itself is in [hardware/v3](../hardware/v3/README.md). This section describes the wiring in `main`. The final parts list changes it (servo board, NeoDriver ring, radar, USB sound card), and that update is in draft [pull request 55](https://github.com/The-Osprey1/Camera-Buddy/pull/55).
+> The body itself is in [hardware/v3](../hardware/v3/README.md).
 
-The version 3 body adds pan and tilt servos, a 16-light ring, a touch pad and a speaker. The software for them is ready and **off by default**, so a Buddy without them is unchanged. Once the body is built:
+The version 3 body adds pan and tilt servos, a 20-light ring, a touch pad, a speaker and a radar presence sensor. The software for them is ready and **off by default**, so a Buddy without them is unchanged. How they connect in the final build:
 
-1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It turns on the two servo PWM channels (GPIO12 and 13), SPI for the ring (GPIO10), the I2S sound card, and turns off the headphone audio that shares the servos' PWM. It keeps a copy of the old `config.txt`.
-2. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch) and says what to switch on.
-3. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
+| Part | Connection |
+|---|---|
+| PCA9685 servo board | two-wire bus (Qwiic SHIM on pins 1 to 6), address 0x40. Pan servo on channel 0, tilt on channel 1 |
+| Adafruit NeoDriver | same bus, address 0x60. Drives the 20-light Grove RGB LED Ring (WS2813), always at half brightness or less |
+| Screen (SSD1306) | same bus, address 0x3C, through the servo board's pass-through header |
+| Touch pad (TTP223) | signal GPIO17 (pin 11), 3.3 V pin 17, ground pin 9 |
+| Radar (LD2410C) | presence output GPIO27 (pin 13), 5 V pin 4, ground pin 14 |
+| Speaker and microphones | Waveshare USB sound card on the lower USB 2 port |
+
+The servos, NeoDriver and ring share their own 5 V 3 A supply; the Pi has its own supply through the USB-C splitter. Once the body is built:
+
+1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It makes sure the two-wire bus is on and turns off the Pi's own headphone audio, so the USB sound card is the only one. It keeps a copy of the old `config.txt`. No PWM, SPI or I2S overlay is needed.
+2. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch, asks you to sit and then step away for the radar) and says what to switch on.
+3. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, `[radar]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
+4. The camera now sits flush with the face, so check the picture is still the right way up (`camera_rotate`) once it's built.
+
+The earlier wiring (servos on GPIO12 and 13, ring over SPI on GPIO10) still works with `driver = "pwm"` under `[motors]` and `driver = "spi"` under `[light_ring]`.
 
 What they do:
 
 - **Motors** turn the head left and right to keep you in the middle of the picture, which also helps the face check. They only follow the person in the chair, never search the room, and go back to rest 20 seconds after you leave. Tilting to follow you is off by default, because Buddy tells sitting from standing by how high your head is in the picture. While the head turns, motion-based waving is ignored.
 - **The light ring** shows what Buddy is doing: teal while you sit, amber when you stand, red filling up as a lock gets close, purple for a practice lock, green when it recognizes you, blue while paused, and dark when nobody is there.
 - **The touch pad**: a tap says hello and shows today's summary; holding it pauses or resumes Buddy.
-- **The speaker** plays Buddy's chirps (made on the Pi, nothing recorded). The microphone is wired but not used yet.
+- **The speaker** plays Buddy's chirps (made on the Pi, nothing recorded). The microphones are wired but not used yet.
+- **The radar** senses someone sitting still, which the camera can miss. For now it only watches: each lock in the log (`would_lock` or `locked`) notes `radar_present`, so you can see whether it would have caught a wrong lock. It never stops a lock yet.
 
 A part that can't start (no overlay, a loose wire) is noted in the log as `body_part_off` and left off; the rest of Buddy keeps running.
 

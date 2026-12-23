@@ -1,4 +1,12 @@
-"""The version 3 body: pan and tilt motors, the light ring, the touch pad and the speaker.
+"""The version 3 body: pan and tilt motors, the light ring, the touch pad, the speaker
+and the radar presence sensor.
+
+The final build puts the motors and the ring on the two-wire bus (I2C bus 1, Pi pins 3
+and 5): a PCA9685 servo board at 0x40 (pan on channel 0, tilt on channel 1) and an
+Adafruit NeoDriver at 0x60 driving a 20-light WS2813 ring, capped at half brightness.
+The speaker is on a USB sound card, the touch pad on GPIO17, and the radar's presence
+output on GPIO27. The older wiring (servos on GPIO12/13, ring over SPI) still works with
+driver = "pwm" and driver = "spi".
 
 Every part is off by default ([motors], [light_ring], [touch], [speaker] in the settings),
 so today's Buddy, which has none of them, is unaffected. setup/enable-v3-hardware.sh turns
@@ -23,7 +31,14 @@ import wave
 from pathlib import Path
 from typing import Callable
 
-from .config import LightRingSettings, MotorSettings, Settings, SpeakerSettings, TouchSettings
+from .config import (
+    LightRingSettings,
+    MotorSettings,
+    RadarSettings,
+    Settings,
+    SpeakerSettings,
+    TouchSettings,
+)
 from .pose import LEFT_EAR, LEFT_EYE, NOSE, RIGHT_EAR, RIGHT_EYE, Person
 from .presence import State
 
@@ -35,7 +50,97 @@ SERVO_PERIOD_NS = 20_000_000  # 50 pulses a second
 ARRIVED_DEGREES = 1.0
 
 
+# --- the two-wire bus -----------------------------------------------------------------
+
+I2C_SLAVE = 0x0703  # Linux ioctl: talk to this address on the bus
+
+
+class I2CDevice:
+    """One chip on the two-wire bus, through /dev/i2c-N (no extra libraries)."""
+
+    def __init__(self, bus: int, address: int, opener: Callable[[str], int] | None = None):
+        self.address = address
+        self.path = f"/dev/i2c-{bus}"
+        self.fd = (opener or self._open)(self.path, address)
+
+    @staticmethod
+    def _open(path: str, address: int) -> int:
+        import fcntl
+
+        fd = os.open(path, os.O_RDWR)
+        try:
+            fcntl.ioctl(fd, I2C_SLAVE, address)
+        except OSError:
+            os.close(fd)
+            raise
+        return fd
+
+    def write(self, data: bytes) -> None:
+        if os.write(self.fd, bytes(data)) != len(data):
+            raise OSError(f"short write to the chip at 0x{self.address:02x}")
+
+    def read(self, n: int) -> bytes:
+        return os.read(self.fd, n)
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+
 # --- motors ---------------------------------------------------------------------------
+
+PCA9685_CLOCK_HZ = 25_000_000
+PCA9685_MODE1 = 0x00
+PCA9685_PRESCALE = 0xFE
+PCA9685_LED0 = 0x06  # four registers a channel: on low, on high, off low, off high
+SERVO_HZ = 50
+
+
+class Pca9685:
+    """The PCA9685 servo board: 16 channels of 50 pulses a second."""
+
+    def __init__(self, device: I2CDevice, sleep=time.sleep):
+        self.dev = device
+        prescale = round(PCA9685_CLOCK_HZ / (4096 * SERVO_HZ)) - 1  # 121
+        # The rate can only be set while the chip sleeps.
+        self.dev.write(bytes([PCA9685_MODE1, 0x10]))
+        self.dev.write(bytes([PCA9685_PRESCALE, prescale]))
+        self.dev.write(bytes([PCA9685_MODE1, 0x20]))  # awake, registers step on by themselves
+        sleep(0.005)  # the oscillator needs 500 microseconds
+        self.dev.write(bytes([PCA9685_MODE1, 0xA0]))  # restart the outputs
+        self.period_us = 1_000_000 * (prescale + 1) * 4096 / PCA9685_CLOCK_HZ
+
+    def pulse(self, channel: int, us: float) -> None:
+        off = max(0, min(4095, round(us * 4096 / self.period_us)))
+        self.dev.write(bytes([PCA9685_LED0 + 4 * channel, 0, 0, off & 0xFF, off >> 8]))
+
+    def release(self, channel: int) -> None:
+        self.dev.write(bytes([PCA9685_LED0 + 4 * channel, 0, 0, 0, 0x10]))  # fully off
+
+    def close(self) -> None:
+        self.dev.close()
+
+
+class BoardServo:
+    """One hobby servo on a channel of the PCA9685 board. Same moves as PwmServo."""
+
+    def __init__(self, board: Pca9685, channel: int, settings: MotorSettings, direction: int):
+        self.board, self.channel, self.s, self.direction = board, channel, settings, direction
+        self.enabled = False
+
+    def pulse_us(self, degrees: float) -> float:
+        lo, hi = self.s.min_pulse_us, self.s.max_pulse_us
+        share = (max(-90.0, min(90.0, degrees * self.direction)) + 90.0) / 180.0
+        return lo + share * (hi - lo)
+
+    def move(self, degrees: float) -> None:
+        self.board.pulse(self.channel, self.pulse_us(degrees))
+        self.enabled = True
+
+    def release(self) -> None:
+        if self.enabled:
+            self.board.release(self.channel)
+            self.enabled = False
+
 
 
 def find_pwm_chip(root: str = PWM_ROOT, wanted: int = -1) -> Path | None:
@@ -113,6 +218,7 @@ class PanTilt:
         self.pan = settings.pan_home
         self.tilt = settings.tilt_home
         self.target = (self.pan, self.tilt)
+        self.speed = (0.0, 0.0)  # degrees a second, pan and tilt
         self.last_time: float | None = None
         self.last_seen: float | None = None
         self.still_since: float | None = None
@@ -147,11 +253,7 @@ class PanTilt:
             self.target = self._clamp(pan, tilt)
         elif state is State.AWAY and (self.last_seen is None or now - self.last_seen >= s.home_after_seconds):
             self.target = (s.pan_home, s.tilt_home)
-        step = s.max_speed * dt
-        pan = self.pan + max(-step, min(step, self.target[0] - self.pan))
-        tilt = self.tilt + max(-step, min(step, self.target[1] - self.tilt))
-        self.moved = abs(pan - self.pan) > 0.05 or abs(tilt - self.tilt) > 0.05
-        self.pan, self.tilt = pan, tilt
+        self.moved = self._step(dt)
         if self.moved:
             self.still_since = None
             self._send()
@@ -160,6 +262,41 @@ class PanTilt:
                 self.still_since = now
             elif now - self.still_since >= s.release_after_seconds:
                 self._release()
+
+    def _ease(self, pos: float, speed: float, target: float, dt: float) -> tuple[float, float]:
+        """One step of an eased move: speed up gently, cruise at max_speed, and slow down
+        in time to stop on the target. The servos aren't strong enough for sudden starts."""
+        s = self.s
+        gap = target - pos
+        if abs(gap) < 0.05 and abs(speed) <= s.max_accel * max(dt, 0.02):
+            return target, 0.0
+        wanted = math.copysign(min(s.max_speed, math.sqrt(2 * s.max_accel * abs(gap))), gap)
+        change = s.max_accel * dt
+        speed += max(-change, min(change, wanted - speed))
+        new = pos + speed * dt
+        if (target - new) * gap < 0:  # would pass the target: stop on it
+            return target, 0.0
+        return new, speed
+
+    def _step(self, dt: float) -> bool:
+        pan, pan_speed = self._ease(self.pan, self.speed[0], self.target[0], dt)
+        tilt, tilt_speed = self._ease(self.tilt, self.speed[1], self.target[1], dt)
+        moved = abs(pan - self.pan) > 0.01 or abs(tilt - self.tilt) > 0.01
+        self.pan, self.tilt, self.speed = pan, tilt, (pan_speed, tilt_speed)
+        return moved
+
+    def move_to(self, pan: float, tilt: float, sleep=time.sleep, tick: float = 0.02,
+                timeout: float = 5.0) -> None:
+        """Glide to an angle and wait there (desk-body, and going home on stop)."""
+        self.target = self._clamp(pan, tilt)
+        waited = 0.0
+        while waited < timeout:
+            if self._step(tick):
+                self._send()
+            elif self.speed == (0.0, 0.0) and (self.pan, self.tilt) == self.target:
+                break
+            sleep(tick)
+            waited += tick
 
     def _send(self) -> None:
         if self.servos is not None:
@@ -172,11 +309,10 @@ class PanTilt:
             for servo in self.servos:
                 servo.release()
 
-    def home(self) -> None:
-        """Straight back to the rest position (on stop)."""
-        self.pan, self.tilt = self.s.pan_home, self.s.tilt_home
-        self.target = (self.pan, self.tilt)
-        self._send()
+    def home(self, sleep=time.sleep) -> None:
+        """Glide back to the rest position and let go (on stop)."""
+        self.move_to(self.s.pan_home, self.s.tilt_home, sleep=sleep)
+        self._release()
 
 
 # --- light ring -------------------------------------------------------------------------
@@ -259,7 +395,17 @@ def scaled(colors: list[tuple[int, int, int]], brightness: float) -> list[tuple[
     return [tuple(int(round(c * k)) for c in rgb) for rgb in colors]
 
 
+# The ring's power supply is sized for half brightness, whatever the settings say.
+MAX_RING_BRIGHTNESS = 0.5
+
+
+def ring_brightness(settings: LightRingSettings) -> float:
+    return max(0.0, min(MAX_RING_BRIGHTNESS, settings.brightness))
+
+
 class LightRing:
+    """A WS2812 ring on GPIO10, sent over SPI (driver = "spi")."""
+
     def __init__(self, settings: LightRingSettings, opener: Callable[[str], int] | None = None):
         self.s = settings
         self.fd = (opener or self._open)(settings.device)
@@ -274,7 +420,7 @@ class LightRing:
         return fd
 
     def show(self, colors: list[tuple[int, int, int]]) -> None:
-        data = ws2812_bytes(scaled(colors, self.s.brightness))
+        data = ws2812_bytes(scaled(colors, ring_brightness(self.s)))
         if data != self.last:
             os.write(self.fd, data)
             self.last = data
@@ -284,6 +430,53 @@ class LightRing:
             self.show([OFF] * self.s.count)
         finally:
             os.close(self.fd)
+
+
+# Adafruit seesaw (the NeoDriver's chip): the NeoPixel part and its commands.
+SEESAW_STATUS = 0x00
+SEESAW_SWRST = 0x7F
+SEESAW_NEOPIXEL = 0x0E
+NEO_PIN, NEO_SPEED, NEO_BUF_LENGTH, NEO_BUF, NEO_SHOW = 0x01, 0x02, 0x03, 0x04, 0x05
+NEODRIVER_PIN = 15  # the NeoDriver's output terminal
+NEO_CHUNK = 28  # colour bytes per write, inside the chip's 32-byte limit
+
+
+class NeoDriverRing:
+    """The ring on an Adafruit NeoDriver (driver = "neodriver"), on the two-wire bus.
+    The WS2813 lights take green, red, blue, like the WS2812."""
+
+    def __init__(self, settings: LightRingSettings, device: I2CDevice | None = None, sleep=time.sleep):
+        self.s = settings
+        self.dev = device or I2CDevice(settings.i2c_bus, settings.i2c_address)
+        self.dev.write(bytes([SEESAW_STATUS, SEESAW_SWRST, 0xFF]))
+        sleep(0.01)
+        self.dev.write(bytes([SEESAW_NEOPIXEL, NEO_SPEED, 1]))  # 800 kHz
+        length = 3 * settings.count
+        self.dev.write(bytes([SEESAW_NEOPIXEL, NEO_BUF_LENGTH, length >> 8, length & 0xFF]))
+        self.dev.write(bytes([SEESAW_NEOPIXEL, NEO_PIN, NEODRIVER_PIN]))
+        self.last: bytes | None = None
+
+    def show(self, colors: list[tuple[int, int, int]]) -> None:
+        data = bytes(v for r, g, b in scaled(colors, ring_brightness(self.s)) for v in (g, r, b))
+        if data == self.last:
+            return
+        for start in range(0, len(data), NEO_CHUNK):
+            part = data[start:start + NEO_CHUNK]
+            self.dev.write(bytes([SEESAW_NEOPIXEL, NEO_BUF, start >> 8, start & 0xFF]) + part)
+        self.dev.write(bytes([SEESAW_NEOPIXEL, NEO_SHOW]))
+        self.last = data
+
+    def close(self) -> None:
+        try:
+            self.show([OFF] * self.s.count)
+        finally:
+            self.dev.close()
+
+
+def make_ring(settings: LightRingSettings, opener=None, i2c_device=None, sleep=time.sleep):
+    if settings.driver == "spi":
+        return LightRing(settings, opener=opener)
+    return NeoDriverRing(settings, device=i2c_device, sleep=sleep)
 
 
 # --- speaker ------------------------------------------------------------------------------
@@ -387,22 +580,57 @@ class TouchPad:
         self.button.close()
 
 
+# --- radar ------------------------------------------------------------------------------
+
+
+class Radar:
+    """The LD2410C's presence output: high while it senses someone, moving or still."""
+
+    def __init__(self, settings: RadarSettings, input_factory=None):
+        if input_factory is None:
+            from gpiozero import DigitalInputDevice
+
+            def input_factory(pin):
+                return DigitalInputDevice(pin, pull_up=None, active_state=True)
+
+        self.input = input_factory(settings.pin)
+
+    @property
+    def present(self) -> bool:
+        return bool(self.input.value)
+
+    def close(self) -> None:
+        self.input.close()
+
+
 # --- all together -------------------------------------------------------------------------
 
 
 class Body:
     """The parts that are switched on and started. Each one is None if off or failed."""
 
-    def __init__(self, motors: PanTilt | None = None, ring: LightRing | None = None,
-                 speaker: Speaker | None = None, touch: TouchPad | None = None, ring_settings=None):
+    def __init__(self, motors: PanTilt | None = None, ring=None,
+                 speaker: Speaker | None = None, touch: TouchPad | None = None, ring_settings=None,
+                 radar: Radar | None = None):
         self.motors, self.ring, self.speaker, self.touch = motors, ring, speaker, touch
+        self.radar = radar
         self.ring_settings = ring_settings or LightRingSettings()
         self.flash: tuple[str, float] | None = None
         self.failed: dict[str, str] = {}
 
     @property
     def any(self) -> bool:
-        return any(p is not None for p in (self.motors, self.ring, self.speaker, self.touch))
+        return any(p is not None for p in (self.motors, self.ring, self.speaker, self.touch, self.radar))
+
+    def radar_present(self) -> bool | None:
+        """What the radar senses right now, or None without one."""
+        if self.radar is None:
+            return None
+        try:
+            return self.radar.present
+        except Exception as e:  # gpiozero's own errors
+            self._fail("radar", e)
+            return None
 
     @property
     def moving(self) -> bool:
@@ -438,7 +666,7 @@ class Body:
 
     def close(self) -> None:
         for part, close in (("motors", lambda m: m.home()), ("ring", lambda r: r.close()),
-                            ("touch", lambda t: t.close())):
+                            ("touch", lambda t: t.close()), ("radar", lambda r: r.close())):
             thing = getattr(self, part)
             if thing is not None:
                 try:
@@ -447,26 +675,44 @@ class Body:
                     log.debug("Closing %s: %s", part, e)
 
 
+def make_servos(m: MotorSettings, pwm_root: str = PWM_ROOT, i2c_device=None, sleep=time.sleep):
+    """The pan and tilt servos for the chosen driver. Raises OSError if they aren't there."""
+    if m.driver == "pwm":
+        chip = find_pwm_chip(pwm_root, m.pwm_chip)
+        if chip is None:
+            raise OSError("no two-channel PWM chip; run setup/enable-v3-hardware.sh and restart")
+        return (PwmServo(chip, m.pan_channel, m, m.pan_direction),
+                PwmServo(chip, m.tilt_channel, m, m.tilt_direction))
+    board = Pca9685(i2c_device or I2CDevice(m.i2c_bus, m.i2c_address), sleep=sleep)
+    return (BoardServo(board, m.pan_channel, m, m.pan_direction),
+            BoardServo(board, m.tilt_channel, m, m.tilt_direction))
+
+
 def build(settings: Settings, on_tap: Callable[[], None], on_hold: Callable[[], None],
-          pwm_root: str = PWM_ROOT) -> Body:
+          pwm_root: str = PWM_ROOT, i2c_opener=None, input_factory=None) -> Body:
     """Starts each switched-on part. One that can't start is noted and left off."""
     body = Body(ring_settings=settings.light_ring)
-    m = settings.motors
+    m, r = settings.motors, settings.light_ring
+
+    def i2c(bus, address):
+        return I2CDevice(bus, address, opener=i2c_opener) if i2c_opener else None
+
     if m.enabled:
         try:
-            chip = find_pwm_chip(pwm_root, m.pwm_chip)
-            if chip is None:
-                raise OSError("no two-channel PWM chip; run setup/enable-v3-hardware.sh and restart")
-            servos = (PwmServo(chip, m.pan_channel, m, m.pan_direction),
-                      PwmServo(chip, m.tilt_channel, m, m.tilt_direction))
+            servos = make_servos(m, pwm_root, i2c_device=i2c(m.i2c_bus, m.i2c_address))
             body.motors = PanTilt(m, settings.presence.min_keypoint_score, servos)
         except OSError as e:
             body.failed["motors"] = str(e)
-    if settings.light_ring.enabled:
+    if r.enabled:
         try:
-            body.ring = LightRing(settings.light_ring)
+            body.ring = make_ring(r, i2c_device=i2c(r.i2c_bus, r.i2c_address))
         except OSError as e:
             body.failed["ring"] = str(e)
+    if settings.radar.enabled:
+        try:
+            body.radar = Radar(settings.radar, input_factory=input_factory)
+        except Exception as e:  # gpiozero's own errors for a busy or missing pin
+            body.failed["radar"] = str(e)
     if settings.speaker.enabled:
         body.speaker = Speaker(settings.speaker)
     if settings.touch.enabled:
@@ -483,44 +729,48 @@ def build(settings: Settings, on_tap: Callable[[], None], on_hold: Callable[[], 
 
 
 def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_root: str = PWM_ROOT,
-              ring_opener=None, runner=subprocess.run, button_factory=None) -> int:
+              ring_opener=None, runner=subprocess.run, button_factory=None, i2c_opener=None,
+              input_factory=None) -> int:
     """Tries every version 3 part, whether or not it's switched on yet, and says what to
     set. Uses no camera and changes no settings."""
-    say("DESK BODY: tries the version 3 motors, light ring, speaker and touch pad.\n")
+    say("DESK BODY: tries the version 3 motors, light ring, speaker, touch pad and radar.\n")
     results: list[tuple[str, str]] = []
-    m = settings.motors
+    m, r = settings.motors, settings.light_ring
 
-    chip = find_pwm_chip(pwm_root, m.pwm_chip)
-    if chip is None:
-        results.append(("Motors", "NOT FOUND: run sudo /opt/desk-presence/setup/enable-v3-hardware.sh and restart"))
+    def i2c(bus, address):
+        return I2CDevice(bus, address, opener=i2c_opener) if i2c_opener else None
+
+    try:
+        pan, tilt = make_servos(m, pwm_root, i2c_device=i2c(m.i2c_bus, m.i2c_address), sleep=sleep)
+    except OSError as e:
+        where = ("the servo board (0x%02x on bus %d)" % (m.i2c_address, m.i2c_bus)
+                 if m.driver == "pca9685" else "the PWM pins")
+        results.append(("Motors", f"NOT FOUND ({e}): check {where}, then run "
+                                  "sudo /opt/desk-presence/setup/enable-v3-hardware.sh and restart"))
     else:
         try:
-            pan = PwmServo(chip, m.pan_channel, m, m.pan_direction)
-            tilt = PwmServo(chip, m.tilt_channel, m, m.tilt_direction)
+            head = PanTilt(m, settings.presence.min_keypoint_score, (pan, tilt))
             say("Turning the head: home, then to its left, then to its right, then home.")
             for angle in (m.pan_home, max(m.pan_min, -30.0), min(m.pan_max, 30.0), m.pan_home):
-                pan.move(angle)
-                tilt.move(m.tilt_home)
-                sleep(0.8)
+                head.move_to(angle, m.tilt_home, sleep=sleep)
+                sleep(0.3)
             say("Tilting: up, then home.")
-            tilt.move(min(m.tilt_max, m.tilt_home + 15.0))
-            sleep(0.8)
-            tilt.move(m.tilt_home)
-            sleep(0.8)
-            pan.release()
-            tilt.release()
+            head.move_to(m.pan_home, min(m.tilt_max, m.tilt_home + 15.0), sleep=sleep)
+            sleep(0.3)
+            head.home(sleep=sleep)
             answer = ask("Did it turn to its own left first, then right, and tilt up? [y/n] ").strip().lower()
             if answer.startswith("y"):
                 results.append(("Motors", "OK: set enabled = true under [motors]"))
             else:
                 results.append(("Motors", "CHECK: if a servo turned the wrong way, set pan_direction or "
-                                          "tilt_direction = -1 under [motors]; if one didn't move, check its wires"))
+                                          "tilt_direction = -1 under [motors]; if one didn't move, check "
+                                          "its plug (pan on channel 0, tilt on channel 1) and the servo power"))
         except OSError as e:
             results.append(("Motors", f"PROBLEM: {e}"))
 
     try:
-        ring = LightRing(settings.light_ring, opener=ring_opener)
-        n = settings.light_ring.count
+        ring = make_ring(r, opener=ring_opener, i2c_device=i2c(r.i2c_bus, r.i2c_address), sleep=sleep)
+        n = r.count
         say("Lighting the ring: red, green, blue, then a light running round.")
         for color in (RED, GREEN, BLUE):
             ring.show([color] * n)
@@ -530,11 +780,17 @@ def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_ro
             sleep(0.05)
         ring.close()
         answer = ask("Did the ring show red, green, then blue? [y/n] ").strip().lower()
-        results.append(("Light ring", "OK: set enabled = true under [light_ring]" if answer.startswith("y") else
-                        "CHECK: wrong colours mean a different LED type; nothing lit means check the "
-                        "level shifter, 5 V and the data wire on pin 19"))
+        if answer.startswith("y"):
+            results.append(("Light ring", "OK: set enabled = true under [light_ring]"))
+        elif r.driver == "spi":
+            results.append(("Light ring", "CHECK: wrong colours mean a different LED type; nothing lit means "
+                                          "check the level shifter, 5 V and the data wire on pin 19"))
+        else:
+            results.append(("Light ring", "CHECK: wrong colours mean a different LED type; nothing lit means "
+                                          "check the ring's wires on the NeoDriver's output and the 5 V supply"))
     except OSError as e:
-        results.append(("Light ring", f"NOT FOUND ({e}): run enable-v3-hardware.sh and restart"))
+        where = "the NeoDriver (0x%02x)" % r.i2c_address if r.driver == "neodriver" else "SPI"
+        results.append(("Light ring", f"NOT FOUND ({e}): check {where}, run enable-v3-hardware.sh and restart"))
 
     speaker = Speaker(settings.speaker, runner=runner)
     say("Playing a chirp.")
@@ -542,7 +798,8 @@ def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_ro
     sleep(0.6)
     answer = ask("Did you hear a chirp? [y/n] ").strip().lower()
     results.append(("Speaker", "OK: set enabled = true under [speaker]" if answer.startswith("y") else
-                    "CHECK: run enable-v3-hardware.sh and restart; then aplay -l should list the sound card"))
+                    "CHECK: aplay -l should list the USB sound card; if it lists the Pi's own audio too, "
+                    "run enable-v3-hardware.sh and restart"))
 
     try:
         touched = threading.Event()
@@ -554,6 +811,25 @@ def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_ro
                         "NOTHING: check the pad's wires (signal to pin 11, 3.3 V, ground)"))
     except Exception as e:  # gpiozero's own errors for a missing or busy pin
         results.append(("Touch pad", f"PROBLEM: {e}"))
+
+    try:
+        radar = Radar(settings.radar, input_factory=input_factory)
+        say(f"Radar (GPIO{settings.radar.pin}): stay in your seat for 5 seconds...")
+        sleep(5)
+        seated = radar.present
+        say("Now step well away from the desk; checking again in 15 seconds...")
+        sleep(15)
+        away = radar.present
+        radar.close()
+        if seated and not away:
+            results.append(("Radar", "OK: set enabled = true under [radar]"))
+        elif seated and away:
+            results.append(("Radar", "CHECK: it still sensed someone after you left. Its range may reach "
+                                     "past the desk; it can be shortened with the maker's phone app"))
+        else:
+            results.append(("Radar", "NOTHING: check its wires (presence output to pin 13, 5 V, ground)"))
+    except Exception as e:  # gpiozero's own errors for a missing or busy pin
+        results.append(("Radar", f"PROBLEM: {e}"))
 
     say("\nSUMMARY")
     for name, text in results:

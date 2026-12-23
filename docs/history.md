@@ -52,6 +52,7 @@ Work ran in parallel with Claude, OpenAI Codex and Google Gemini, then was combi
 - [#44](https://github.com/The-Osprey1/Camera-Buddy/pull/44), [#49](https://github.com/The-Osprey1/Camera-Buddy/pull/49): rock, paper, scissors with hand signs.
 - [#36](https://github.com/The-Osprey1/Camera-Buddy/pull/36) to [#39](https://github.com/The-Osprey1/Camera-Buddy/pull/39), [#45](https://github.com/The-Osprey1/Camera-Buddy/pull/45) to [#48](https://github.com/The-Osprey1/Camera-Buddy/pull/48), [#50](https://github.com/The-Osprey1/Camera-Buddy/pull/50): warmer sounds, eye-health and drowsiness alerts with an optional blink check for face unlock, a meeting guard and focus timer, native media keys, finger-count "air macros", a sharper camera stream for face unlock with screen brightness from room light, a Bluetooth phone-nearby check, printable desk cards, and an auto-framing USB webcam mode. Every new action starts in practice mode or off.
 - [#51](https://github.com/The-Osprey1/Camera-Buddy/pull/51) to [#53](https://github.com/The-Osprey1/Camera-Buddy/pull/53): polish.
+- [#54](https://github.com/The-Osprey1/Camera-Buddy/pull/54): time in the dark no longer lengthens a desk stretch for the break reminder.
 
 By December 23, `main` passed about 1,100 tests.
 
@@ -67,11 +68,10 @@ The ask: a version with a splitter, microphone and speaker, motors, a touch sens
 6. **Looks and fit.** The camera moved forward until only its lens shows, the front became symmetrical, the arms and openings were restyled, and the bought parts were checked against the makers' drawings and downloaded models.
 7. **Final check.** No collisions over the whole pan and tilt range, all 12 printed parts support-free, all 40 build steps clear.
 
-[#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43) and [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) added software for the version 3 parts, off by default; draft [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) moves it to the final parts list. Files: [`hardware/v3`](../hardware/v3/README.md).
+[#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43) and [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) added software for the version 3 parts, off by default; [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) moves it to the final parts list. Files: [`hardware/v3`](../hardware/v3/README.md).
 
 ## Where things stand (December 23)
 
 - **Locking and face unlock are in practice mode.** Buddy writes down what it would do and presses no keys. Real locking waits for the USB-C power and data splitter, so the PC can receive the Pi's keys without powering it, and then for the scorecard to show fewer than 5% wrong and 5% missed locks.
 - **Face unlock** recognizes the enrolled face in practice, but its fake-photo check still turns the real user away too often. Tuning it needs more time at the desk.
 - **Version 3** is designed and checked in the model only. Nothing has been bought or printed. The next steps are to buy the parts, measure them, print the [fit tests](../hardware/v3/fit-tests/README.md), then print and build.
-- **Open pull requests:** [#54](https://github.com/The-Osprey1/Camera-Buddy/pull/54) (time in the dark doesn't count as desk time) and [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) (version 3 final wiring).

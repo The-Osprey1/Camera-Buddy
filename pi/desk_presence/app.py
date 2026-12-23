@@ -440,10 +440,14 @@ class DeskPresence:
     def press_lock(self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool) -> None:
         """Windows+L, or in practice mode what it would have done. Face unlock only follows
         a lock because you walked away, never one you asked for with a gesture."""
+        # The version 3 radar only watches for now: noting what it sensed beside each lock
+        # shows whether it would have caught a wrong one. It never stops a lock.
+        radar = self.body.radar_present() if self.body is not None else None
+        extra = {} if radar is None else {"radar_present": radar}
         if self.settings.practice_mode:
             self._set_display_action("WOULD LOCK", now + RESULT_SECONDS)
             self.body_moment("would_lock", now)
-            self.events.write("would_lock", reason=reason, pc_locked=pc_locked)
+            self.events.write("would_lock", reason=reason, pc_locked=pc_locked, **extra)
             self.helper.send(protocol.WOULD_LOCK)
             self.keyboard.lock_pc()
             if face_unlock:
@@ -461,7 +465,7 @@ class DeskPresence:
         else:
             self._set_display_action("LOCK SENT", now + RESULT_SECONDS)
             self.body_moment("lock", now)
-            self.events.write("locked", reason=reason)
+            self.events.write("locked", reason=reason, **extra)
             if face_unlock:
                 self.unlock.note_lock(now)
 

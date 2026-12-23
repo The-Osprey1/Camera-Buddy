@@ -97,7 +97,7 @@ The [fit tests](fit-tests/README.md) check most of these in about 2 hours of pri
 
 ## Software
 
-The software for these parts is in [pull request 55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) (a draft). It switches the motors to the PCA9685 servo board, the ring to the NeoDriver, adds the radar, and makes every servo move ease in and out. Every part stays **off** until you build it and turn it on. `main` still has the earlier wiring plan for these parts (PWM servos, SPI ring, I2S sound); see the [software guide](../../docs/software-guide.md#version-3-body-motors-light-ring-touch-pad-and-speaker).
+The software for these parts is in `main` (added in pull requests [#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43), [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) and [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55)). It drives the motors on the PCA9685 servo board, the ring on the NeoDriver, adds the radar, and makes every servo move ease in and out. Every part stays **off** by default until you build it and turn it on; see the [software guide](../../docs/software-guide.md#version-3-body-motors-light-ring-touch-pad-speaker-and-radar).
 
 ## How the design got here
 
