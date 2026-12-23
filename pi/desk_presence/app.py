@@ -24,6 +24,7 @@ from .habits import HabitTracker, day_line
 from .hands import HandReading
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
+from .lighting import LightingMonitor
 from .media_hid import MediaController, MediaHid
 from .objects import DeskObjectMonitor, Pacer
 from .pause import PauseSwitch
@@ -141,6 +142,7 @@ class DeskPresence:
         self.cards = card_scanner if card_scanner is not None else CardScanner(settings.cards)
         self.active_mode: str | None = None
         self.active_mode_until: float | None = None
+        self.lighting = LightingMonitor(settings.lighting)
         self.focus = FocusController(settings.focus)
         # Your face while you look at Buddy (expressions.ExpressionTracker), or None.
         self.expressions = expressions
@@ -189,6 +191,16 @@ class DeskPresence:
                 and self.object_pacer.peek(obs.time, want_faces)
             ):
                 return True
+        return self.unlock.wants_faces(obs, self.helper.status)
+
+    @property
+    def wants_highres(self) -> bool:
+        """Whether face unlock is ready for a high-resolution picture on the next frame."""
+        obs = self.last_obs
+        if obs is None or self.pause.is_paused(obs.time):
+            return False
+        if self._pending_future is not None and not self._pending_future.done():
+            return False
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
@@ -366,6 +378,7 @@ class DeskPresence:
         self.handle_gesture(frame, obs, paused, pc_locked)
         self.handle_cards(frame, obs)
         paused = self.pause.is_paused(frame.time)
+        self.handle_lighting(frame, obs)
         blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked)
         self.handle_habits(frame, obs, paused, pc_locked)
         phone_blocks_unlock = self.handle_objects(frame, obs, paused)
@@ -815,6 +828,29 @@ class DeskPresence:
         elif spec.token == "BUDDY:SUMMARY":
             self._set_display_action("SUMMARY", now + RESULT_SECONDS)
 
+    def handle_lighting(self, frame: Frame, obs: Observation) -> None:
+        """Adjust OLED contrast from ambient light and log gentle lighting hints."""
+        update = self.lighting.update(
+            frame.time,
+            lux=frame.lux,
+            colour_temperature=frame.colour_temperature,
+            present=obs.state in (State.SEATED, State.STOOD_UP),
+        )
+        if update.contrast is not None and self.display is not None:
+            setter = getattr(self.display, "set_contrast", None)
+            if callable(setter):
+                try:
+                    setter(update.contrast)
+                except Exception:
+                    log.debug("OLED contrast update failed; continuing", exc_info=True)
+        for hint in update.hints:
+            details: dict[str, object] = {}
+            if hint.lux is not None:
+                details["lux"] = round(hint.lux, 1)
+            if hint.colour_temperature is not None:
+                details["colour_temperature"] = round(hint.colour_temperature)
+            self.events.write(hint.kind, **details)
+
     def handle_objects(self, frame: Frame, obs: Observation, paused: bool) -> bool:
         """Feed low-rate desk object detection and apply phone-unlock and drink policies."""
         if self.objects is None:
@@ -865,6 +901,7 @@ class DeskPresence:
         status = self.helper.status
         check = None
         want_faces = not paused and self.unlock.wants_faces(obs, status)
+        face_image = frame.highres_image if getattr(frame, "highres_image", None) is not None else frame.image
         if phone_blocks_unlock:
             self.unlock.streak = []
             with self._state_lock:
@@ -900,7 +937,7 @@ class DeskPresence:
 
             if (
                 self._pending_future is None
-                and frame.image is not None
+                and face_image is not None
                 and frame.time - self.last_look >= LOOK_EVERY
                 and want_faces
             ):
@@ -908,7 +945,7 @@ class DeskPresence:
                 bodies = self.tracker.bodies(frame)
                 if bodies:
                     score = self.settings.presence.min_keypoint_score
-                    img = frame.image.copy()
+                    img = face_image.copy() if hasattr(face_image, "copy") else face_image
                     with self._state_lock:
                         self._pending_gen = self._face_generation
                     spoof_gen = self._temporal_spoof.generation
@@ -918,7 +955,7 @@ class DeskPresence:
                     )
         else:
             if (
-                frame.image is not None
+                face_image is not None
                 and frame.time - self.last_look >= LOOK_EVERY
                 and want_faces
             ):
@@ -928,7 +965,7 @@ class DeskPresence:
                     score = self.settings.presence.min_keypoint_score
                     try:
                         check, _ = faces.look(
-                            self.face_engine, frame.image, bodies[0], score, self.faceprint,
+                            self.face_engine, face_image, bodies[0], score, self.faceprint,
                             True, self.settings.unlock, self._temporal_spoof, frame.time,
                         )
                     except Exception as e:  # a face model choking on one picture: skip it

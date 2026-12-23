@@ -180,7 +180,11 @@ def run_camera(settings, command, display) -> None:
     # Called only after the display worker starts, including during model upload.
     from .camera import PoseCamera
 
-    camera = PoseCamera(settings.camera_model, rotate=settings.camera_rotate)
+    cam_kwargs: dict[str, object] = {"rotate": settings.camera_rotate}
+    if settings.camera.dual_stream:
+        cam_kwargs["dual_stream"] = True
+        cam_kwargs["highres_size"] = tuple(settings.camera.highres_size)
+    camera = PoseCamera(settings.camera_model, **cam_kwargs)
     if command == "hands-test":
         hands_test(settings, camera)
         return
@@ -257,7 +261,10 @@ def run_camera(settings, command, display) -> None:
     app = build(settings, display=display)
     if settings.practice_mode:
         logging.info("Practice mode: no keys will be pressed. See the log with `log`.")
-    app.run(camera.frames(wants_images=lambda: app.wants_images))
+    if settings.camera.dual_stream:
+        app.run(camera.frames(wants_images=lambda: app.wants_images, wants_highres=lambda: app.wants_highres))
+    else:
+        app.run(camera.frames(wants_images=lambda: app.wants_images))
 
 
 def format_hands_status(reading, *, macro_progress=None, macro_fired=None) -> str:

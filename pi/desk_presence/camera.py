@@ -1,25 +1,171 @@
 """Runs the body pose model on the AI Camera's own chip and hands back Frames.
 
 Only the model's results reach this code, plus the picture itself while face unlock
-is looking for you. No pictures are saved or sent anywhere.
+or gestures ask for it. Optional IMX500 dual-stream mode keeps a lightweight 640x480
+lores stream for gestures/hands and grabs a 2028x1520 main image only when face unlock
+requests it, falling back automatically to single-stream 640x480 if rejected.
+No pictures are saved or sent anywhere.
 Needs the camera software on the Pi: `sudo apt install imx500-all python3-picamera2`.
 """
 
 from __future__ import annotations
 
+import logging
+import math
+import sys
 import time
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
 from .pose import Frame, Person
 
+log = logging.getLogger(__name__)
+
 # The size the pose model's results are reported in (height, width).
 MODEL_SIZE_H_W = (480, 640)
+# Picamera2 (width, height) sizes for lores (pose/gestures/hands) and high-res main (face unlock).
+LORES_SIZE_W_H = (MODEL_SIZE_H_W[1], MODEL_SIZE_H_W[0])
+HIGHRES_SIZE_W_H = (2028, 1520)
+SINGLE_STREAM_BUFFER_COUNT = 12
+# Dual-stream 2028x1520 buffers are ~9 MB each; 6 fits comfortably inside Pi 4B CMA memory.
+DUAL_STREAM_BUFFER_COUNT = 6
+
+_cv2_checked = False
+
+
+def _optional_cv2():
+    """Return cv2 if available without repeatedly scanning sys.path when absent."""
+    global _cv2_checked
+    if "cv2" in sys.modules:
+        return sys.modules["cv2"]
+    if _cv2_checked:
+        return None
+    _cv2_checked = True
+    try:
+        import cv2
+
+        return cv2
+    except ImportError:
+        return None
+
+
+def yuv420_to_bgr(
+    yuv: np.ndarray,
+    size: tuple[int, int] | None = None,
+    *,
+    use_cv2: bool = True,
+) -> np.ndarray:
+    """Convert a planar YUV420 (I420) buffer from Picamera2 `lores` to BGR uint8.
+
+    Uses OpenCV when available on the Pi and falls back cleanly to pure NumPy so tests
+    and minimal installs work without OpenCV. Handles ISP row-stride padding.
+    """
+    arr = np.asarray(yuv)
+    if arr.ndim != 2:
+        raise ValueError(f"Expected 2D YUV420 array, got shape {arr.shape!r}")
+    rows, stride = arr.shape
+    if size is None:
+        if rows % 3 != 0:
+            raise ValueError(f"YUV420 row count must be divisible by 3 when size is omitted, got {rows}")
+        width, height = stride, (rows * 2) // 3
+    else:
+        width, height = int(size[0]), int(size[1])
+    if width <= 0 or height <= 0 or width % 2 != 0 or height % 2 != 0:
+        raise ValueError(f"YUV420 dimensions must be positive even integers, got {(width, height)!r}")
+    expected_rows = (height * 3) // 2
+    if stride < width or stride % 2 != 0 or rows < expected_rows:
+        raise ValueError(
+            f"YUV420 buffer shape {arr.shape!r} is incompatible with size {(width, height)!r}"
+        )
+
+    if use_cv2 and rows == expected_rows:
+        cv2 = _optional_cv2()
+        if cv2 is not None:
+            bgr = cv2.cvtColor(np.ascontiguousarray(arr, dtype=np.uint8), cv2.COLOR_YUV2BGR_I420)
+            return bgr[:height, :width] if stride != width else bgr
+
+    flat = np.ascontiguousarray(arr, dtype=np.uint8).ravel()
+    y_size = height * stride
+    uv_h = height // 2
+    u_stride = stride // 2
+    uv_size = uv_h * u_stride
+
+    y = flat[:y_size].reshape(height, stride)[:, :width].astype(np.float32)
+    u = flat[y_size : y_size + uv_size].reshape(uv_h, u_stride)[:, : width // 2]
+    v = flat[y_size + uv_size : y_size + 2 * uv_size].reshape(uv_h, u_stride)[:, : width // 2]
+
+    u_up = np.repeat(np.repeat(u, 2, axis=0), 2, axis=1).astype(np.float32) - 128.0
+    v_up = np.repeat(np.repeat(v, 2, axis=0), 2, axis=1).astype(np.float32) - 128.0
+
+    # Full-range BT.601 (matches Picamera2's default Sycc colour space).
+    r = y + 1.402 * v_up
+    g = y - 0.344136 * u_up - 0.714136 * v_up
+    b = y + 1.772 * u_up
+    bgr = np.stack((b, g, r), axis=-1)
+    return np.clip(np.rint(bgr), 0, 255).astype(np.uint8)
+
+
+def _lores_to_bgr(array: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    arr = np.asarray(array)
+    if arr.ndim == 3 and arr.shape[2] == 3:
+        width, height = size
+        return np.ascontiguousarray(arr[:height, :width], dtype=np.uint8)
+    return yuv420_to_bgr(arr, size)
+
+
+def _finite_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _finite_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(out):
+        return None
+    return int(round(out))
+
+
+def extract_isp_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Safely read free ISP telemetry already present on every libcamera frame."""
+    if not isinstance(metadata, dict):
+        return {
+            "lux": None,
+            "colour_temperature": None,
+            "analogue_gain": None,
+            "exposure_time": None,
+            "focus_fom": None,
+        }
+    return {
+        "lux": _finite_float(metadata.get("Lux")),
+        "colour_temperature": _finite_float(metadata.get("ColourTemperature")),
+        "analogue_gain": _finite_float(metadata.get("AnalogueGain")),
+        "exposure_time": _finite_int(metadata.get("ExposureTime")),
+        "focus_fom": _finite_int(metadata.get("FocusFoM")),
+    }
 
 
 class PoseCamera:
-    def __init__(self, model_path: str, detection_threshold: float = 0.3, rotate: int = 180):
+    def __init__(
+        self,
+        model_path: str,
+        detection_threshold: float = 0.3,
+        rotate: int = 180,
+        dual_stream: bool = False,
+        highres_size: tuple[int, int] = HIGHRES_SIZE_W_H,
+    ):
         from libcamera import Transform
         from picamera2 import Picamera2
         from picamera2.devices.imx500 import IMX500, NetworkIntrinsics
@@ -32,17 +178,61 @@ class PoseCamera:
         intrinsics.task = "pose estimation"
         intrinsics.update_with_defaults()
         self.picam2 = Picamera2(self.imx500.camera_num)
-        # BGR in OpenCV's terms (picamera2 calls it RGB888), at the size the pose results use.
+        self.dual_stream_requested = bool(dual_stream)
+        self.dual_stream_active = False
+        self.highres_size: tuple[int, int] | None = None
+
         # A camera mounted upside down is turned the right way up by the sensor itself, so
         # the pose model, the face check and the keypoints all see you upright.
-        config = self.picam2.create_preview_configuration(
-            main={"format": "RGB888", "size": (MODEL_SIZE_H_W[1], MODEL_SIZE_H_W[0])},
-            transform=Transform(hflip=1, vflip=1) if rotate == 180 else Transform(),
-            controls={"FrameRate": intrinsics.inference_rate},
-            buffer_count=12,
-        )
-        # The first start uploads the model to the camera, which can take a minute.
-        self.picam2.start(config, show_preview=False)
+        transform = Transform(hflip=1, vflip=1) if rotate == 180 else Transform()
+        started = False
+        if self.dual_stream_requested:
+            start_called = False
+            try:
+                if len(highres_size) != 2 or any(type(v) is not int for v in highres_size):
+                    raise ValueError(f"unsupported highres_size {highres_size!r}")
+                w, h = highres_size[0], highres_size[1]
+                if w < LORES_SIZE_W_H[0] or h < LORES_SIZE_W_H[1] or w % 2 != 0 or h % 2 != 0:
+                    raise ValueError(f"unsupported highres_size {highres_size!r}")
+                dual_config = self.picam2.create_preview_configuration(
+                    main={"format": "RGB888", "size": (w, h)},
+                    lores={"format": "YUV420", "size": LORES_SIZE_W_H},
+                    transform=transform,
+                    controls={"FrameRate": intrinsics.inference_rate},
+                    buffer_count=DUAL_STREAM_BUFFER_COUNT,
+                )
+                start_called = True
+                # The first start uploads the model to the camera, which can take a minute.
+                self.picam2.start(dual_config, show_preview=False)
+                self.dual_stream_active = True
+                self.highres_size = (w, h)
+                started = True
+                log.info(
+                    "IMX500 dual-stream active: main=%dx%d RGB888, lores=%dx%d YUV420",
+                    w, h, LORES_SIZE_W_H[0], LORES_SIZE_W_H[1],
+                )
+            except Exception as e:
+                log.warning(
+                    "IMX500 dual-stream unavailable (%s); falling back to single-stream %dx%d",
+                    e, LORES_SIZE_W_H[0], LORES_SIZE_W_H[1],
+                )
+                if start_called and hasattr(self.picam2, "stop"):
+                    try:
+                        self.picam2.stop()
+                    except Exception:
+                        pass
+                self.dual_stream_active = False
+
+        if not started:
+            # BGR in OpenCV's terms (picamera2 calls it RGB888), at the size the pose results use.
+            config = self.picam2.create_preview_configuration(
+                main={"format": "RGB888", "size": LORES_SIZE_W_H},
+                transform=transform,
+                controls={"FrameRate": intrinsics.inference_rate},
+                buffer_count=SINGLE_STREAM_BUFFER_COUNT,
+            )
+            # The first start uploads the model to the camera, which can take a minute.
+            self.picam2.start(config, show_preview=False)
         self.imx500.set_auto_aspect_ratio()
 
     def _people(self, metadata: dict) -> list[Person] | None:
@@ -66,14 +256,28 @@ class PoseCamera:
             people.append(Person([(x / w, y / h, s) for x, y, s in rows.tolist()]))
         return people
 
-    def frames(self, wants_images: Callable[[], bool] = lambda: False) -> Iterator[Frame]:
+    def frames(
+        self,
+        wants_images: Callable[[], bool] = lambda: False,
+        wants_highres: Callable[[], bool] = lambda: False,
+    ) -> Iterator[Frame]:
         while True:
+            need_image = bool(wants_images())
+            need_highres = bool(wants_highres())
+            raw_lores = None
             image = None
-            if wants_images():
+            highres_image = None
+            if need_image or need_highres:
                 request = self.picam2.capture_request()
                 try:
                     metadata = request.get_metadata()
-                    image = request.make_array("main")
+                    if self.dual_stream_active:
+                        if need_image:
+                            raw_lores = request.make_array("lores")
+                        if need_highres:
+                            highres_image = request.make_array("main")
+                    else:
+                        image = request.make_array("main")
                 finally:
                     request.release()
             else:
@@ -81,6 +285,17 @@ class PoseCamera:
             people = self._people(metadata)
             if people is None:
                 continue
-            lux = metadata.get("Lux")
-            yield Frame(time.monotonic(), people, float(lux) if lux is not None else None, image)
-
+            if raw_lores is not None:
+                image = _lores_to_bgr(raw_lores, LORES_SIZE_W_H)
+            isp = extract_isp_metadata(metadata)
+            yield Frame(
+                time.monotonic(),
+                people,
+                isp["lux"],
+                image,
+                highres_image=highres_image,
+                colour_temperature=isp["colour_temperature"],
+                analogue_gain=isp["analogue_gain"],
+                exposure_time=isp["exposure_time"],
+                focus_fom=isp["focus_fom"],
+            )
