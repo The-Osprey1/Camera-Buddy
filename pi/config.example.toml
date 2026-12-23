@@ -195,6 +195,33 @@ confirm_frames = 2
 # Ignore the same card for this many seconds after it triggers (holding it up fires once).
 cooldown_seconds = 10.0
 
+[ble]
+# Optional offline Bluetooth 5.0 phone-nearby check (anti-spoof second factor for face unlock).
+# Uses the Pi's built-in Bluetooth radio locally via BlueZ; makes no network calls and never
+# reads or logs Bluetooth keys. Pair your phone once with `pi/setup/desk-ble-pair` so BlueZ
+# can follow rotating iPhone/Android Bluetooth addresses locally, then paste its address here.
+enabled = false
+device_mac = ""
+# Start in practice mode first: writes down whether your phone was nearby when your face
+# matched without blocking face unlock. Real blocking happens ONLY when enabled = true,
+# require_for_unlock = true, [ble] practice_mode = false, AND top-level practice_mode = false.
+require_for_unlock = false
+practice_mode = true
+# Signal strength thresholds in dBm (closer to 0 means stronger/nearer):
+# at or above enter_rssi counts as near your desk; at or below leave_rssi counts as away.
+# Keeping a gap between them stops flapping at the edge of the desk.
+enter_rssi = -68
+leave_rssi = -78
+# How often to check BlueZ in the background (0.5 to 300 seconds).
+poll_seconds = 5.0
+# Phones often pause Bluetooth broadcasts while sitting still with the screen off.
+# Once seen near your desk (or actively connected), keep treating the phone as nearby
+# for this many seconds before calling it away (0 to 3600 seconds).
+stale_grace_seconds = 180.0
+# If Bluetooth is off or unavailable on the Pi, fall back to face-only unlock instead
+# of locking you out. Set false if you prefer strict blocking when Bluetooth is unavailable.
+fail_open_if_unavailable = true
+
 [camera]
 # Optional IMX500 dual-stream mode: keeps a fast 640x480 stream for pose, gestures and
 # hand tracking while grabbing a sharper 2028x1520 picture only during face unlock.

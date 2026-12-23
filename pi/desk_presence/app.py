@@ -69,6 +69,7 @@ class DeskPresence:
         display=None,
         hands=None,
         card_scanner=None,
+        ble=None,
         habits: HabitTracker | None = None,
         objects=None,
         expressions=None,
@@ -134,6 +135,8 @@ class DeskPresence:
         self.game = RockPaperScissors(settings.games, settings.presence.min_keypoint_score,
                                       settings.gestures.min_sign_score)
         self._hand_note = ""
+        self.ble = ble  # a ble_presence.BleProximityTracker, or None when off
+        self._ble_note: tuple[str, str] | None = None
         self.objects = objects  # an objects.ObjectTracker, or None without object detection
         self.object_monitor = DeskObjectMonitor(settings.objects)
         self.object_pacer = Pacer(settings.objects)
@@ -378,6 +381,7 @@ class DeskPresence:
         self.handle_gesture(frame, obs, paused, pc_locked)
         self.handle_cards(frame, obs)
         paused = self.pause.is_paused(frame.time)
+        self._note_ble()
         self.handle_lighting(frame, obs)
         blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked)
         self.handle_habits(frame, obs, paused, pc_locked)
@@ -828,6 +832,107 @@ class DeskPresence:
         elif spec.token == "BUDDY:SUMMARY":
             self._set_display_action("SUMMARY", now + RESULT_SECONDS)
 
+    def _ble_snapshot(self):
+        if self.ble is not None:
+            return self.ble.snapshot()
+        from .ble_presence import BleSnapshot, BleState
+
+        return BleSnapshot(
+            state=BleState.UNAVAILABLE,
+            available=False,
+            reason="device_mac not configured",
+        )
+
+    def _note_ble(self) -> None:
+        """Record local Bluetooth proximity changes (numeric/state only, never keys)."""
+        if not self.settings.ble.enabled:
+            return
+        snap = self._ble_snapshot()
+        state = snap.state.value
+        if state == "unknown":
+            return
+        key = (state, snap.reason if state == "unavailable" else "")
+        if key == self._ble_note:
+            return
+        self._ble_note = key
+        if state == "near":
+            self.events.write(
+                "ble_phone_near",
+                rssi=snap.rssi,
+                connected=snap.connected,
+                in_grace=snap.in_grace,
+            )
+        elif state == "away":
+            self.events.write(
+                "ble_phone_away",
+                rssi=snap.rssi,
+                age_seconds=snap.age_seconds,
+            )
+        elif state == "unavailable":
+            self.events.write(
+                "ble_unavailable",
+                reason=snap.reason,
+                fail_open=self.settings.ble.fail_open_if_unavailable,
+            )
+
+    def _allow_ble_unlock(self, now: float, decision) -> bool:
+        """Practice-first Bluetooth phone-nearby gate for face unlock."""
+        ble_cfg = self.settings.ble
+        if not ble_cfg.enabled:
+            return True
+        snap = self._ble_snapshot()
+        state = snap.state.value
+        live_block = (
+            ble_cfg.enabled
+            and ble_cfg.require_for_unlock
+            and not ble_cfg.practice_mode
+            and not self.settings.practice_mode
+            and decision.action == "unlock"
+        )
+        if state == "near":
+            self.events.write(
+                "ble_unlock_confirmed",
+                rssi=snap.rssi,
+                connected=snap.connected,
+                in_grace=snap.in_grace,
+                practice=not live_block,
+            )
+            return True
+        if state == "away":
+            if live_block:
+                self._face_result = ("PHONE NOT NEAR", now + RESULT_SECONDS)
+                self.events.write(
+                    "unlock_blocked_no_phone",
+                    rssi=snap.rssi,
+                    age_seconds=snap.age_seconds,
+                    **decision.details,
+                )
+                return False
+            self.events.write(
+                "would_block_unlock_no_phone",
+                rssi=snap.rssi,
+                age_seconds=snap.age_seconds,
+                require_for_unlock=ble_cfg.require_for_unlock,
+                **decision.details,
+            )
+            return True
+        # Bluetooth adapter off, missing, unconfigured, or not yet polled.
+        self.events.write(
+            "ble_unavailable",
+            reason=snap.reason,
+            fail_open=ble_cfg.fail_open_if_unavailable,
+            context="unlock",
+        )
+        if live_block and not ble_cfg.fail_open_if_unavailable:
+            self._face_result = ("BLE UNAVAILABLE", now + RESULT_SECONDS)
+            self.events.write(
+                "unlock_blocked_ble_unavailable",
+                reason=snap.reason,
+                **decision.details,
+            )
+            return False
+        return True
+
     def handle_lighting(self, frame: Frame, obs: Observation) -> None:
         """Adjust OLED contrast from ambient light and log gentle lighting hints."""
         update = self.lighting.update(
@@ -910,7 +1015,8 @@ class DeskPresence:
             want_faces = False
         elif blink_blocks_unlock:
             self.unlock.streak = []
-            self._face_generation += 1
+            with self._state_lock:
+                self._face_generation += 1
             self._face_hint = ("BLINK TO UNLOCK", frame.time + RESULT_SECONDS)
             want_faces = False
         elif self._face_hint[0] == "BLINK TO UNLOCK":
@@ -1007,12 +1113,14 @@ class DeskPresence:
                 if note is not None:
                     self.events.write(note.action, **note.details)
             if decision.action == "would_unlock":
+                self._allow_ble_unlock(frame.time, decision)
                 self._face_result = ("WOULD UNLOCK", frame.time + RESULT_SECONDS)
                 self.body_moment("unlock", frame.time)
                 self.events.write("would_unlock", pc_status=status, **decision.details)
                 self.helper.send(protocol.WOULD_UNLOCK)
             elif decision.action == "unlock":
-                self.type_pin(decision.details)
+                if self._allow_ble_unlock(frame.time, decision):
+                    self.type_pin(decision.details)
             elif decision.action == "fake_face":
                 self._face_result = ("FACE REFUSED", frame.time + RESULT_SECONDS)
                 self.body_moment("refused", frame.time)
@@ -1176,6 +1284,8 @@ class DeskPresence:
         if self.unlock.active and self.settings.unlock.mode == "on" and self.settings.practice_mode:
             unlock = "practice (it types your PIN only once practice_mode is off too)"
         self.events.write("started", practice_mode=self.settings.practice_mode, face_unlock=unlock)
+        if self.ble is not None:
+            self.ble.start()
         linux_runtime.sd_notify("READY=1")
         try:
             for frame in frames:
@@ -1185,6 +1295,8 @@ class DeskPresence:
                 self._executor.shutdown(wait=False, cancel_futures=True)
             if self.hands is not None:
                 self.hands.stop()
+            if self.ble is not None:
+                self.ble.stop()
             if self.expressions is not None:
                 self.expressions.stop()
             if self.habits is not None:
@@ -1242,7 +1354,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_focus_stop=lambda: holder["app"].stop_focus(),
         call_timeout=settings.focus.call_timeout_seconds,
     )
-    from . import expressions, hands, objects
+    from . import ble_presence, expressions, hands, objects
 
     habits = None
     if settings.habits.enabled:
@@ -1251,6 +1363,7 @@ def build(settings: Settings, display=None) -> DeskPresence:
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
         display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
+        ble=ble_presence.build(settings.ble),
         habits=habits, objects=objects.build(settings.objects),
         expressions=expressions.build(settings.expressions, settings.gestures.hand_python),
     )
