@@ -339,6 +339,23 @@ It lists each day (desk time, breaks, longest stretch, upright share, first and 
 
 The Pi has no clock battery, so it takes the date and time from the PC helper, or from its own clock once that has been set from the internet. Until one of them says, it keeps the totals in memory; with neither for half an hour it uses its own clock anyway. The day starts at 4 AM (`day_starts_hour`), so a late night counts with the evening before. All settings are under `[habits]` in `config.example.toml`.
 
+## Version 3 body: motors, light ring, touch pad and speaker
+
+The version 3 body adds pan and tilt servos, a 16-light ring, a touch pad and a speaker. The software for them is ready and **off by default**, so a Buddy without them is unchanged. Once the body is built:
+
+1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It turns on the two servo PWM channels (GPIO12 and 13), SPI for the ring (GPIO10), the I2S sound card, and turns off the headphone audio that shares the servos' PWM. It keeps a copy of the old `config.txt`.
+2. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch) and says what to switch on.
+3. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
+
+What they do:
+
+- **Motors** turn the head left and right to keep you in the middle of the picture, which also helps the face check. They only follow the person in the chair, never search the room, and go back to rest 20 seconds after you leave. Tilting to follow you is off by default, because Buddy tells sitting from standing by how high your head is in the picture. While the head turns, motion-based waving is ignored.
+- **The light ring** shows what Buddy is doing: teal while you sit, amber when you stand, red filling up as a lock gets close, purple for a practice lock, green when it recognizes you, blue while paused, and dark when nobody is there.
+- **The touch pad**: a tap says hello and shows today's summary; holding it pauses or resumes Buddy.
+- **The speaker** plays Buddy's chirps (made on the Pi, nothing recorded). The microphone is wired but not used yet.
+
+A part that can't start (no overlay, a loose wire) is noted in the log as `body_part_off` and left off; the rest of Buddy keeps running.
+
 ## Messages on the cable
 
 The Pi and the helper only ever send these lines, and ignore anything else:
