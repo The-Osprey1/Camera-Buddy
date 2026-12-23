@@ -1,0 +1,19 @@
+#!/bin/bash
+# desk-body: tries the version 3 body's motors, light ring, speaker and touch pad, one
+# at a time, and says which settings to switch on. Run it after
+# sudo /opt/desk-presence/setup/enable-v3-hardware.sh and a restart. It pauses the
+# background program while it uses the parts, and starts it again afterwards.
+
+# Everything is inside main, so an update replacing this file mid-run is harmless.
+main() {
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "Type desk-body without sudo."
+        return 1
+    fi
+    sudo systemctl stop desk-presence
+    trap 'sudo systemctl start desk-presence' EXIT
+    trap ':' INT # Ctrl+C stops the check, not this script
+    cd /opt/desk-presence && python3 -m desk_presence --config "$HOME/desk-presence/config.toml" body-test
+}
+main "$@"
+exit

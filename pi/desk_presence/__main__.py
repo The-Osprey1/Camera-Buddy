@@ -1,8 +1,10 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|check|oled-test|face|log`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|objects-test|check|oled-test|face|log|health|habits`."""
 
 from __future__ import annotations
 
 import argparse
+import io
+import json
 import logging
 import os
 import signal
@@ -12,6 +14,45 @@ import time
 from . import config, events
 
 
+class GracefulStop(KeyboardInterrupt):
+    """Raised on SIGTERM in run mode so finally blocks release keys, stop workers, and clear the OLED."""
+
+
+def _make_sigterm_handler():
+    stopping = False
+
+    def _handler(signum, frame) -> None:
+        nonlocal stopping
+        if stopping:
+            return
+        stopping = True
+        raise GracefulStop(f"SIGTERM ({signum})")
+
+    return _handler
+
+
+def _on_exit_signal(signum, frame) -> None:
+    raise SystemExit(0)  # let finally clear the OLED on systemctl stop
+
+
+def _on_sighup(signum, frame) -> None:
+    # Write directly to stderr fd to stay async-signal-safe (avoids logging._lock).
+    msg = b"Received SIGHUP; continuing (restart desk-presence to reload config)\n"
+    try:
+        os.write(sys.stderr.fileno(), msg)
+    except (AttributeError, io.UnsupportedOperation, OSError, ValueError):
+        pass
+
+
+def install_signal_handlers(command: str) -> None:
+    """Register SIGTERM (and SIGHUP in run mode) when supported by the OS."""
+    if hasattr(signal, "SIGTERM"):
+        handler = _make_sigterm_handler() if command == "run" else _on_exit_signal
+        signal.signal(signal.SIGTERM, handler)
+    if command == "run" and hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _on_sighup)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="desk_presence")
     parser.add_argument("--config", help="path to your settings file (TOML)")
@@ -19,24 +60,57 @@ def main() -> None:
     sub.add_parser("run", help="watch the desk and lock the PC when you leave")
     sub.add_parser("camera-test", help="print what the camera sees, press nothing")
     sub.add_parser("hands-test", help="print the hands and hand signs the Pi sees, press nothing")
+    sub.add_parser("objects-test", help="print the desk objects, latency and FPS the Pi sees, press nothing")
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
+    sub.add_parser("body-test", help="try the version 3 motors, light ring, speaker and touch pad (desk-body runs this)")
+    sub.add_parser("ready", help="splitter-day check: the PC hears the Pi and gets its keys (desk-ready runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
     face.add_argument(
-        "action", nargs="?", default="auto", choices=["auto", "enroll", "add", "test", "photo-test", "forget"],
+        "action", nargs="?", default="auto", choices=["auto", "enroll", "add", "test", "photo-test", "bench", "forget"],
         help="auto (the default) enrolls you if you aren't yet, then tests",
     )
     sub.add_parser("log", help="summarize the event log")
+    health = sub.add_parser("health", help="show Pi runtime health and readiness without camera or network access")
+    health.add_argument("--json", action="store_true", help="print health telemetry as JSON")
+    habits = sub.add_parser("habits", help="your desk time, breaks and posture, day by day")
+    habits.add_argument("days", nargs="?", type=int, default=7, help="how many days (7 if not given)")
     args = parser.parse_args()
 
     # The check talks to you on screen, so it keeps the camera's own messages quiet.
-    level = logging.WARNING if args.command in ("check", "face") else logging.INFO
+    level = logging.WARNING if args.command in ("check", "face", "ready", "body-test") else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(message)s")
     settings = config.load(args.config)
 
     if args.command == "log":
         print(events.summarize(settings.event_log))
+        return
+
+    if args.command == "health":
+        from . import linux_runtime
+
+        data = linux_runtime.collect_health(settings)
+        if args.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(linux_runtime.format_health(data))
+        return
+
+    if args.command == "body-test":
+        from . import body
+
+        raise SystemExit(body.try_parts(settings))
+
+    if args.command == "ready":
+        from . import ready
+
+        raise SystemExit(ready.main(settings))
+
+    if args.command == "habits":
+        from .habits import report
+
+        print(report(settings.habits, max(1, args.days)))
         return
 
     if args.command == "oled-test":
@@ -54,10 +128,7 @@ def main() -> None:
 
     from .display import Display
 
-    def stop(signum, frame):
-        raise SystemExit(0)  # let finally clear the OLED on systemctl stop
-
-    signal.signal(signal.SIGTERM, stop)
+    install_signal_handlers(args.command)
     display = Display(settings.display, settings.practice_mode).start()
     failed = False
     try:
@@ -67,6 +138,8 @@ def main() -> None:
             code = check.main(settings, display=display)
         else:
             run_camera(settings, args.command, display)
+    except GracefulStop:
+        logging.info("Received SIGTERM; shutting down cleanly.")
     except Exception:
         failed = True
         display.camera_error()
@@ -103,6 +176,9 @@ def run_camera(settings, command, display) -> None:
     camera = PoseCamera(settings.camera_model, rotate=settings.camera_rotate)
     if command == "hands-test":
         hands_test(settings, camera)
+        return
+    if command == "objects-test":
+        objects_test(settings, camera)
         return
     if command == "gesture-test":
         from .display import observed
@@ -168,36 +244,108 @@ def run_camera(settings, command, display) -> None:
     app.run(camera.frames(wants_images=lambda: app.wants_images))
 
 
+def format_hands_status(reading) -> str:
+    """One compact diagnostic line for `hands-test` (no images or secrets)."""
+    parts = []
+    for h in reading.hands:
+        fingers = f" fingers={h.fingers}" if h.fingers is not None else ""
+        parts.append(f"{h.sign or 'hand'} ({h.score:.2f}){fingers} at x={h.x:.2f} y={h.y:.2f}")
+    text = ", ".join(parts) or "no hands"
+    roi = f"{reading.roi_hit_rate * 100:.0f}%({reading.roi_hits}/{reading.roi_attempts})"
+    skip = f"{reading.gate_skip_rate * 100:.0f}%({reading.gate_skips}/{reading.gate_checks})"
+    return f"{time.strftime('%H:%M:%S')}  {text}  [fps={reading.fps:.1f} roi={roi} skip={skip}]"
+
+
 def hands_test(settings, camera) -> None:
     """Prints what hand tracking sees, twice a second. Ctrl+C stops it."""
     from .hands import build
+    from .pose import merged, same_person
+    from .presence import PresenceTracker, State
 
     g = settings.gestures
-    tracker = build(g) if g.hand_tracking else None
+    tracker = build(g, min_pose_score=settings.presence.min_keypoint_score) if g.hand_tracking else None
     if tracker is None:
         print("Hand tracking is switched off in the settings ([gestures] hand_tracking).")
         return
+    presence = PresenceTracker(settings.presence, settings.second_person)
     print("Hold a hand up to the camera: open palm, fist, thumbs up or down, a finger")
-    print("pointing up, a peace sign. Ctrl+C stops. Nothing is pressed or saved.")
+    print("pointing up, a peace sign, or 0-5 fingers. Ctrl+C stops. Nothing is pressed or saved.")
     last = 0.0
     try:
         for frame in camera.frames(wants_images=lambda: True):
-            tracker.show(frame.image)
+            obs = presence.update(frame)
+            bodies = presence.bodies(frame) if obs.state is not State.TOO_DARK else []
+            person = None
+            if bodies:
+                score = settings.presence.min_keypoint_score
+                copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+                person = merged(bodies[0], copies)
+            tracker.show(frame.image, person=person)
             if frame.time - last < 0.5:
                 continue
             last = frame.time
-            seen = tracker.hands()
-            if seen is None:
+            reading = tracker.reading()
+            if reading is None:
                 print(f"{time.strftime('%H:%M:%S')}  hand tracking not ready: {tracker.why_not or 'loading the model'}")
                 if not tracker.running and tracker.why_not:
                     return
                 continue
-            text = ", ".join(
-                f"{h.sign or 'hand'} ({h.score:.2f}) at x={h.x:.2f} y={h.y:.2f}" for h in seen
-            ) or "no hands"
-            print(f"{time.strftime('%H:%M:%S')}  {text}")
+            print(format_hands_status(reading))
     finally:
         tracker.stop()
+
+
+def format_object_status(detections, confirmed, stats, now_str: str | None = None) -> str:
+    """One compact diagnostic line for `objects-test` (no images or secrets)."""
+    stamp = time.strftime("%H:%M:%S") if now_str is None else now_str
+    raw = ", ".join(
+        f"{d.label} ({d.score:.2f} @ {d.center[0]:.2f},{d.center[1]:.2f})" for d in detections
+    ) or "none"
+    conf = ", ".join(sorted(confirmed)) or "none"
+    last_ms = "-" if stats.last_ms is None else f"{stats.last_ms:.1f}ms"
+    avg_ms = "-" if stats.avg_ms is None else f"{stats.avg_ms:.1f}ms"
+    return (
+        f"{stamp}  objects=[{raw}] confirmed=[{conf}] "
+        f"latency={last_ms} avg={avg_ms} fps={stats.fps:.2f} frames={stats.frames}"
+    )
+
+
+def objects_test(settings, camera) -> None:
+    """Prints detected desk objects, latency and FPS. Ctrl+C stops it."""
+    from .objects import DeskObjectMonitor, build
+
+    tracker = build(settings.objects)
+    if tracker is None:
+        print("Desk object detection is switched off in the settings ([objects] enabled).")
+        return
+    monitor = DeskObjectMonitor(settings.objects)
+    print("Show a cell phone, cup, bottle or book to the camera. Ctrl+C stops. Nothing is pressed or saved.")
+    last = float("-inf")
+    try:
+        for frame in camera.frames(wants_images=lambda: True):
+            tracker.show(frame.image)
+            seq, seen = tracker.latest()
+            if seen is None:
+                if frame.time - last >= 0.5:
+                    last = frame.time
+                    print(
+                        f"{time.strftime('%H:%M:%S')}  desk objects not ready: "
+                        f"{tracker.why_not or 'loading the model'}"
+                    )
+                if not tracker.running and tracker.why_not:
+                    return
+                continue
+            confirmed = monitor.ingest(seen, frame.time, seq=seq)
+            if frame.time - last < 0.5:
+                continue
+            last = frame.time
+            print(format_object_status(seen, confirmed, tracker.stats()))
+    finally:
+        stats = tracker.stats()
+        tracker.stop()
+        if stats.frames > 0:
+            avg = "-" if stats.avg_ms is None else f"{stats.avg_ms:.1f}ms"
+            print(f"Summary: frames={stats.frames} avg_latency={avg} effective_fps={stats.fps:.2f}")
 
 if __name__ == "__main__":
     main()
