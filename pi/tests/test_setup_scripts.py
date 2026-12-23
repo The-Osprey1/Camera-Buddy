@@ -568,3 +568,52 @@ def test_get_hands_reports_missing_python3_venv(tmp_path):
     assert done.returncode != 0
     assert "python3-venv" in done.stdout
     assert not venv.exists()
+
+
+def test_update_repairs_missing_models_even_when_code_unchanged(tmp_path):
+    dest = tmp_path / "opt"
+    _seed_installed(dest, app_text="print('same')\n", install_body='echo "same"\n')
+    ran_log = tmp_path / "ran.log"
+    for script_name in ("get-models.sh", "get-hands.sh", "get-objects.sh"):
+        _write_exec(dest / "setup" / script_name, f'echo "{script_name}" >> "{ran_log.as_posix()}"')
+    # Leave hands stamp present so only the two missing model scripts should run.
+    (dest / "hands-venv").mkdir(parents=True)
+    (dest / "hands-venv" / ".installed-3").write_text("", encoding="utf-8")
+
+    tar_path = tmp_path / "same.tar.gz"
+    with tarfile.open(tar_path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": "1234567890"}) as tf:
+        files = {
+            "repo-main/pi/desk_presence/app.py": (dest / "desk_presence" / "app.py").read_text(encoding="utf-8"),
+        }
+        for name in ("install.sh", "get-models.sh", "get-hands.sh", "get-objects.sh"):
+            files[f"repo-main/pi/setup/{name}"] = (dest / "setup" / name).read_text(encoding="utf-8")
+        for name, text in files.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755 if name.endswith(".sh") else 0o644
+            tf.addfile(info, io.BytesIO(data))
+
+    bin_dir = _make_bin(tmp_path)
+    _fake_curl_for_update(bin_dir, {"main": tar_path}, tmp_path / "curl.log")
+    done = subprocess.run(
+        [BASH, str(UPDATE_SH)],
+        env=_env(bin_dir, DESK_DEST=dest.as_posix()),
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert "up to date" in done.stdout
+    assert ran_log.read_text(encoding="utf-8").splitlines() == ["get-models.sh", "get-objects.sh"]
+
+    # Now create the remaining model files; second run must invoke none of the scripts.
+    (dest / "models").mkdir(parents=True)
+    (dest / "models" / "face_detection_yunet_2023mar.onnx").write_bytes(b"ok")
+    (dest / "models" / "object_detection_nanodet_2022nov.onnx").write_bytes(b"ok")
+    ran_log.write_text("", encoding="utf-8")
+    done2 = subprocess.run(
+        [BASH, str(UPDATE_SH)],
+        env=_env(bin_dir, DESK_DEST=dest.as_posix()),
+        capture_output=True, text=True,
+    )
+    assert done2.returncode == 0, done2.stderr + done2.stdout
+    assert ran_log.read_text(encoding="utf-8") == ""

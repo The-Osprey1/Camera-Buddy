@@ -42,6 +42,20 @@ VERSION="$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).p
 if diff -rq -x __pycache__ "$NEW/desk_presence" "$DEST/desk_presence" >/dev/null 2>&1 &&
     diff -rq "$NEW/setup" "$DEST/setup" >/dev/null 2>&1; then
     echo "Desk presence is up to date (version ${VERSION:-unknown})."
+    MODELS_DIR="${DESK_MODELS_DIR:-$DEST/models}"
+    HANDS_VENV="${DESK_HANDS_VENV:-$DEST/hands-venv}"
+    if [ ! -f "$MODELS_DIR/face_detection_yunet_2023mar.onnx" ] && [ -f "$DEST/setup/get-models.sh" ]; then
+        echo "Face models missing; downloading..."
+        bash "$DEST/setup/get-models.sh" || echo "Face unlock will work once they're downloaded: type desk-face when the Pi is online."
+    fi
+    if [ ! -f "$HANDS_VENV/.installed-3" ] && [ -f "$DEST/setup/get-hands.sh" ]; then
+        echo "Hand tracking missing; setting up..."
+        bash "$DEST/setup/get-hands.sh" || echo "Gestures will use the body points only until hand tracking installs."
+    fi
+    if [ ! -f "$MODELS_DIR/object_detection_nanodet_2022nov.onnx" ] && [ -f "$DEST/setup/get-objects.sh" ]; then
+        echo "Desk object model missing; downloading..."
+        bash "$DEST/setup/get-objects.sh" || echo "Desk objects stay off until the model downloads."
+    fi
 else
     echo "Installing the newest desk presence (version ${VERSION:-unknown})..."
     if ! bash "$NEW/setup/install.sh" >"$TMP/install.log" 2>&1; then

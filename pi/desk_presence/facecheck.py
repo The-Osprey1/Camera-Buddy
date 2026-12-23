@@ -232,6 +232,7 @@ def look(
     check, vector = faces.look(
         engine, frame.image, bodies[0], score, faceprint,
         unlock=unlock, temporal_spoof=temporal_spoof, now=frame.time,
+        check_real_on_mismatch=True,
     )
     if not check.found:
         tally.no_face += 1

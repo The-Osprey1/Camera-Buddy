@@ -9,7 +9,7 @@ import time
 from dataclasses import replace
 from typing import Iterable
 
-from . import faces, protocol
+from . import faces, linux_runtime, protocol
 from .config import Settings
 from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
@@ -43,6 +43,8 @@ OWN_KEYS_SECONDS = 2.0
 WINK_SECONDS = 1.6
 # Today's habit totals go to the PC helper this often (and after each break).
 DAY_EVERY = 300.0
+# Optional systemd watchdog heartbeat interval (no-op unless NOTIFY_SOCKET is set).
+WATCHDOG_EVERY = 15.0
 
 
 class DeskPresence:
@@ -90,6 +92,7 @@ class DeskPresence:
         self._pending_future: concurrent.futures.Future | None = None
         self._pending_gen = 0
         self._face_generation = 0
+        self._state_lock = threading.Lock()
         self.display = display
         self._display_lock = threading.Lock()
         self._display_snapshot: Snapshot | None = None
@@ -116,6 +119,7 @@ class DeskPresence:
         self.habits = habits  # desk time, breaks and posture; None to keep no history
         self._card = (None, 0.0, 0.0)
         self.day_sent_at = float("-inf")
+        self._watchdog_at = float("-inf")
 
     @property
     def wants_images(self) -> bool:
@@ -133,16 +137,24 @@ class DeskPresence:
         if (
             self.objects is not None
             and getattr(self.objects, "active", True)
-            and obs.state in (State.SEATED, State.STOOD_UP)
         ):
-            return True
+            with self._state_lock:
+                until = self.pause.until
+            paused = until is not None and obs.time < until
+            want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
+            if (
+                (obs.state in (State.SEATED, State.STOOD_UP) or want_faces)
+                and self.object_pacer.peek(obs.time, want_faces)
+            ):
+                return True
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
         """Your PIN, from the PC helper's prompt. Kept in memory only, and never logged."""
-        if not self.unlock.needs_pin:
-            return
-        self.unlock.set_pin(pin)
+        with self._state_lock:
+            if not self.unlock.needs_pin:
+                return
+            self.unlock.set_pin(pin)
         self.events.write("pin_received")
         self.helper.send(protocol.PIN_OK)
 
@@ -156,11 +168,13 @@ class DeskPresence:
         return age
 
     def toggle_pause(self) -> None:
-        paused = self.pause.toggle(self.clock())
-        until = self.pause.until
+        with self._state_lock:
+            paused = self.pause.toggle(self.clock())
+            until = self.pause.until
+            if paused:
+                self._face_generation += 1
+                self._temporal_spoof.reset()
         if paused:
-            self._face_generation += 1
-            self._temporal_spoof.reset()
             minutes = round(self.settings.pause_seconds / 60)
             self.events.write("paused", minutes=minutes)
             self.helper.send(protocol.PAUSED)
@@ -172,6 +186,9 @@ class DeskPresence:
                 self._publish_display_locked(replace(self._display_snapshot, pause_until=until))
 
     def handle(self, frame: Frame) -> None:
+        if frame.time - self._watchdog_at >= WATCHDOG_EVERY:
+            self._watchdog_at = frame.time
+            linux_runtime.sd_notify("WATCHDOG=1")
         seen = self.tracker.update(frame)  # the camera's own view: only for the lock countdown
         obs = self.steady.update(seen)
         if obs.state is not self.state:
@@ -179,8 +196,9 @@ class DeskPresence:
             log.info("Now: %s", obs.state.value)
             self.state = obs.state
 
-        was_paused = self.pause.until is not None
-        paused = self.pause.is_paused(frame.time)
+        with self._state_lock:
+            was_paused = self.pause.until is not None
+            paused = self.pause.is_paused(frame.time)
         if was_paused and not paused:
             self.events.write("resumed", reason="pause ran out")
             self.helper.send(protocol.RESUMED)
@@ -256,9 +274,10 @@ class DeskPresence:
             person = merged(bodies[0], copies)
         hands = None
         if self.hands is not None:
-            if self.game.active:
+            want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
+            if self.game.active and not want_faces:
                 self.hands.show(frame.image)  # every picture while playing: no pose gate
-            elif person is not None:
+            elif person is not None and not want_faces:
                 self.hands.show(frame.image, person=person)
             hands = self.hands.hands()
             self._note_hands()
@@ -287,7 +306,9 @@ class DeskPresence:
             self.show_card("TODAY", now + RESULT_SECONDS)
         elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
-            self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
+            with self._state_lock:
+                until = self.pause.until
+            self._display_action = ("PAUSED" if until is not None else "RESUMED", now + RESULT_SECONDS)
         elif gesture in ("phone", "victory"):
             self._display_action = ("PLAY/PAUSE", now + RESULT_SECONDS)
             self.helper.send(protocol.MEDIA_PLAY_PAUSE)
@@ -469,18 +490,22 @@ class DeskPresence:
         want_faces = not paused and self.unlock.wants_faces(obs, status)
         if phone_blocks_unlock:
             self.unlock.streak = []
-            self._face_generation += 1
+            with self._state_lock:
+                self._face_generation += 1
             self._face_hint = ("PHONE IN VIEW", frame.time + RESULT_SECONDS)
             want_faces = False
         if not want_faces:
             self._temporal_spoof.reset()
         if self._executor is not None:
             if not want_faces:
-                self._face_generation += 1
+                with self._state_lock:
+                    self._face_generation += 1
             if self._pending_future is not None and self._pending_future.done():
                 future, gen = self._pending_future, self._pending_gen
                 self._pending_future = None
-                if gen == self._face_generation and want_faces:
+                with self._state_lock:
+                    current_gen = self._face_generation
+                if gen == current_gen and want_faces:
                     try:
                         check, _ = future.result()
                     except Exception as e:
@@ -500,7 +525,8 @@ class DeskPresence:
                 if bodies:
                     score = self.settings.presence.min_keypoint_score
                     img = frame.image.copy()
-                    self._pending_gen = self._face_generation
+                    with self._state_lock:
+                        self._pending_gen = self._face_generation
                     spoof_gen = self._temporal_spoof.generation
                     self._pending_future = self._executor.submit(
                         faces.look, self.face_engine, img, bodies[0], score, self.faceprint,
@@ -565,8 +591,10 @@ class DeskPresence:
                 self.events.write("not_recognized", **decision.details)
                 self.helper.send(protocol.NOT_RECOGNIZED)
 
+        with self._state_lock:
+            needs_pin = self.unlock.needs_pin
         if (
-            self.unlock.needs_pin
+            needs_pin
             and status == protocol.UNLOCKED
             and frame.time - self.last_pin_ask >= ASK_PIN_EVERY
         ):
@@ -574,7 +602,8 @@ class DeskPresence:
             self.helper.send(protocol.NEED_PIN)
 
     def type_pin(self, details: dict) -> None:
-        pin = self.unlock.pin
+        with self._state_lock:
+            pin = self.unlock.pin
         if pin is None:
             return
         self.helper.send(protocol.UNLOCKING)
@@ -606,7 +635,8 @@ class DeskPresence:
         else:
             if self.display is not None:
                 self._face_result = ("MANUAL UNLOCK NEEDED", self.clock() + RESULT_SECONDS)
-            self.unlock.unlock_failed()
+            with self._state_lock:
+                self.unlock.unlock_failed()
             self.events.write("unlock_failed", reason="still locked after typing the PIN", **details)
             self.helper.send(protocol.UNLOCK_FAILED)
 
@@ -636,7 +666,9 @@ class DeskPresence:
             return "FACE PAUSED"
         if self.unlock.live and self.helper.status is None:
             return "FACE NEED PC HELPER"
-        if self.unlock.needs_pin:
+        with self._state_lock:
+            needs_pin = self.unlock.needs_pin
+        if needs_pin:
             return "FACE NEED PIN"
         if self.unlock.given_up:
             return "FACE TRY NEXT RETURN"
@@ -668,9 +700,11 @@ class DeskPresence:
         card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
         if card is not None and obs.time < card_from:
             card = None  # a wave or thumbs up plays first
+        with self._state_lock:
+            pause_until = self.pause.until
         self._publish_display(observed(
             frame, obs, self.tracker, practice=self.settings.practice_mode,
-            pc_status=self.helper.status, pause_until=self.pause.until,
+            pc_status=self.helper.status, pause_until=pause_until,
             lock_seconds=remaining, action=action, action_until=until,
             face=self.face_status(obs, paused),
             face_result=face_result, face_until=face_until,
@@ -695,10 +729,13 @@ class DeskPresence:
         if self.unlock.active and self.settings.unlock.mode == "on" and self.settings.practice_mode:
             unlock = "practice (it types your PIN only once practice_mode is off too)"
         self.events.write("started", practice_mode=self.settings.practice_mode, face_unlock=unlock)
+        linux_runtime.sd_notify("READY=1")
         try:
             for frame in frames:
                 self.handle(frame)
         finally:
+            if self._executor is not None:
+                self._executor.shutdown(wait=False, cancel_futures=True)
             if self.hands is not None:
                 self.hands.stop()
             if self.expressions is not None:
