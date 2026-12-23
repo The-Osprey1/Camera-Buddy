@@ -66,12 +66,21 @@ def _make_settings(tmp_path: Path) -> config.Settings:
     hand_py.write_text("", encoding="utf-8")
     hand_model = tmp_path / "gesture_recognizer.task"
     hand_model.write_bytes(b"model")
+    objects_model = tmp_path / "object_detection_nanodet_2022nov.onnx"
+    objects_model.write_bytes(b"model")
+    expressions_model = tmp_path / "face_landmarker.task"
+    expressions_model.write_bytes(b"model")
+    habits_dir = events_dir / "habits"
+    habits_dir.mkdir(exist_ok=True)
     return config.Settings(
         keyboard_device=str(kb),
         helper_device=str(helper),
         event_log=str(events_dir / "events.jsonl"),
         unlock=config.UnlockSettings(face_file=str(face_file), models_dir=str(models_dir)),
         gestures=config.GestureSettings(hand_python=str(hand_py), hand_model=str(hand_model)),
+        objects=config.ObjectSettings(model=str(objects_model)),
+        expressions=config.ExpressionSettings(model=str(expressions_model)),
+        habits=config.HabitSettings(folder=str(habits_dir)),
     )
 
 
@@ -293,6 +302,9 @@ def test_collect_health_never_reads_face_file(tmp_path, monkeypatch):
         "face_models_dir_exists": True,
         "hand_python_exists": True,
         "hand_model_exists": True,
+        "objects_model_exists": True,
+        "expressions_model_exists": True,
+        "habits_dir_exists": True,
     }
 
     text = linux_runtime.format_health(data)
@@ -305,6 +317,9 @@ def test_collect_health_never_reads_face_file(tmp_path, monkeypatch):
     assert "0x50000 (under-voltage since boot, throttled/hot)" in text
     assert "bluetooth: blocked, wlan: unblocked" in text
     assert "face enrolled: yes" in text
+    assert "objects model: yes" in text
+    assert "expressions model: yes" in text
+    assert "habits dir: yes" in text
 
 
 def test_format_health_handles_empty_dict():
