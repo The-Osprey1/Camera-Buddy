@@ -179,6 +179,15 @@ palm = true
 point = true
 victory = true
 
+[games]
+# Rock, paper, scissors: hold up a fist for a moment to start. Buddy counts
+# "ROCK... PAPER... SCISSORS... SHOOT!"; on SHOOT throw a fist (rock), an open palm
+# (paper) or a peace sign (scissors). First to `first_to` wins. While a game is on,
+# those signs don't pause Buddy, play music or lock the PC. Needs hand tracking.
+enabled = true
+start_hold_seconds = 1.5
+first_to = 3
+
 [expressions]
 # Look straight at Buddy and it smiles at you. While you look: wink and it winks back,
 # smile and it grins with a heart, thumbs up and it thanks you. It reads a small picture

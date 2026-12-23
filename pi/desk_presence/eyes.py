@@ -88,6 +88,7 @@ class Look:
     progress: float | None = None  # a bar above the caption, for a gesture being held
     bounce: bool = False  # the eyes hop, for joy
     wink: bool = False  # the eye on the viewer's left shuts in a happy curve
+    game: object = None  # rock, paper, scissors (games.GameView): throws drawn either side
 
 
 # After a wave: Buddy waves back for HELLO_WAVE seconds, then shows the gesture guide,
@@ -96,7 +97,8 @@ HELLO_SECONDS = 11.0
 HELLO_WAVE = 3.0
 GUIDE = ("WAVE: SAY HI", "BOTH HANDS UP: PAUSE", "HAND AT EAR: MUSIC", "HOLD HAND UP: LOCK")
 GUIDE_LINE_SECONDS = 2.0
-HOLDING = {"hands_up": "HOLD FOR PAUSE", "phone": "HOLD FOR MUSIC", "lock": "HOLD TO LOCK"}
+HOLDING = {"hands_up": "HOLD FOR PAUSE", "phone": "HOLD FOR MUSIC", "lock": "HOLD TO LOCK",
+           "game": "HOLD TO PLAY"}
 
 
 def toward(look_x: float | None, mirror: bool = False) -> float:
@@ -121,6 +123,9 @@ def choose(s, now: float, mirror: bool = False) -> Look:
     you = toward(s.look_x, mirror)
     locked = s.pc_status in ("LOCKED", "LOCK_SCREEN")
 
+    game = getattr(s, "game", None)
+    if game is not None:
+        return _game_look(game, you)
     if s.holding == "hands_up" or (s.holding in HOLDING and not paused):
         caption = "HOLD TO RESUME" if s.holding == "hands_up" and paused else HOLDING[s.holding]
         return Look("focused", you, caption=caption, progress=s.hold)
@@ -177,6 +182,22 @@ def choose(s, now: float, mirror: bool = False) -> Look:
     if getattr(s, "looking", False):
         return Look("pleased", you, 0.1)  # you're looking right at Buddy: it smiles at you
     return Look("calm", you, 0.1)
+
+
+def _game_look(g, you: float) -> Look:
+    """Rock, paper, scissors: Buddy's face for each part of a round."""
+    if g.phase == "count":
+        return Look("focused", you, caption=g.caption, game=g)
+    if g.phase == "shoot":
+        return Look("surprised", you, caption=g.caption, game=g)
+    if g.phase == "over":
+        if g.outcome == "you":
+            return Look("happy", you, caption=g.caption, extra="heart", game=g)
+        if g.outcome == "buddy":
+            return Look("happy", you, caption=g.caption, bounce=True, game=g)
+        return Look("sleepy", you, caption=g.caption, game=g)
+    mood = {"you": "surprised", "buddy": "happy", "draw": "curious"}.get(g.outcome, "curious")
+    return Look(mood, you, caption=g.caption, bounce=g.outcome == "buddy", game=g)
 
 
 class Spring:
@@ -387,6 +408,46 @@ def _zzz(d, now: float) -> None:
         _text(d, "Z", 106 + round(10 * rise), 14 - round(14 * rise))
 
 
+def _throw(d, throw: str, cx: float, cy: float, mirror: bool = False) -> None:
+    """A small rock (fist), paper (flat hand) or scissors (two fingers) about 18 pixels
+    tall, centred on (cx, cy). mirror: the thumb on the other side."""
+    side = -1 if mirror else 1
+    if throw == "rock":
+        d.rounded_rectangle((cx - 7, cy - 3, cx + 7, cy + 8), radius=3, fill=1)
+        for k in (-5, -2, 1, 4):  # four knuckles along the top
+            d.ellipse((cx + k - 2, cy - 7, cx + k + 2, cy - 2), fill=1)
+        for k in (-3, 0, 3):  # gaps between the curled fingers
+            d.line((cx + k, cy - 6, cx + k, cy), fill=0)
+        d.line((cx - 6 * side, cy + 3, cx + 2 * side, cy + 3), fill=0)  # the thumb across
+    elif throw == "paper":
+        d.rectangle((cx - 6, cy - 1, cx + 6, cy + 8), fill=1)
+        for fx, length in ((-5, 6), (-2, 8), (1, 8), (4, 6)):
+            d.line((cx + fx * side, cy - 1, cx + fx * side, cy - 1 - length), fill=1, width=2)
+        d.line((cx - 6 * side, cy + 3, cx - 10 * side, cy - 1), fill=1, width=2)  # thumb
+    elif throw == "scissors":
+        d.rounded_rectangle((cx - 6, cy + 1, cx + 6, cy + 9), radius=3, fill=1)
+        d.line((cx - 2, cy + 1, cx - 7, cy - 9), fill=1, width=3)
+        d.line((cx + 2, cy + 1, cx + 7, cy - 9), fill=1, width=3)
+
+
+def _game(d, g, now: float) -> None:
+    """Rock, paper, scissors: Buddy's throw on the right, yours on the left, and the
+    score in the top corners. During the count, Buddy pumps a fist."""
+    from .display import _text
+
+    if g.phase == "count":
+        into = (now * 1000 % 600) / 600  # a pump each count word
+        _throw(d, "rock", 114, 24 + round(5 * math.sin(into * math.pi)))
+    elif g.buddy:
+        _throw(d, g.buddy, 114, 24)
+    if g.you and g.phase in ("result", "over"):
+        _throw(d, g.you, 13, 24, mirror=True)
+    elif g.phase in ("shoot", "result"):
+        _text(d, "?", 10, 18)
+    _text(d, str(g.you_score), 2, 1)
+    _text(d, str(g.buddy_score), 121, 1)
+
+
 def _mark(d, now: float, mark: str) -> None:
     """A bobbing ? or ! at the top right."""
     from .display import _text
@@ -453,6 +514,8 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
     d = ImageDraw.Draw(image)
     x, y = max(-1.15, min(1.15, x)), max(-1.15, min(1.15, y))
     dx, dy = x * REACH_X, y * REACH_Y
+    if look.game is not None:
+        dx = max(-3.0, min(3.0, dx))  # keep clear of the throws at both edges
     hop = 0.0
     if look.bounce if bounce is None else bounce:
         phase = (now * 1.5) % 1.0
@@ -463,7 +526,9 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
             stretch += 1.5  # stretched in the air
         dy -= hop
     extra = look.extra or ("zzz" if look.mood == "sleep" else "")
-    if extra in ("hand", "note", "heart", "question", "bang", "zzz"):
+    if look.game is not None:
+        extra = ""  # the throws use both edges
+    elif extra in ("hand", "note", "heart", "question", "bang", "zzz"):
         dx -= 8  # make room at the right edge
     right_edge, eye_top = 0, 0
     for side, cx in ((-1, LEFT_X), (1, RIGHT_X)):
@@ -494,6 +559,8 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         _mark(d, now, "?")
     elif extra == "bang":
         _mark(d, now, "!")
+    if look.game is not None:
+        _game(d, look.game, now)
     if look.progress is not None:
         d.rectangle((14, CAPTION_Y - 5, 113, CAPTION_Y - 3), outline=1)
         d.rectangle((14, CAPTION_Y - 5, 14 + round(99 * max(0.0, min(1.0, look.progress))), CAPTION_Y - 3), fill=1)

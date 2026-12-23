@@ -15,6 +15,7 @@ from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
 from .expressions import ExpressionDetector, head_box
 from .eyes import HELLO_SECONDS
+from .games import RockPaperScissors
 from .gestures import GestureDetector
 from .habits import HabitTracker, day_line
 from .helper_link import HelperLink
@@ -98,6 +99,9 @@ class DeskPresence:
         self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
+        # Rock, paper, scissors, played with hand signs (needs hand tracking).
+        self.game = RockPaperScissors(settings.games, settings.presence.min_keypoint_score,
+                                      settings.gestures.min_sign_score)
         self._hand_note = ""
         self.objects = objects  # an objects.ObjectTracker, or None without object detection
         self.object_monitor = DeskObjectMonitor(settings.objects)
@@ -252,14 +256,18 @@ class DeskPresence:
             person = merged(bodies[0], copies)
         hands = None
         if self.hands is not None:
-            if person is not None:
+            if self.game.active:
+                self.hands.show(frame.image)  # every picture while playing: no pose gate
+            elif person is not None:
                 self.hands.show(frame.image, person=person)
             hands = self.hands.hands()
             self._note_hands()
         gesture = self.gestures.update(person, frame.time, frame.image, hands)
+        now = frame.time
+        if self.hands is not None and self.handle_game(person, hands, now, obs, paused, pc_locked):
+            return  # a game is on: throws aren't gestures
         if gesture is None:
             return
-        now = frame.time
         if paused and gesture not in ("wave", "hands_up", "palm", "thumbs_up"):
             self._display_action = ("PAUSED", now + RESULT_SECONDS)
             return  # nothing happened, so nothing to note down
@@ -289,6 +297,38 @@ class DeskPresence:
             self.policy.armed = False  # you asked for this lock: no second one when you leave
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
+
+    def handle_game(self, person, hands, now: float, obs: Observation, paused: bool,
+                    pc_locked: bool | None) -> bool:
+        """Rock, paper, scissors. True while a game is on (or just ended), so the hand
+        signs it reads don't also pause Buddy, play music or lock the PC."""
+        present = person is not None or obs.state in (State.SEATED, State.STOOD_UP)
+        playable = not paused and pc_locked is not True and obs.state is not State.TOO_DARK
+        was_active = self.game.active
+        if not playable and not was_active:
+            self.game.update(None, None, now)  # forget a half-held fist
+            return False
+        for moment in self.game.update(person, hands, now, present=present and playable):
+            if moment == "start":
+                self.events.write("game", stage="start")
+                self.gestures = GestureDetector(self.settings.gestures, self.settings.presence.min_keypoint_score)
+            elif moment == "round":
+                you, buddy, outcome = self.game.last_round
+                self.events.write("game", stage="round", you=you, buddy=buddy, outcome=outcome,
+                                  you_score=self.game.you_score, buddy_score=self.game.buddy_score)
+                message = {"you": protocol.GAME_YOU_WIN, "buddy": protocol.GAME_BUDDY_WINS,
+                           "draw": protocol.GAME_DRAW}.get(outcome)
+                if message:
+                    self.helper.send(message)
+            elif moment == "over":
+                self.events.write("game", stage="over", you_score=self.game.you_score,
+                                  buddy_score=self.game.buddy_score)
+        if self.game.active or was_active or now < self.game.quiet_until:
+            if not self.game.active:
+                # Start gestures afresh, so a throw still held doesn't fire one.
+                self.gestures = GestureDetector(self.settings.gestures, self.settings.presence.min_keypoint_score)
+            return True
+        return False
 
     def handle_expressions(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
         """Winks and smiles while you sit and look straight at Buddy. Off while paused,
@@ -622,6 +662,9 @@ class DeskPresence:
         action, until = self._display_action
         face_result, face_until = self._face_result
         holding = self.gestures.progress(obs.time)
+        game_hold = self.game.holding(obs.time)
+        if game_hold is not None and holding is None and game_hold > 0.15:
+            holding = ("game", game_hold)
         card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
         if card is not None and obs.time < card_from:
             card = None  # a wave or thumbs up plays first
@@ -634,6 +677,7 @@ class DeskPresence:
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
             looking=self.looking and obs.state is State.SEATED,
+            game=self.game.view(obs.time),
             card=card, card_until=card_until,
         ))
 
