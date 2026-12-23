@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|macro-test|objects-test|wellness-test|check|oled-test|face|log|health|habits`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|macro-test|objects-test|wellness-test|ble-test|check|oled-test|face|log|health|habits`."""
 
 from __future__ import annotations
 
@@ -65,6 +65,9 @@ def main() -> None:
     sub.add_parser("wellness-test", help="print blink rate, 20-20-20 timer, yawns and drowsiness live, press nothing")
     sub.add_parser("gesture-test", help="print wrist scores, motion and gestures live, press nothing")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
+    ble = sub.add_parser("ble-test", help="check offline Bluetooth phone proximity, press nothing")
+    ble.add_argument("--mac", help="phone Bluetooth MAC address (defaults to [ble] device_mac in config)")
+    ble.add_argument("--once", action="store_true", help="run one Bluetooth check and exit")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
     sub.add_parser("body-test", help="try the version 3 motors, light ring, speaker and touch pad (desk-body runs this)")
     sub.add_parser("ready", help="splitter-day check: the PC hears the Pi and gets its keys (desk-ready runs this)")
@@ -119,6 +122,11 @@ def main() -> None:
         from .display import oled_test
 
         raise SystemExit(oled_test(settings.display))
+
+    if args.command == "ble-test":
+        from .ble_presence import ble_test
+
+        raise SystemExit(ble_test(settings.ble, mac=args.mac, once=args.once))
 
     if args.command == "face":
         from . import facecheck
