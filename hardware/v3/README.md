@@ -4,13 +4,13 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 ![Version 3, front three-quarter view](images/front-three-quarter.png)
 
-> **Status: designed and checked in the 3D model only.** Nothing for version 3 has been bought, printed or assembled yet, and its software (pull request 55) hasn't run on real parts. The checks below were all done in the model. Expect to adjust a few sizes once the real parts arrive. Have someone qualified check the design before you build or use it.
+> **Status: designed and checked in the 3D model only.** Nothing for version 3 has been bought, printed or assembled yet, and its software (added in pull request 55) hasn't run on real parts. The checks below were all done in the model. Expect to adjust a few sizes once the real parts arrive. Have someone qualified check the design before you build or use it.
 
 ## At a glance
 
 | | |
 |---|---|
-| Size | About 171 mm tall, on a 128 mm round foot |
+| Size | About 162 mm tall at rest (top of the light cap), on a 128 mm round foot |
 | Movement | Pan ±90 degrees (MG90S servo under the deck), tilt −10 to +35 degrees (MG90S in the head) |
 | Printed parts | 12, all support-free: about 190 g of PLA and 120 g of PETG |
 | Fasteners | Button-head M2, M2.5 and M3 machine screws into metal nuts; no self-tapping screws, no heat-set inserts |
@@ -46,7 +46,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 | `visor.stl` | Visor that holds the camera and screen (dark PLA) | PLA | 3 / 100% | Front face down |
 | `keeper.stl` | Camera keeper (dark PLA) | PLA | 3 / 100% | Flat |
 | `ring_carrier.stl` | Light ring carrier | PLA | 3 / 30% | Top face down |
-| `halo.stl` | Halo cap (translucent PLA or PETG) | PLA | 2 / 15% | Top face down |
+| `halo.stl` | Halo cap, 11 mm tall (translucent PLA or PETG) | PLA | 2 / 15% | Top face down |
 
 All at 0.2 mm layers with a 0.4 mm nozzle, no supports.
 
@@ -92,7 +92,7 @@ The [fit tests](fit-tests/README.md) check most of these in about 2 hours of pri
 
 - Leave about 1 cm of slack in the neck cables for full tilt.
 - The upper speaker nuts sit about 1 mm under the sound card and radar: hold them by their side flats.
-- The LEDs sit about 1 mm under the cap, so expect 20 bright dots rather than an even glow.
+- The light cap is 11 mm tall, so its top sits about 7 mm above the LEDs and they should blend into one soft glow. The first, 5 mm cap left only about 1 mm, which would have shown 20 bright dots. How even the glow looks depends on the filament: print it in translucent natural PLA or PETG.
 - The servo board's hole spacing comes from Adafruit's 815 board. Copies can differ.
 
 ## Software
@@ -107,6 +107,7 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - A parametric Fusion model with the official Raspberry Pi and camera models was built and independently reviewed. The review asked for fit samples before any full print. The fixes went into this web model, which then moved ahead of Fusion. **The Fusion model is older and not the reference.**
 - The parts were narrowed to one final set of plug-in modules, and the body grew about 15 mm taller to fit them.
 - The camera was moved forward until only its lens shows through the face, the front was made symmetrical, and the arms and openings were restyled to match the body's rounded design.
+- The light cap grew from 5 mm to 11 mm tall so the ring's 20 LEDs blend into one glow. The same two M2 x 16 screws hold it: their heads now sit down pockets in the cap's top. The touch pad on top moved up 6 mm with it.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)
 ![Arms and openings, before and after](images/arms-and-openings-before-after.png)

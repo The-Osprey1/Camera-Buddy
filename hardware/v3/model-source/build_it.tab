@@ -707,7 +707,7 @@
   },
   {
    "title": "Close the head",
-   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and the cap on top, and fit two M2 x 16 down through both into the nuts.",
+   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and the cap on top, and fit two M2 x 16 down the two pockets in the cap's top, through both, into the nuts, with a 1.5 mm hex key.",
    "moves": [
     {
      "add": "ring_carrier",
@@ -1082,7 +1082,7 @@
       "touch",
       16.5,
       0,
-      150
+      156
      ],
      "to": [
       [

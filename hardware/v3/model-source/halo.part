@@ -7,19 +7,24 @@ part "Halo cap" {
   // why: print in translucent natural PLA or PETG so the light ring glows through it
   let z0 = 150.94
   let cap_points = [[28.364, -22.364], [-28.364, 22.364]]
+  // why: 11 mm tall, so the cap's top sits about 7 mm above the lights and they blend into one soft glow instead of 20 bright dots (the 5 mm cap left about 1 mm)
+  param cap_h: length = 11 in 5..14 "Cap height"
   sketch plan on xy(z0) { outline = rect(84, 72, corner: 20) }
-  cap = extrude(plan, 5)
-  // A chamfer, so the cap prints top-down with no supports
-  crown = chamfer(edges(cap.end, cap.sides), 3)
+  cap = extrude(plan, cap_h)
+  // A 45 degree chamfer like the body's top edge, so the cap prints top-down with no supports
+  crown = chamfer(edges(cap.end, cap.sides), 4)
   hollow = shell(open: cap.start, wall: 1.6)
   // Shallow dish marks the touch spot; the touch sensor is taped underneath
   sketch pad_plan on cap.end { pad = circle(d: 16) }
   touch_dish = cut(pad_plan, depth: 0.6)
-  // Tubes under the two screw holes, so the M2 x 16 screws clamp the cap, carrier and head without crushing the cap
-  sketch tube_plan on xy(z0) { tubes = repeat(circle(d: 5), at: cap_points) }
-  tubes = extrude(tube_plan, 4)
-  sketch screw_plan on xy(z0 + 5) { screws = repeat(circle(d: 2.4), at: cap_points) }
-  screw_holes = cut(screw_plan, depth: 5)
+  // Columns under the two screw holes, so the M2 x 16 screws clamp the cap, carrier and head without crushing the cap
+  sketch tube_plan on xy(z0) { tubes = repeat(circle(d: 7), at: cap_points) }
+  tubes = extrude(tube_plan, cap_h)
+  // why: each screw head sits down a 4.4 mm pocket at the old 5 mm cap's top, so the same M2 x 16 screws still reach the nuts in the head's columns
+  sketch head_pocket_plan on xy(z0 + cap_h) { pockets = repeat(circle(d: 4.4), at: cap_points) }
+  head_pockets = cut(head_pocket_plan, depth: cap_h - 5)
+  sketch screw_plan on xy(z0 + cap_h) { screws = repeat(circle(d: 2.4), at: cap_points) }
+  screw_holes = cut(screw_plan, depth: cap_h)
   frame print_bed = place(cap.end, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

@@ -1,6 +1,6 @@
 # Version 3 model source
 
-These are the source files of the version 3 model, as of model version `1798061973-9b35` (December 23, 2026). The STL, 3MF and STEP files in the folder above were exported from exactly this version.
+These are the source files of the version 3 model, as of model version `1798069466-35df` (December 23, 2026, with the taller light cap). The STL, 3MF and STEP files in the folder above were exported from exactly this version.
 
 The model is written in **Partdown**, the text-based CAD language of Claude's 3D Builds tool: plain text, in millimetres, with Z up. You can read every size and the reason for each feature in these files, even without the tool.
 

@@ -67,8 +67,9 @@ The ask: a version with a splitter, microphone and speaker, motors, a touch sens
 5. **Servo check.** An independent calculation found the MG90S servos strong enough under four conditions ([servo check](reviews/v3-servo-check.md)), and the model and software were changed to meet them.
 6. **Looks and fit.** The camera moved forward until only its lens shows, the front became symmetrical, the arms and openings were restyled, and the bought parts were checked against the makers' drawings and downloaded models.
 7. **Final check.** No collisions over the whole pan and tilt range, all 12 printed parts support-free, all 40 build steps clear.
+8. **Taller light cap.** The cap grew from 5 mm to 11 mm so the LEDs blend into one glow instead of 20 dots; the touch pad moved up with it, and Buddy is now about 162 mm tall.
 
-[#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43) and [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) added software for the version 3 parts, off by default; [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) moves it to the final parts list. Files: [`hardware/v3`](../hardware/v3/README.md).
+[#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43) and [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) added software for the version 3 parts, off by default; [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) moved it to the final parts list. Files: [`hardware/v3`](../hardware/v3/README.md).
 
 ## Where things stand (December 23)
 
