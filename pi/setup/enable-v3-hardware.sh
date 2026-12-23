@@ -9,6 +9,7 @@
 #   - SPI on, for the light ring's data on GPIO10, with a steady core clock so its timing holds
 #   - the I2S sound card for the MAX98357A amplifier and ICS-43434 microphone
 #   - the built-in headphone audio off (it shares the PWM the servos use)
+#   - udev permissions for PWM sysfs files (gpio group) and a systemd drop-in for /sys/class/pwm
 #   - your user in the gpio, spi and audio groups
 # Today's Buddy (no version 3 parts) doesn't need any of this.
 set -euo pipefail
@@ -17,9 +18,15 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "Run this with sudo."
     exit 1
 fi
+HERE="$(cd "$(dirname "$0")" && pwd)"
 USER_NAME="${SUDO_USER:-$(logname 2>/dev/null || echo pi)}"
-BOOT_CONFIG=/boot/firmware/config.txt
-[ -f "$BOOT_CONFIG" ] || BOOT_CONFIG=/boot/config.txt
+BOOT_CONFIG="${DESK_BOOT_CONFIG:-}"
+if [ -z "$BOOT_CONFIG" ]; then
+    BOOT_CONFIG=/boot/firmware/config.txt
+    [ -f "$BOOT_CONFIG" ] || BOOT_CONFIG=/boot/config.txt
+fi
+UDEV_DIR="${DESK_UDEV_DIR:-/etc/udev/rules.d}"
+SYSTEMD_DIR="${DESK_SYSTEMD_DIR:-/etc/systemd/system}"
 
 add_line() {
     # add_line <pattern to look for> <line to add>
@@ -31,7 +38,9 @@ add_line() {
     fi
 }
 
-cp "$BOOT_CONFIG" "$BOOT_CONFIG.before-v3"
+if [ ! -e "$BOOT_CONFIG.before-v3" ]; then
+    cp "$BOOT_CONFIG" "$BOOT_CONFIG.before-v3"
+fi
 if ! grep -q '^# Camera Buddy version 3' "$BOOT_CONFIG"; then
     printf '\n[all]\n# Camera Buddy version 3 body\n' >> "$BOOT_CONFIG"
 fi
@@ -49,6 +58,26 @@ for group in gpio spi audio; do
     getent group "$group" >/dev/null || groupadd --system "$group"
 done
 usermod -aG gpio,spi,audio "$USER_NAME"
+
+mkdir -p "$UDEV_DIR"
+cp "$HERE/99-desk-presence-v3.rules" "$UDEV_DIR/99-desk-presence-v3.rules"
+chmod 644 "$UDEV_DIR/99-desk-presence-v3.rules"
+
+DROPIN_DIR="$SYSTEMD_DIR/desk-presence.service.d"
+mkdir -p "$DROPIN_DIR"
+cp "$HERE/desk-presence-v3.conf" "$DROPIN_DIR/v3-hardware.conf"
+chmod 644 "$DROPIN_DIR/v3-hardware.conf"
+
+if [ -z "${DESK_SKIP_SYSTEMCTL:-}" ]; then
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=pwm >/dev/null 2>&1 || true
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+fi
+
 echo
 echo "Done. The old settings are saved as $BOOT_CONFIG.before-v3."
 echo "Restart the Pi (sudo reboot), then type desk-body to try each part."
