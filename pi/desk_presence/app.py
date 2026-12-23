@@ -28,6 +28,7 @@ from .policy import LockPolicy
 from .pose import Frame, merged, same_person
 from .presence import Observation, PresenceTracker, State, SteadyState
 from .unlock import UnlockPolicy, type_pin
+from .wellness import WellnessMonitor
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +121,7 @@ class DeskPresence:
         # Your face while you look at Buddy (expressions.ExpressionTracker), or None.
         self.expressions = expressions
         self.expression_detector = ExpressionDetector(settings.expressions)
+        self.wellness_monitor = WellnessMonitor(settings.wellness)
         self.looking = False
         self._expression_note = ""
         self.habits = habits  # desk time, breaks and posture; None to keep no history
@@ -327,14 +329,20 @@ class DeskPresence:
 
         self.handle_body(frame, obs, paused)
         self.handle_gesture(frame, obs, paused, pc_locked)
-        self.handle_expressions(frame, obs, paused, pc_locked)
+        blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked)
         self.handle_habits(frame, obs, paused, pc_locked)
         phone_blocks_unlock = self.handle_objects(frame, obs, paused)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
         self.report_display(frame, obs, paused)
-        self.handle_unlock(frame, obs, paused, phone_blocks_unlock=phone_blocks_unlock)
+        self.handle_unlock(
+            frame,
+            obs,
+            paused,
+            phone_blocks_unlock=phone_blocks_unlock,
+            blink_blocks_unlock=blink_blocks_unlock,
+        )
         self.last_obs = obs
         self.report_display(frame, obs, paused)
 
@@ -496,13 +504,18 @@ class DeskPresence:
             return True
         return False
 
-    def handle_expressions(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
-        """Winks and smiles while you sit and look straight at Buddy. Off while paused,
-        in the dark, and while the PC is locked (face unlock has the camera then)."""
+    def handle_expressions(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> bool:
+        """Winks, smiles, eye wellness and optional active blink liveness from the face landmarker."""
         if self.expressions is None:
-            return
+            return False
+        want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
+        want_liveness = (
+            want_faces
+            and self.settings.wellness.enabled
+            and self.settings.wellness.require_blink_liveness
+        )
         reading = None
-        if obs.state is State.SEATED and not paused and pc_locked is not True and not self.game.active:
+        if obs.state is State.SEATED and not paused and not self.game.active and (pc_locked is not True or want_liveness):
             bodies = self.tracker.bodies(frame)
             if bodies and frame.image is not None:
                 height, width = frame.image.shape[:2]
@@ -511,7 +524,8 @@ class DeskPresence:
             reading = self.expressions.reading(frame.time)
         self._note_expressions()
         now = frame.time
-        for moment in self.expression_detector.update(reading, now):
+        expr_reading = reading if pc_locked is not True else None
+        for moment in self.expression_detector.update(expr_reading, now):
             if moment == "look":
                 self.looking = self.settings.expressions.look_back
             elif moment == "look_away":
@@ -526,6 +540,21 @@ class DeskPresence:
                 self._set_display_action("SMILE BACK", now + RESULT_SECONDS)
                 self.body_moment("smile", now)
                 self.helper.send(protocol.FACE_SMILE)
+        sensor_available = getattr(self.expressions, "active", self.expressions.running)
+        blink_blocks_unlock, wellness_decisions = self.wellness_monitor.step(
+            obs,
+            reading,
+            want_faces=want_faces,
+            paused=paused,
+            pc_locked=pc_locked,
+            global_practice=self.settings.practice_mode,
+            sensor_available=sensor_available,
+        )
+        for decision in wellness_decisions:
+            self.events.write(decision.action, **decision.details)
+            if decision.action == "drowsy_nudge":
+                self._set_display_action("BREAK TIME", now + RESULT_SECONDS)
+        return blink_blocks_unlock
 
     def _note_expressions(self) -> None:
         """Write down when reading your face stops working, or starts again."""
@@ -639,6 +668,7 @@ class DeskPresence:
         obs: Observation,
         paused: bool,
         phone_blocks_unlock: bool = False,
+        blink_blocks_unlock: bool = False,
     ) -> None:
         status = self.helper.status
         check = None
@@ -649,6 +679,13 @@ class DeskPresence:
                 self._face_generation += 1
             self._face_hint = ("PHONE IN VIEW", frame.time + RESULT_SECONDS)
             want_faces = False
+        elif blink_blocks_unlock:
+            self.unlock.streak = []
+            self._face_generation += 1
+            self._face_hint = ("BLINK TO UNLOCK", frame.time + RESULT_SECONDS)
+            want_faces = False
+        elif self._face_hint[0] == "BLINK TO UNLOCK":
+            self._face_hint = ("", 0.0)
         if not want_faces:
             self._temporal_spoof.reset()
         if self._executor is not None:
@@ -730,6 +767,16 @@ class DeskPresence:
             self._face_hint = (hint, frame.time + RESULT_SECONDS)
 
         for decision in self.unlock.step(obs, check, status, paused, self.helper.silent_for):
+            if decision.action in ("would_unlock", "unlock") and self.expressions is not None:
+                sensor_available = getattr(self.expressions, "active", self.expressions.running)
+                note = self.wellness_monitor.note_unlock_decision(
+                    decision.action,
+                    frame.time,
+                    global_practice=self.settings.practice_mode,
+                    sensor_available=sensor_available,
+                )
+                if note is not None:
+                    self.events.write(note.action, **note.details)
             if decision.action == "would_unlock":
                 self._face_result = ("WOULD UNLOCK", frame.time + RESULT_SECONDS)
                 self.body_moment("unlock", frame.time)
