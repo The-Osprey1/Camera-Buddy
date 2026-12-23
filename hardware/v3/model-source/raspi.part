@@ -1,0 +1,44 @@
+partdown 2
+part "Raspberry Pi 4B" {
+  material "PA12"
+  color "#2f7a3e"
+  bought
+  designation "Raspberry Pi 4 Model B, 8 GB (you already have it)"
+  mass 46 g
+  // Sizes from the official Raspberry Pi 4 model; each port is drawn as its outside box, pins included
+  sketch board_plan on xy(48.95) { board = rect(85, 56, center: [-6, 11.5], corner: 3) }
+  board = extrude(board_plan, 1.6)
+  sketch usb3_plan on xy(47.35) { usb3 = rect(17.46, 15.68, center: [31.37, 10.5]) }
+  usb3_ports = extrude(usb3_plan, 19.4)
+  sketch usb2_plan on xy(47.11) { usb2 = rect(17.86, 15.32, center: [31.56, -7.5]) }
+  usb2_ports = extrude(usb2_plan, 19.16)
+  sketch network_plan on xy(46.85) { network = rect(21.6, 16.2, center: [28.95, 29.25]) }
+  network_port = extrude(network_plan, 17.2)
+  sketch power_plan on xy(49.75) { power = rect(8.94, 7.9, center: [-37.3, -14.05]) }
+  power_port = extrude(power_plan, 3.96)
+  sketch hdmi_plan on xy(50) { hdmi = rect(6.5, 7.5, center: [-22.5, -14.55]) + rect(6.5, 7.5, center: [-9, -14.55]) }
+  hdmi_ports = extrude(hdmi_plan, 3.52)
+  sketch audio_plan on xy(49) { audio = rect(7.22, 15, center: [5.5, -11.4]) }
+  audio_jack = extrude(audio_plan, 7.55)
+  sketch header_plan on xy(47.55) { header = rect(50.8, 5.08, center: [-16, 36]) }
+  pin_header = extrude(header_plan, 11.3)
+  sketch cpu_plan on xy(50.55) { cpu = rect(15, 15, center: [-19.25, 16]) }
+  cpu = extrude(cpu_plan, 2.3)
+  color usb3_ports.end "#b9bcc0"
+  color usb3_ports.sides "#b9bcc0"
+  color usb2_ports.end "#b9bcc0"
+  color usb2_ports.sides "#b9bcc0"
+  color network_port.end "#b9bcc0"
+  color network_port.sides "#b9bcc0"
+  color power_port.end "#b9bcc0"
+  color power_port.sides "#b9bcc0"
+  color hdmi_ports.end "#b9bcc0"
+  color hdmi_ports.sides "#b9bcc0"
+  color audio_jack.end "#1a1a1a"
+  color audio_jack.sides "#1a1a1a"
+  color pin_header.end "#1a1a1a"
+  color pin_header.sides "#1a1a1a"
+  color cpu.end "#9a9da1"
+  color cpu.sides "#9a9da1"
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

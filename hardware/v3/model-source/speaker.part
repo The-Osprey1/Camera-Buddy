@@ -1,0 +1,22 @@
+partdown 2
+part "Enclosed speaker 3 W 4 ohm" {
+  material "ABS"
+  color "#3a3a3a"
+  bought
+  designation "Adafruit 3351 mono enclosed speaker, 3 W 4 ohm"
+  mass 20 g
+  // Published: 70 x 30 mm, holes 3.4 mm on a 63 x 24 mm rectangle (this model keeps the 64 x 24 measured in the maker's 3D model)
+  // rough: each ear is a 2 mm tab whose front sits 1 mm behind the speaker's front face; measure yours
+  // why: centred left to right, so the grille and its four screws sit symmetrically on the front
+  // why: moved 1 mm toward the grille so the ears rest on the body's posts instead of leaving a 1 mm gap
+  let ears = [[32, 55.94], [32, 31.94], [-32, 55.94], [-32, 31.94]]
+  sketch box_plan on xz(20.9) { box = rect(70, 30, center: [0, 43.94], corner: 4) }
+  speaker_box = extrude(box_plan, 19.7)
+  sketch ear_front_plan on xz(40.6) { notches = repeat(circle(d: 7.5), at: ears) }
+  ear_front = cut(ear_front_plan, depth: 1)
+  sketch ear_back_plan on xz(37.6) { notches = repeat(circle(d: 7.5), at: ears) }
+  ear_back = cut(ear_back_plan, depth: 16.7)
+  sketch ear_plan on xz(40.6) { holes = repeat(circle(d: 3.4), at: ears) }
+  ear_holes = cut(ear_plan, depth: 3)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,0 +1,14 @@
+partdown 2
+part "Servo power socket" {
+  material "PA12"
+  color "#2b2b2b"
+  bought
+  designation "5.5 x 2.1 mm barrel socket to screw terminal adapter"
+  mass 6 g
+  // rough: about 25 x 15 x 15 mm; on foam tape on the deck's pad, socket facing out of the body's left window
+  sketch body_plan on xy(30.94) { block = rect(25, 15, center: [-41.8, 20.7]) }
+  block = extrude(body_plan, 15)
+  sketch socket_plan on yz(-46.3) { socket = circle(d: 6.5, center: [20.7, 38.44]) }
+  socket = cut(socket_plan, depth: 8)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,0 +1,21 @@
+{"title": "Try it", "show": "world", "format": "2.116", "physics": 6, "result": "simulated",
+ "place": "desk",
+ "joints": {"pan": {"sound": "motor", "friction": "0.02 N·m"}, "tilt": {"sound": "motor", "friction": "0.02 N·m"}},
+ "props": {"monitor": {"model": "monitor", "at": [260, 120, 0], "turn": [0, 0, -20]}, "mug": {"model": "mug", "at": [190, -10, 0], "grams": "320 g"}},
+ "camera": {"from": [-25, 10], "at": [0, 0, 90], "span": 480},
+ "scenes": [
+  {"title": "Face you", "seconds": 5,
+   "steps": [{"t": 0.5, "for": 1.5, "drive": "pan", "to": 35, "most": "0.2 N·m", "button": "Turn to face you"},
+    {"t": 0.5, "for": 1.5, "drive": "tilt", "to": 25, "most": "0.18 N·m"},
+    {"t": 2.5, "for": 1.5, "drive": "pan", "to": 0, "most": "0.2 N·m", "button": "Look back at the screen"},
+    {"t": 2.5, "for": 1.5, "drive": "tilt", "to": 15, "most": "0.18 N·m"}]},
+  {"title": "Look around", "seconds": 6,
+   "steps": [{"t": 0.5, "for": 1.6, "drive": "pan", "to": -80, "most": "0.2 N·m", "button": "Scan the room"},
+    {"t": 2.3, "for": 2.4, "drive": "pan", "to": 80, "most": "0.2 N·m"},
+    {"t": 2.3, "for": 1.2, "drive": "tilt", "to": 35, "most": "0.18 N·m"},
+    {"t": 4.8, "for": 1.0, "drive": "pan", "to": 0, "most": "0.2 N·m"},
+    {"t": 4.8, "for": 1.0, "drive": "tilt", "to": 15, "most": "0.18 N·m"}]},
+  {"title": "Nudge test", "seconds": 4,
+   "readouts": [{"name": "Lean", "tilt": "design"}, {"name": "Push", "push": true}],
+   "steps": [{"t": 0.8, "for": 1.2, "push": ["design", "head.xmax", 0, "head.zmax - 15"], "force": ["-2.5 N", 0, 0], "button": "Push the head sideways"}]}
+ ]}

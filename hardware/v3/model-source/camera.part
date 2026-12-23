@@ -1,0 +1,31 @@
+partdown 2
+part "Raspberry Pi AI Camera" {
+  material "PA12"
+  color "#15171a"
+  bought
+  designation "Raspberry Pi AI Camera with its 200 mm ribbon (you already have it)"
+  mass 7 g
+  // Sizes from Raspberry Pi's AI Camera product brief, page 4 (25 x 23.862 mm board, 11.9 mm deep overall)
+  // Board top edge at z 143.41, so the lens centre (14.4 mm down) is at z 129.01
+  // why: the lens barrel's front sits flush with the visor's face, so only the round lens shows and nothing of the case is in its view
+  sketch board_plan on xz(26.9) { board = rect(25, 23.862, center: [0, 131.479]) - repeat(circle(d: 2.2), at: [[-10.5, 141.41], [10.5, 141.41], [-10.5, 128.91], [10.5, 128.91]]) }
+  board = extrude(board_plan, 1)
+  // The sensor's base plate: 12.8 x 19.5 mm, 1.12 mm thick, running down to the board's bottom edge
+  sketch base_plan on xz(27.9) { base_plate = rect(12.8, 19.5, center: [0, 129.3]) }
+  base_plate = extrude(base_plan, 1.12)
+  // The square lens housing, 12 x 12.5 mm, its front 3.875 mm out from the base plate
+  sketch housing_plan on xz(29.02) { housing = rect(12, 12.5, center: [0, 129.01]) }
+  lens_housing = extrude(housing_plan, 3.875)
+  // The round lens barrel, 5.75 mm across, its front 6.98 mm out from the base plate
+  sketch barrel_plan on xz(32.895) { barrel = circle(d: 5.75, center: [0, 129.01]) }
+  lens_barrel = extrude(barrel_plan, 3.105)
+  sketch glass_plan on lens_barrel.end { glass = circle(d: 3.6, center: [0, 129.01]) }
+  lens_glass = cut(glass_plan, depth: 0.4)
+  // The ribbon connector on the back, 19.61 x 5.71 mm at the bottom edge, 2.75 mm deep
+  sketch socket_plan on xz(24.15) { socket = rect(19.61, 5.71, center: [0, 122.403]) }
+  ribbon_socket = extrude(socket_plan, 2.75)
+  color board.end "#2e7d4f"
+  color board.start "#2e7d4f"
+  color board.sides "#2e7d4f"
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

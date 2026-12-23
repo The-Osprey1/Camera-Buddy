@@ -1,0 +1,32 @@
+partdown 2
+part "Tilt servo holder" {
+  material "PLA"
+  color "#5a5d61"
+  made by print(walls: 4, infill: 40)
+  or made by print(process: "SLS"), material "PA12"
+
+  // why: the servo screws to this holder on the bench, where a screwdriver reaches both tab screws; the holder then drops into the head and is screwed down from above
+  let pivot_z = 114.94
+  let floor_z = 93.34
+  let plate_x = 33.42
+  let tab_screws = [[-9.7, pivot_z], [20, pivot_z]]
+  let saddle_points = [[27, -13], [27, 23]]
+
+  // Upright plate that the servo's tabs screw to; the U-shaped opening lets the case drop in from above
+  sketch plate_plan on yz(plate_x) { plate = rect(42.5, 30.66, center: [3.75, floor_z + 15.33]) - rect(23.4, 20, center: [5.3, pivot_z - 6.3 + 10]) }
+  plate = extrude(plate_plan, 3)
+  // Two M2 x 6 through the tabs into nuts pressed into the plate's outer face
+  // why: short slots, because MG90S copies put their tab holes 27.6 to 29.7 mm apart
+  sketch tab_hole_plan on yz(plate_x) { holes = slot(from: [-9.7, pivot_z], to: [-8.65, pivot_z], width: 2.2) + slot(from: [18.95, pivot_z], to: [20, pivot_z], width: 2.2) }
+  tab_holes = cut(tab_hole_plan)
+  sketch tab_nut_plan on yz(plate_x + 3) { nuts = rect(6.04, 4.32, center: [-9.175, pivot_z]) + rect(6.04, 4.32, center: [19.475, pivot_z]) }
+  tab_nut_pockets = cut(tab_nut_plan, depth: 1.6)
+
+  // Floor flange: 2 M3 x 8 down into nuts in the head's bosses
+  sketch flange_plan on xy(floor_z) { flange = rect(13.92, 45, center: [plate_x - 13.92 / 2 + 3, 5], corner: 5) }
+  flange = extrude(flange_plan, 2)
+  flange_holes = hole(flange.end, at: saddle_points, d: 3.4)
+
+  frame print_bed = place(plate.end, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

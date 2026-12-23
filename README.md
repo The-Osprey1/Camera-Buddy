@@ -1,371 +1,85 @@
-# Desk presence
+# Camera Buddy
 
-Locks your Windows PC when you walk away from your desk, and unlocks it when it recognizes your face as you sit back down, using a Raspberry Pi 4B and the Raspberry Pi AI Camera.
+A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera. Buddy locks your Windows PC when you walk away, recognizes your face when you sit back down, and keeps you company in between: animated eyes, hand signs and gestures, break and posture reminders, and a game of rock, paper, scissors.
 
-The camera runs a body pose model on its own chip (it finds your head and shoulders about 30 times a second), so the Pi only receives the results and no pictures are ever stored. The Pi plugs into the PC's USB port and acts as an ordinary keyboard: when you leave, it presses **Windows + L**. Locking keeps every program running; nothing closes.
+![Camera Buddy version 3, front three-quarter view](hardware/v3/images/front-three-quarter.png)
 
-Face unlock is newer, and starts in practice too: see [Face unlock](#face-unlock).
+> **Where it stands (December 23, 2026)**
+> - **Software:** runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard.
+> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and checked in the 3D model, but **not bought, printed or built yet**.
+>
+> The full story is in the [project history](docs/history.md).
 
-## What's in here
+## What Buddy does
 
-| Folder | What it is |
+- **Locks the PC when you leave.** The camera's own chip tracks your body about 30 times a second. When you get up and walk out of view, the Pi, plugged into the PC as an ordinary USB keyboard, presses Windows + L. It never locks while you're typing, dims the screen first as a warning, and ignores standing, stretching and leaning back.
+- **Unlocks it when it sees you.** When you come back and sit down, it checks your face (with fake-photo and screen checks) and types your Windows PIN, which it keeps in memory only.
+- **Has a face.** A small OLED shows eyes that follow you, blink, get sleepy, and react to waves, winks and smiles.
+- **Understands gestures and hand signs.** Wave hello, raise both hands to pause, thumbs up for today's summary, point up to lock, and play rock, paper, scissors.
+- **Looks after you.** Desk time, breaks and posture with daily summaries, break and sit-up reminders, 20-20-20 eye rests, a focus timer and a meeting guard.
+- **Version 3 adds a body that moves:** it turns to keep you in view, nods, glows, chirps and reacts to a pat on the head.
+
+## Privacy and safety by design
+
+- **No pictures are ever saved.** The camera's chip returns body points. Face checks, hand tracking and object spotting run on the Pi in memory. Enrolling your face keeps only 128 numbers.
+- **Offline features.** Buddy talks to the PC over the USB cable only, with a short list of fixed messages ([the list](docs/software-guide.md#messages-on-the-cable)). Every feature runs on the Pi or the PC; the Pi only goes online to download its own updates and models.
+- **Practice first.** Every feature that presses a key, blocks an unlock or sends video starts in practice mode or off, and writes down what it would have done.
+- **Easy to stop.** Ctrl + Alt + P on the PC, both hands up, or unplugging the Pi pauses everything.
+
+## How it works
+
+![How the Pi, camera and PC helper fit together](docs/system-flow.png)
+
+| Part | Runs on | Does |
+|---|---|---|
+| AI Camera (Sony IMX500) | The camera's own chip | Body pose: head, shoulders, arms |
+| Desk presence program (`pi/`) | Raspberry Pi 4B | Decides when you've left or come back, face unlock, hand tracking, gestures, the OLED face, habits, and the version 3 motors and lights |
+| PC helper (`pc-helper/`) | Windows PC | Pause hotkey, lock status, when you last typed, dimming, sounds, the PIN box, the practice log and scorecard |
+
+More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
+
+## Get started
+
+1. **Build or print a body**, or start with just the Pi and camera on your desk. See [hardware](hardware/README.md).
+2. **Set up the Pi:** install Raspberry Pi OS, then run `sudo ./setup/install.sh` from the `pi` folder and check everything with `desk-check`. Full steps: [Setting up the Pi](docs/software-guide.md#setting-up-the-pi).
+3. **Set up the PC helper:** copy `pc-helper` to the PC and double-click `start-helper.cmd`. See [Setting up the PC helper](docs/software-guide.md#setting-up-the-pc-helper-optional-recommended).
+4. **Run a practice week**, read the scorecard, then turn on real locking. See [Practice week, then going live](docs/software-guide.md#practice-week-then-going-live).
+5. **Enroll your face** with `desk-face` for face unlock. See [Face unlock](docs/software-guide.md#face-unlock).
+
+## The bodies
+
+| Version | What it is | Status |
+|---|---|---|
+| [**3**](hardware/v3/README.md) | Turning, nodding robot: pan and tilt servos, light ring, touch pad, speaker and microphones, radar. 12 printed parts, no soldering. [Build guide](hardware/v3/BUILD.md) · [parts list](hardware/v3/parts-list.md) | Current design, checked in the model, not built |
+| [**2**](hardware/v2/README.md) | Seven-part body with a hand-tilted head | Nut fit test printed and passed; superseded |
+| [**1**](hardware/v1/README.md) | Two-part body with an upright head | Superseded |
+
+## Repository map
+
+| Folder | What's in it |
 |---|---|
 | `pi/desk_presence/` | The program that runs on the Pi |
-| `pi/setup/` | Install script, USB keyboard setup and start-at-boot services |
-| `pi/config.example.toml` | All the settings, with explanations |
-| `pc-helper/desk_helper.py` | A small program for the PC (pause hotkey, lock status, warnings, the PIN box for face unlock). Optional for locking, needed for unlocking |
-
-## Safeguards against locking by mistake
-
-- **You have to actually leave.** Standing up, stretching, leaning back or turning around never locks. Your body has to leave the camera's view and stay gone for 5 seconds (`away_seconds`).
-- **No flicker locks.** A body has to be seen for half a second before it counts as back, and a single missed frame doesn't count as gone.
-- **It has to have seen you first.** It only locks after it has seen you sitting there, so switching the Pi on in an empty room does nothing.
-- **Never while you're typing.** With the PC helper running, the Pi knows how long ago the keyboard or mouse was used. If that was in the last 10 seconds (`typing_grace_seconds`), it doesn't lock, even if the camera lost you because you leaned in or slouched. The Pi ignores the keys it typed itself.
-- **Dim, then lock.** 3 seconds after you leave (`dim_seconds`), the helper dims the screen as a warning. Any key press or mouse move, or the camera seeing you again, undims it. The lock follows 2 seconds later. Clicks pass straight through the dimming, and it lifts by itself after 30 seconds.
-- **One lock per absence**, at least 15 seconds apart (`min_seconds_between_locks`), and nothing at all if the PC helper says the PC is already locked.
-- **Too dark to judge means do nothing.** It won't lock you out while you're sitting in the dark.
-- **A second person only causes a warning** (a beep on the PC) by default. You can change it to lock, or turn it off.
-- **Pause switch:** **Ctrl + Alt + P** on the PC (with the helper running), or an optional button wired to the Pi, pauses everything for an hour. Press it again to resume. Unplugging the Pi also stops it instantly.
-- **Practice mode is on by default.** It writes down what it *would* have done without pressing any keys. Run it like this for a week, read the log, tune the timings, then switch it off.
-
-And if it does lock by mistake: it's just Windows + L. Type your PIN as usual.
-
-## What you need
-
-- Raspberry Pi 4B and the Raspberry Pi AI Camera
-- A **USB-C power and data splitter** (best), so the Pi's own 5V/3A supply powers it and only the data line goes to the PC. Some PCs can power the Pi through a good USB-C cable instead, and `desk-check` tells you whether the power is steady. But if your mouse and keyboard stop working when you plug the Pi in, unplug it at once: that port or cable can't give it enough power. Powered by the PC, the Pi also switches off suddenly whenever the PC does, which now and then can damage what's on its SD card.
-- A Windows PC. On the PC, set sleep to "Never" when plugged in (Settings, System, Power), because sleep pauses your programs and locking doesn't.
-
-## Setting up the Pi
-
-**Camera the right way up?** Camera Buddy's ribbon cable only fits with the camera upside down, so the software turns the picture over by default (`camera_rotate = 180`). If your camera is mounted the right way up, set `camera_rotate = 0` in `~/desk-presence/config.toml`. If it's wrong, `desk-check` won't see you sitting and says so.
-
-1. Install Raspberry Pi OS (Bookworm or newer) and connect the AI Camera.
-2. Copy this repository onto the Pi, then from the `pi` folder run:
-
-   ```
-   sudo ./setup/install.sh
-   sudo reboot
-   ```
-
-   This installs the camera software, turns on keyboard mode for the USB-C port, puts your settings in `~/desk-presence/config.toml` and starts the program at every boot.
-3. Plug the splitter's power side into the Pi's own supply and its data side into the PC (or plug the Pi straight into the PC, see "What you need"). Windows should find a new keyboard and a new "USB Serial Device".
-4. Check everything with one command (it presses nothing):
-
-   ```
-   desk-check
-   ```
-
-   It tells you on screen when to sit, stand up, walk away and come back, and beeps when it's time for the next step. Then it gives OK or PROBLEM for the power, for how the camera saw each of those, and for keyboard mode, with what to change. The results are saved in `~/desk-presence/checks/`. The first start of the camera uploads the model to it, which can take a minute.
-
-   When the Pi is online, `desk-check` first installs the newest version of this program from GitHub, so after a fix you just run it again. To update without checking, run `sudo /opt/desk-presence/setup/update.sh`.
-
-   To watch the camera's raw results instead, once a second: `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence camera-test`. Start the program again afterwards with `sudo systemctl start desk-presence`.
-
-### No screen or keyboard on the Pi?
-
-The Pi can do steps 1 and 2 by itself from the SD card:
-
-1. Write **Raspberry Pi OS Lite (64-bit)** to the card with Raspberry Pi Imager. In its settings, set the name to `deskcam`, pick a username and password, enter your Wi-Fi, and turn on SSH (remote login).
-2. Put the card back into your computer. Copy the `pi` folder onto the card's boot drive and rename the copy `desk-presence`.
-3. Open `user-data` on the boot drive in a text editor and add these two lines at the end, with your username in place of `yourname`. If the file already has a `runcmd:` line, add only the second line at the end of its list, indented like the lines above it.
-
-   ```
-   runcmd:
-   - [bash, /boot/firmware/desk-presence/setup/firstboot.sh, yourname]
-   ```
-
-4. Put the card in the Pi and switch it on. It waits for the Wi-Fi, updates itself, installs everything and restarts, which can take half an hour. It writes its progress to `desk-presence-setup.log` on the boot drive.
-5. From the PC, log in with `ssh yourname@deskcam.local` and carry on from step 3.
-
-## Optional OLED beneath the camera
-
-See the [wiring diagram and pin-by-pin guide](docs/wiring.md) and the
-[application flowchart and integration guide](docs/system-flow.md).
-
-Camera-Buddy supports a **0.96-inch, 128x64 SSD1306 OLED with four I2C pins**.
-Mount it just beneath the camera, facing you, without covering the lens or putting
-strain on the camera ribbon. Keep the back of the display insulated from exposed
-contacts. It shows animated eyes, or a text status screen; it does not show or store
-camera pictures, faceprints, or your Windows PIN.
-
-### The eyes
-
-![Buddy's eyes: looking at you, worried during the lock countdown, curious while you type, asleep while the PC is locked, happy when it recognizes you, surprised by someone behind you](docs/oled-eyes.png)
-
-By default (`style = "eyes"` under `[display]`) the screen shows a pair of eyes. They look
-at you while you sit and up at you when you stand, glance about when nobody's there, turn
-worried toward the door during the lock countdown, and sleep while the PC is locked. Moods
-are made from eyelids (top lids that drop and slant, cheeks that push up from below) and
-blend into each other with a little springy overshoot. The eyes breathe, glance about,
-blink (sometimes twice), turn toward something before reacting to it, and add a small
-extra when it fits: a sweat drop during the countdown, a heart when it knows you, Z's while
-asleep, a "?" or "!". Buddy is cheerier for a while after you come back or wave, and
-drowsier late at night (by the Pi's clock). A caption under them says what's happening when it matters: the
-countdown, a lock held because you're typing, someone behind you, a face-unlock result or a
-problem (on a lit bar). Starting up, camera problems and `desk-check` still use the text
-screen. A small mouth under the eyes smiles, frowns, gapes and chatters with the mood (`mouth = false` hides it). The eyes run at 30 pictures a second (`fps`); setup switches the I2C bus to 400 kHz for that, since the Pi's default 100 kHz caps this screen at about 10 (it takes effect after a restart). If the eyes look away from you rather than at you, set `eyes_mirror = true`. For
-the text status screen all the time, set `style = "status"`.
-
-Switch the Pi off before wiring. Check the module's specifications confirm **3.3 V
-power support**. Connect by the labels printed on the module: different boards put
-the pins in different orders.
-
-| OLED label | Raspberry Pi physical header pin | Function |
-| --- | --- | --- |
-| VCC / VDD | 1 | 3.3 V |
-| GND | 6 | Ground |
-| SDA | 3 | GPIO 2, I2C data |
-| SCL / SCK | 5 | GPIO 3, I2C clock |
-
-These are **physical pin numbers**, not BCM GPIO numbers. Reserve BCM 2 and 3 for
-I2C; wire an optional pause button to another GPIO. Do not connect a module with
-5 V signal pull-ups directly to the Pi's GPIO. See the
-[Luma.OLED wiring reference](https://luma-oled.readthedocs.io/en/stable/hardware.html).
-
-The installer/update installs the OLED software, enables I2C, and grants the
-service account access. Reboot if requested. The display connects automatically,
-including with an older configuration file that has no `[display]` section.
-If it is absent or unplugged, the camera and locking continue; the display worker
-retries every 30 seconds.
-
-The fixed screen uses a large, left-aligned detection label, a quiet mode/PC
-header, one message strip, aligned diagnostic columns, and a face-feedback footer.
-Warnings and pause states use an inverted strip so they stand out without flashing.
-The screen shows:
-
-- A large **SEATED**, **STANDING**, **NO PERSON**, or **TOO DARK** label.
-- **PRACTICE** or **LIVE**, and the PC helper's lock status (`?` means unknown).
-- People counted after duplicate detections are merged, estimated lux (`?` if
-  unavailable), and how many of the main person's seven head/shoulder points are
-  visible. The compact columns are **P** (people), **L** (lux), and **KP** (visible
-  keypoints out of seven). These are diagnostic measurements, not a recognition
-  certainty score.
-- Pause time, low-light/second-person warnings, or the remaining absence countdown
-  when the lock policy is armed. Practice countdowns say **TEST LOCK IN**.
-- Face-unlock checks, match progress, and results. The five-segment indicator
-  shows progress through the required matching checks, not identity confidence.
-  **TEST** / **WOULD UNLOCK** means
-  face practice, even if presence locking is live. The minimum match duration
-  still applies after the segment indicator fills. **FACE NOT READY** means no
-  face is enrolled, models are missing, or a face check failed. **UNLOCK PC
-  MANUALLY** means unlock Windows yourself before automatic unlock can resume.
-
-![OLED layout: detection, lock countdown, low light, pause, second-person warning and manual unlock](docs/oled-layout.png)
-
-Pause and current warnings take priority over brief action messages, which last
-three seconds. **STARTING** appears during camera/model startup. **CAMERA WAIT**
-replaces old detections after 15 seconds without processed frames; **CAM ERROR**
-means camera processing failed. The display never changes the lock/unlock rules.
-
-To change the screen, add this section at the end of
-`~/desk-presence/config.toml` (or edit the existing section), then restart the
-service with `sudo systemctl restart desk-presence`:
-
-```toml
-[display]
-enabled = true
-i2c_bus = 1
-address = 0x3c # Set 0x3d if that is your module's address.
-rotate = 180  # Camera Buddy's screen sits upside down; set 0 if yours reads upside down.
-```
-
-Set `enabled = false` to disable display access. This does not disable the Pi's
-I2C interface. The driver is for SSD1306; visually similar SH1106 modules are not
-interchangeable with this configuration.
-
-### Checking the OLED
-
-`desk-check` shows the current detection, what to do next, and the step countdown
-on the OLED as well as printing its usual report. `camera-test` also shows current
-detections. These diagnostics press no keys; face recognition is not run during
-these camera checks.
-
-To check wiring, text, all four screen edges, and the configured rotation without
-opening the camera or accessing the USB keyboard:
-
-```sh
-sudo systemctl stop desk-presence
-cd /opt/desk-presence
-python3 -m desk_presence --config ~/desk-presence/config.toml oled-test
-sudo systemctl start desk-presence
-```
-
-The test runs for ten seconds and clears the screen. Restart the service even if
-you interrupt the test. Stopping the service first prevents two programs writing
-to the display simultaneously.
-
-If the screen stays blank, check its pin labels and 3.3 V compatibility, reboot
-after installation, and run `i2cdetect -y 1` with the service stopped. A typical
-module appears at `3c`; use `address = 0x3d` if it appears at `3d`. Check that
-`/dev/i2c-1` exists and `groups` includes `i2c`; log out and back in after adding
-group membership for an interactive test. Installation already restarts the
-service with its updated groups. Check `journalctl -u desk-presence -n 50` for
-OLED connection errors. No address usually means wiring/power or I2C setup;
-scrambled or shifted output can mean a different controller such as SH1106.
-Mounting readability, orientation, and operation after unplugging the module
-must be verified on the physical Pi/display.
-
-## Gestures
-
-Buddy reads whole-arm gestures from the same body points it uses for locking, and with hand tracking (below) your hands and fingers too. Each one has to be held a moment, only the person nearest the camera counts, and after a gesture nothing else happens for 3 seconds.
-
-| Gesture | What happens |
-| --- | --- |
-| **Wave** | Buddy waves back on its screen, then shows the list of gestures. Nothing else. |
-| **Both hands up**, above your head, for 1 second | Pause or resume, like Ctrl + Alt + P. |
-| **One hand at your ear** for 1 second, as when you take a call (off unless you set `phone = true`, because resting your head on your hand sets it off) | The PC helper presses the Play/Pause media key, so music or a video stops. |
-| **One arm straight up**, still, for 2 seconds | Locks the PC now. Face unlock won't undo a lock you asked for. In practice mode it only writes it down. |
-
-### Hand signs (hand tracking)
-
-The AI Camera's chip is busy with the body pose model, which has no fingers. The Pi's own processor is mostly idle, so it runs Google's MediaPipe gesture recognizer on a half-size copy of the camera's picture, about 10 times a second and only while someone is in view. It finds your hands and the sign each makes, so the gestures above work even when the camera can't see your wrists, and adds four more:
-
-| Hand sign | What happens |
-| --- | --- |
-| **Thumbs up** for 1 second | Buddy is pleased, then shows your day so far (see Desk habits). |
-| **Open palm**, held still, for 1.5 seconds (a "stop" sign) | Pause or resume. A palm that waves is a wave instead. |
-| **Index finger pointing up**, still, for 2 seconds | Locks the PC now, like the raised arm. |
-| **Peace sign** for 1 second | Play/Pause, like the hand at your ear. |
-
-A sign only counts with your hand raised (not resting on the desk) and when the recognizer is fairly sure of it (`min_sign_score`). MediaPipe runs as a separate program in its own Python folder, `/opt/desk-presence/hands-venv`, so Raspberry Pi OS's own packages stay untouched and a problem there can't stop Buddy: gestures fall back to the body points, and the event log says `hand_tracking_off` with the reason. Install and updates set it up (`sudo /opt/desk-presence/setup/get-hands.sh` does it by hand; about 200 MB, needs 64-bit Raspberry Pi OS; it brings its own Python 3.12, because the MediaPipe version that runs on a Pi 4 needs it). Pictures go to it through a pipe in memory and are never saved. To see what it sees, stop the service and run `python3 -m desk_presence hands-test` from `/opt/desk-presence` (`sudo systemctl stop desk-presence` first, then start it again).
-
-**Frame yourself so your raised hands are in view.** Gestures need the camera to see your wrists above your shoulders; if you sit so close that your shoulders are at the bottom edge of the picture, tilt Buddy's head down a little or sit back. On the desk robot the camera looks up at you and often can't make out wrists at all, so a hand moving back and forth beside your head also counts as a wave (`motion_wave`): Buddy compares each picture with the one before, in memory only, in two patches either side of your head. Brief dropouts are forgiven: a wrist or shoulder the camera loses for under 0.4 seconds (`grace_seconds`) counts as still there, and a missing shoulder is estimated from your ears.
-
-While you hold a pose, the screen shows a bar filling up, so you can see it's been understood. Buddy also perks up on the first swing of a wave, cancels a dimming/lock countdown if you wave, and shows urgent alerts, countdowns, and hold bars right over the gesture guide. Hands resting on or behind your head don't count. Switch any of them off under `[gestures]` in `~/desk-presence/config.toml`. The Pi's event log notes each gesture (`gesture`), and `helper.log` notes waves and Play/Pause. To tune framing and motion thresholds live (pressing no keys): `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml gesture-test`.
-
-### Rock, paper, scissors
-
-Hold up a fist for a moment (a bar fills under "HOLD TO PLAY"). Buddy counts **ROCK... PAPER... SCISSORS... SHOOT!** while pumping its own fist on the screen. On SHOOT, throw a fist (rock), an open palm (paper) or a peace sign (scissors); Buddy picks its throw at random before it looks at yours. It shows both throws, who won and the score, then plays the next round, until one of you has 3 wins (`first_to`). It stops early if it sees no hand in two rounds, or if you leave. While a game is on, your throws never pause Buddy, play music or lock the PC. The PC helper chirps for each round (`GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`), and the event log notes each round (`game`). Settings are under `[games]`.
-
-### Winks and smiles (look straight at Buddy)
-
-Sit and look straight at Buddy for half a second and it smiles back at you with soft, happy eyes. While you look at it:
-
-| You | Buddy |
-| --- | --- |
-| **Wink** (one eye shut for a moment) | Winks back, and the PC helper chirps. |
-| **Smile** for about half a second | Grins and hops with a beating heart. |
-| **Thumbs up** | Says thanks with a heart (see Hand signs). |
-
-The body pose model knows where your head is but not your eyelids or mouth, so Buddy crops a small picture of your head (at most 192 pixels a side) about 6 times a second and hands it to MediaPipe's face landmarker, running in the same Python folder as hand tracking. Only a few numbers come back: how shut each eye is, how much you smile, and which way your head faces. Pictures go through a pipe in memory and are never saved. It only runs while you sit facing Buddy (both eyes and your nose in view), never while paused or while the PC is locked. A blink shuts both eyes and is quicker, so it isn't taken for a wink; facing another screen or looking down at the keyboard doesn't count as looking at Buddy.
-
-Install and updates download the face model (`sudo /opt/desk-presence/setup/get-hands.sh` does it by hand). Tune or switch reactions off under `[expressions]` in `~/desk-presence/config.toml`: `max_turn`, `min_nod` and `max_nod` set how straight on you must face it, `fps` trades reaction speed for processor time, and `wink`, `smile` and `look_back` switch single reactions off. The event log notes each one (`expression`), and `expressions_off` with the reason if the face reader can't run.
-
-## Setting up the PC helper (optional, recommended)
-
-Locking works without it. The helper adds the Ctrl + Alt + P pause switch and Buddy's sounds (a short robot chirp for each event; `py desk_helper.py --sounds` plays them all and says what each means), tells the Pi when the PC is already locked and when you last typed (so it never locks while you type), dims the screen before a lock, and keeps the log and scorecard that show whether each practice "would have locked" was right.
-
-1. If the PC has no Python yet, install it from python.org (Anaconda works too).
-2. Copy the `pc-helper` folder somewhere on the PC.
-3. Double-click `start-helper.cmd` in that folder. It finds Python, installs pyserial the first time, adds the helper to your Startup apps (so it runs without a window every time you log in) and starts it. It should end with "All set: it hears the Pi". After an update, double-click it again to restart the helper.
-
-Its log is `helper.log` in the same folder: every message from the Pi, when the PC was locked and unlocked, how long before each lock you last used the keyboard or mouse, and each time you came back after more than 2 minutes away from them. Those last lines also say what the Pi's camera saw at the time (sitting, standing, nobody or too dark), and the log notes when the camera stops reporting.
-
-To run it in a window instead: `py desk_helper.py`. To stop it and take it out of your Startup apps: `py desk_helper.py --uninstall` (or turn it off in Task Manager, under Startup apps).
-
-## The PC doesn't see the Pi
-
-If the helper keeps waiting and no COM port appears, follow [the step-by-step check](docs/pi-not-showing-up.md). It starts with the cable and the Pi's lights and ends with the card.
-
-## Splitter day: `desk-ready`
-
-Once the Pi runs from its own supply through the USB-C power and data splitter and the PC shows its COM port again, type `desk-ready` on the Pi. In about a minute it checks that the Pi is set up as a USB keyboard, that the PC helper is talking to it (lock status, keyboard use and the time), and that the PC really receives the Pi's keys: you keep your hands off for 5 seconds and the Pi taps Shift once, which types nothing. Only if you answer yes does it press Windows+L once and wait for you to unlock by hand. It changes no settings, stays in practice mode, and ends with what your settings say and the steps to go live.
-
-## Practice week, then going live
-
-Each day, check what it would have done. On the PC, `helper.log` lists each "would have locked now" with how long before it you last used the keyboard or mouse (a few seconds means you were still there) and what the camera saw in the minute before. On the Pi:
-
-```
-cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml log
-```
-
-The quickest check is the scorecard. On the PC, in the helper's folder:
-
-```
-py desk_helper.py --scorecard
-```
-
-It grades the last 7 days (`--scorecard 14` for two weeks): **wrong locks** (you used the keyboard or mouse within 3 seconds before it, or straight after it), **missed breaks** (2 minutes or more away from the keyboard, with the camera seeing nobody for 30 seconds, and nothing locked), **held locks** (the camera lost you while you were typing, so it didn't lock) and the average time from your last key to the lock. Microsoft's goal for its own presence locking is under 5% wrong and under 5% missed. Once both are under that over at least 20 locks, it says you're ready for real locking. The history behind it is `history.jsonl`, next to `helper.log`.
-
-Every `would_lock` line should match a time you really walked away. If it locked too eagerly, raise `away_seconds`. If it missed you leaving, check `camera-test` and the camera angle. When you're happy, set `practice_mode = false` in `~/desk-presence/config.toml` and run `sudo systemctl restart desk-presence`.
-
-## Face unlock
-
-When it locked the PC because you walked away, and you come back and sit down, the Pi looks at the camera's picture, and if it's you, it types your Windows PIN at the lock screen.
-
-The pose model keeps running on the camera's chip. Only while the PC is locked and someone is sitting in your chair does the Pi look at the picture itself, with three small models (downloaded once and checked by `setup/get-models.sh`): a face finder (YuNet), a face describer that turns a face into 128 numbers (SFace), and a fake-face check that looks for paper texture and screen glare (MiniFAS, from [face-antispoof-onnx](https://github.com/suriAI/face-antispoof-onnx)). No pictures are saved: enrolling keeps only those numbers, in `~/desk-presence/face.npz`.
-
-### Setting it up
-
-1. Make sure your Windows sign-in uses a **PIN** (Settings, Accounts, Sign-in options), not just your Microsoft account password. A PIN only works on this one PC.
-2. On the Pi, type `desk-face`. It walks you through looking at the screen, at the camera, turning your head and leaning back and in, then tests that it knows you. It presses nothing. Run `desk-face add` in other light (say in the evening), so it knows you then too.
-3. Optional but worth it: `desk-face photo-test`, holding a photo of yourself up in front of your face. It should refuse it.
-4. Update the PC helper (copy the new `pc-helper` folder over the old one and double-click `start-helper.cmd`). It needs Python's tkinter, which python.org's installer includes.
-
-Face unlock then runs in practice: each time you come back after a "would have locked", the PC chirps and the log says whether it would have unlocked you, and how quickly (`would_unlock`), or that it didn't recognize you (`not_recognized`). It types nothing.
-
-To switch it on for real, set `practice_mode = false` and, under `[unlock]`, `mode = "on"` in `~/desk-presence/config.toml`, then `sudo systemctl restart desk-presence`. The PC helper then pops up a box asking for your Windows PIN, which it hands to the Pi. **The Pi keeps your PIN in memory only**: not on its card, not in any log. When the Pi restarts or is unplugged, it's gone, and the helper asks again (or click "Not now", and it asks again in 8 hours).
-
-### Safeguards
-
-- **Only after the Pi itself locked the PC** because you walked away, and at most 4 hours ago (`max_hours`). After the Pi or the PC restarts, or the PC sleeps, you unlock by hand.
-- **Only at the real Windows lock screen.** The helper tells the Pi when Windows says the session is locked, so the Pi never types into an admin ("allow changes?") prompt or a chat window. Without the helper, it never types.
-- **Only once you're seated**, and only when your face matches on 5 looks in a row over at least 0.8 seconds. Never while a second person is in view.
-- **The face has to fit your body:** it must be where the pose model puts your head, the right size for your shoulders, and about the size it was when you enrolled. A photo held up close fails this.
-- **The fake-face check.** A matching face that looks like a photo or a screen 3 times turns auto-unlock off until you unlock by hand once, and the helper beeps a warning and logs it.
-- **One PIN attempt per return.** If the PC is still locked afterwards (say you changed your PIN), the Pi clears what it typed, forgets the PIN, and stops until you unlock by hand once. So it can never be what locks you out of Windows.
-- It looks for 30 seconds after you sit down (`give_up_seconds`), then waits for you to leave and come back. Too dark to judge, or paused (Ctrl + Alt + P), means it does nothing.
-- A digits-only PIN is typed without Enter (Windows signs in by itself after the last digit). A PIN with letters gets Enter straight after. Letters assume an English keyboard layout.
-
-Honest limits: this stops printed photos, phone and tablet screens and anyone at home trying a trick, but it isn't as strong as a Windows Hello infrared camera, and it won't stop a determined attacker with a realistic mask. Not built yet from the plan: the LED ring challenge and the phone-nearby (Bluetooth) check.
-
-Works on Raspberry Pi OS Bookworm (OpenCV 4.6, with the first YuNet face finder) and Trixie or newer (OpenCV 4.8+, with the newer one).
-
-## Desk habits and daily summaries
-
-Buddy keeps a running history of your desk time, breaks and posture, and shows it as a daily summary. It keeps **numbers only**: one small file a day in `~/desk-presence/habits/` on the Pi (90 days by default), never a picture or body points.
-
-- **Desk time**: sitting or standing in view. Time in the dark isn't counted either way.
-- **Breaks**: away from the desk for 3 minutes or more (`break_minutes`). A quicker trip doesn't end your stretch.
-- **Longest stretch**: the longest time at the desk without a break. After 50 minutes without one (`remind_after_minutes`), Buddy looks sleepy and says "TIME FOR A BREAK?", and the helper chirps and shows a small note in the corner of the screen (it never takes the focus; click it to close it); again every 15 minutes while you stay. Not while paused.
-- **Posture**, while you sit: how high your head sits above your shoulders (for your shoulder width) against your own upright height, which Buddy learns as you sit, and how far your shoulders tilt. Head sunk 20% lower is slouching (`slouch_drop`), a tilt of 12 degrees or more is leaning (`lean_degrees`). Two minutes of either and Buddy says "SIT UP TALL" (at most every 10 minutes). This is a rough guide from the camera's head and shoulder points, so tune it, or set `posture = false`.
-
-On the screen, a summary card shows time at the desk, breaks, longest stretch, the share of sitting time that looked upright, and a bar for each hour of the day (from 4 AM). It shows **yesterday's** when you first sit down each day, **today's so far** when you come back from a break, and today's whenever you give a thumbs up. Urgent things (a lock countdown, someone behind you) still take over the screen.
-
-For more detail, on the Pi:
-
-```
-cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml habits     # or: habits 30
-```
-
-It lists each day (desk time, breaks, longest stretch, upright share, first and last time at the desk) and today hour by hour. On the PC, `py desk_helper.py --habits` (or `--habits 30`, or `--summary`) shows the same days from `habits.json` next to `helper.log`, which the helper fills from the Pi's totals every 5 minutes. At 5:30 PM, if you were at your desk at least half an hour that day, the helper also shows the day's summary as a note.
-
-The Pi has no clock battery, so it takes the date and time from the PC helper, or from its own clock once that has been set from the internet. Until one of them says, it keeps the totals in memory; with neither for half an hour it uses its own clock anyway. The day starts at 4 AM (`day_starts_hour`), so a late night counts with the evening before. All settings are under `[habits]` in `config.example.toml`.
-
-## Version 3 body: motors, light ring, touch pad and speaker
-
-The version 3 body adds pan and tilt servos, a 16-light ring, a touch pad and a speaker. The software for them is ready and **off by default**, so a Buddy without them is unchanged. Once the body is built:
-
-1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It turns on the two servo PWM channels (GPIO12 and 13), SPI for the ring (GPIO10), the I2S sound card, and turns off the headphone audio that shares the servos' PWM. It keeps a copy of the old `config.txt`.
-2. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch) and says what to switch on.
-3. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
-
-What they do:
-
-- **Motors** turn the head left and right to keep you in the middle of the picture, which also helps the face check. They only follow the person in the chair, never search the room, and go back to rest 20 seconds after you leave. Tilting to follow you is off by default, because Buddy tells sitting from standing by how high your head is in the picture. While the head turns, motion-based waving is ignored.
-- **The light ring** shows what Buddy is doing: teal while you sit, amber when you stand, red filling up as a lock gets close, purple for a practice lock, green when it recognizes you, blue while paused, and dark when nobody is there.
-- **The touch pad**: a tap says hello and shows today's summary; holding it pauses or resumes Buddy.
-- **The speaker** plays Buddy's chirps (made on the Pi, nothing recorded). The microphone is wired but not used yet.
-
-A part that can't start (no overlay, a loose wire) is noted in the log as `body_part_off` and left off; the rest of Buddy keeps running.
-
-## Messages on the cable
-
-The Pi and the helper only ever send these lines, and ignore anything else:
-
-- PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen) or `UNLOCKED` (every 2 seconds), `INPUT` followed by whole seconds since the keyboard or mouse was used (every 2 seconds), `TIME` followed by the PC's local date and time as digits (every minute, for the habit history), `PAUSE` (toggle), and `PIN` followed by 4 to 20 letters and digits (only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`, `BREAK_DUE`, `SIT_UP`, `DAY` followed by five numbers (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+| `pi/setup/` | Install and update scripts, USB keyboard setup, the `desk-check`, `desk-face`, `desk-ready` and `desk-body` checks |
+| `pi/config.example.toml` | Every setting, with explanations |
+| `pi/tests/`, `pc-helper/tests/` | About 1,100 tests; none need a Pi or camera |
+| `pc-helper/` | The Windows helper |
+| `hardware/` | The three body versions: print files, CAD, pictures, build guides |
+| `docs/` | Guides, reviews and history (below) |
+
+## Documentation
+
+| Guide | For |
+|---|---|
+| [Software guide](docs/software-guide.md) | Setting up and using every feature, all the settings, practice and going live |
+| [Hardware overview](hardware/README.md) | The three bodies and what they have in common |
+| [Version 3 build guide](hardware/v3/BUILD.md) | Supplies, tools and 40 assembly steps |
+| [Wiring](docs/wiring.md) | The OLED's pins |
+| [USB-C splitter notes](docs/usb-c-power-data-splitter.md) | Why Buddy needs one and which to buy |
+| [The PC doesn't see the Pi](docs/pi-not-showing-up.md) | Step-by-step troubleshooting |
+| [Pi operations guide](docs/pi-linux-ops.md) | Keeping the Pi healthy: logs, updates, SD card care |
+| [V1 software release runbook](docs/v1-release.md) | Checklist for tagging the first software release |
+| [Design reviews](docs/reviews/) | Engineering reviews of the version 1 head and version 2 body, and the version 3 servo check |
+| [Project history](docs/history.md) | How Buddy got here, with links to every pull request |
 
 ## Running the tests
 
@@ -374,9 +88,8 @@ pip install pytest numpy pillow pyserial
 python -m pytest pi/tests pc-helper/tests
 ```
 
-The tests don't need a Pi or a camera.
+GitHub runs them on Linux and Windows for every push.
 
-## Not done yet
+## How it was made
 
-- The rest of the anti-spoofing layers: LED ring challenge, phone nearby over Bluetooth
-- Extras: pausing music when you leave
+Designed and built by the repository owner with AI help: Claude (Anthropic), OpenAI Codex and Google Gemini each wrote parts of the software, the CAD models and the reviews. Every design has been checked in software only until it's built. Have someone qualified check a design before you build or use it.

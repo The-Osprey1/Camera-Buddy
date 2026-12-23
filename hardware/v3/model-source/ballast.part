@@ -1,0 +1,12 @@
+partdown 2
+part "Steel ballast" {
+  material "1018 steel"
+  color "#8d9096"
+  bought
+  designation "Steel washers 24 mm across x 2 mm, 33 of them (about 205 g), laid loose in the foot tray"
+  mass 205 g
+  // rough: stands in for three layers of 11 washers lying loose in the tray's 6.4 mm ring pocket
+  sketch plan on xy(1.6) { ring = circle(d: 115) - circle(d: 63) }
+  ballast = extrude(plan, 6)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

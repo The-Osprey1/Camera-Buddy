@@ -1,0 +1,14 @@
+partdown 2
+part "Pan servo horn" {
+  material "PA12"
+  color "#f2f2f2"
+  bought
+  designation ""
+  mass 1 g
+  // The cross horn that comes with the servo, keyed in the foot's pedestal
+  sketch arms_plan on xy(14.86) { arms = rect(21, 5) + rect(5, 21) - circle(d: 5) }
+  arms = extrude(arms_plan, 1.6)
+  sketch hub_plan on arms.end { hub = circle(d: 7) - circle(d: 5) }
+  hub = extrude(hub_plan, 2.6)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

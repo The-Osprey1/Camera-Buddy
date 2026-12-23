@@ -1,0 +1,38 @@
+partdown 2
+part "Left arm" {
+  material "PLA"
+  color "#c8643c"
+  made by print(walls: 4, infill: 40)
+  or made by print(process: "SLS"), material "PA12"
+
+  param t: length = 6 in 4..8 "Arm thickness"
+  param boss_d: length = 32 in 26..36 "Ear disc diameter"
+  let x_in = 43.5
+  let base_z = 87.94
+  let pivot_z = 129.94
+
+  // Swept arm: a wide foot, flanks that taper in with soft fillets, and a round ear disc at the pivot
+  // why: the flanks meet the foot within 17 mm of the middle, so each foot screw head (out at 21 mm) and the hex key above it stay clear
+  // Prints lying flat on its inner face, so bending runs along the layers and the rounded outer face is on top
+  sketch profile on yz(-x_in - t) {
+    outline = round(rect(56, 8, center: [0, base_z + 4], corner: 3) + polygon([[-13, base_z + 6], [13, base_z + 6], [8.5, pivot_z], [-8.5, pivot_z]]) + circle(d: boss_d, center: [0, pivot_z]), 4)
+  }
+  arm = extrude(profile, t)
+  // A teardrop window lightens the upright and gives it a face
+  sketch window_plan on yz(-x_in - t) { window = slot(from: [0, base_z + 15], to: [0, pivot_z - 19], width: 8, end_width: 5) }
+  window = cut(window_plan)
+  soft_edges = fillet(edges(arm.start, arm.sides + window.walls), 1.5)
+  // An engraved ring on the ear disc, the same on both arms
+  sketch ring_plan on yz(-x_in - t + 0.8) { ring = circle(d: boss_d - 5, center: [0, pivot_z]) - circle(d: boss_d - 7.4, center: [0, pivot_z]) }
+  ring_groove = cut(ring_plan, depth: 0.8)
+  // Plain pivot: M3 x 16 machine screw, a wave washer between arm and head, and a nylon-insert lock nut inside the head
+  sketch pivot_plan on yz(-x_in - t / 2) { pivot = circle(d: 3.4, center: [0, pivot_z]) }
+  pivot_hole = cut(pivot_plan)
+  // Two M3 x 16 go down through the foot and the roof into nuts pressed into the body's bosses
+  // why: 21 mm out, so a hex key clears the upright and the screw tips miss the plugs in the Pi's top USB ports
+  sketch base_plan on xy(base_z + 8) { screws = repeat(circle(d: 3.4), at: [[-46.5, -21], [-46.5, 21]]) }
+  base_holes = cut(base_plan)
+
+  frame print_bed = place(arm.end, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

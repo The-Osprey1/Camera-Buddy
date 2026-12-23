@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="600" viewBox="0 0 1040 600">
+<rect width="1040" height="600" fill="#f6f6f1"/>
+<g font-family="Segoe UI, Arial, sans-serif" fill="#18343c">
+<text x="38" y="46" font-size="28" font-weight="700">Camera Buddy   /   Nut fit guide</text>
+<text x="1000" y="44" font-size="16" text-anchor="end">Top views   ·   Dimensions in mm</text>
+<rect x="30" y="74" width="980" height="230" rx="16" fill="white"/>
+<text x="55" y="109" font-weight="bold" font-size="20">01B   /   Find the M3 slots on your old print</text>
+<g transform="translate(63 132) scale(8)" fill="#a1d3d7" stroke="#234b55" stroke-width=".23">
+<rect width="17" height="18" rx=".45"/>
+<path fill="#66b1bc" d="M9.7 5H17V18H9.7Z"/>
+<g fill="#5ca6b1"><circle cx="4.5" cy="7" r="2.19"/><circle cx="5.75" cy="14.2" r="2.14"/></g>
+<g fill="#fff"><circle cx="4.5" cy="7" r="1.215"/><circle cx="5.75" cy="14.2" r="1.215"/></g>
+<rect x="11.4" y="9.2" width="2.8" height="5.6" fill="#fc8a42"/>
+<path d="M22 3H28L32 6V14H22Z"/>
+<rect x="25.85" y="6.2" width="2.8" height="5.6" fill="#fc8a42"/>
+</g>
+<g fill="#18343c" font-size="17">
+<text x="364" y="161" font-weight="bold">Both orange rectangles take an M3 nut edge-first.</text>
+<text x="364" y="193">Left   ·   Two posts and the pivot slot beside them</text>
+<text x="364" y="221">Right   ·   Small arm block with a slot through the top</text>
+<text x="364" y="262">Line up the nut’s threaded hole with the side bore.</text>
+</g>
+<text x="38" y="345" font-weight="bold" font-size="21">R5   /   Start with the two-mark pocket</text>
+<g fill="#a1d3d7" stroke="#234b55" stroke-width="2">
+<rect x="40" y="381" width="351" height="90" rx="10"/>
+<rect x="455" y="381" width="189" height="81" rx="9"/>
+<rect x="735" y="375" width="207" height="99" rx="10"/>
+<circle cx="599" cy="426" r="11" fill="white"/>
+<rect x="875" y="398" width="25" height="52" fill="#fc8a42"/>
+<g fill="white"><circle cx="175" cy="426" r="11"/><circle cx="256" cy="426" r="11"/><circle cx="337" cy="426" r="11"/></g></g>
+<g font-size="43" font-weight="bold" text-anchor="middle"><text x="90" y="442">M2</text><text x="505" y="439">M2</text><text x="795" y="439">M3</text></g>
+<path d="M175 385v14M249 385v14M263 385v14M323 385v14M337 385v14M351 385v14" stroke="#234b55" stroke-width="7"/>
+<path d="M599 495V460m-10 11 10-11 10 11M888 355v39m-10-11 10 11 10-11" stroke="#db5b18" fill="none" stroke-width="4"/>
+<path d="M990 425H948m11-10-11 10 11 10" stroke="#234b55" fill="none" stroke-width="3"/>
+<g font-size="17" text-anchor="middle"><text x="175" y="500">4.20</text><text x="256" y="500" font-weight="bold">4.32</text><text x="337" y="500">4.44</text>
+<text x="215" y="534" font-weight="bold">M2 hex seats underneath</text><text x="215" y="561">Flip the bar to insert the nut.</text>
+<text x="550" y="534" font-weight="bold">M2 cover slot</text><text x="550" y="561">Slide in from the front edge.</text>
+<text x="850" y="534" font-weight="bold">M3 hinge slot</text><text x="850" y="561">Nut from top, bolt from right.</text></g></g></svg>

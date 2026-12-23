@@ -1,0 +1,19 @@
+partdown 2
+part "Tilt servo MG90S" {
+  material "ABS"
+  color "#2b2d31"
+  bought
+  designation "MG90S metal gear micro servo (comes with cross horns and screws)"
+  mass 14 g
+  // Lies on its side in the head, tabs on two posts, output spline through the right wall on the tilt axis
+  let pivot_z = 114.94
+  sketch case_plan on yz(12.62) { case_outline = rect(22.8, 12.2, center: [5.3, pivot_z]) }
+  servo_case = extrude(case_plan, 24.68)
+  sketch tab_plan on yz(30.92) { tabs = rect(31.3, 12, center: [5.15, pivot_z]) }
+  tabs = extrude(tab_plan, 2.5)
+  sketch dome_plan on yz(37.3) { dome = circle(d: 11.8, center: [0, pivot_z]) }
+  dome = extrude(dome_plan, 2.5)
+  sketch spline_plan on yz(39.8) { spline_shaft = circle(d: 4.8, center: [0, pivot_z]) }
+  spline_shaft = extrude(spline_plan, 3.5)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

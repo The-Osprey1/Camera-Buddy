@@ -1,0 +1,12 @@
+partdown 2
+part "Bearing top plate" {
+  material "1018 steel"
+  color "#a9adb3"
+  bought
+  designation ""
+  mass 25 g
+  // The bearing's top plate (it comes with the bearing). Four M3 x 10 studs clamp it to the deck, so it turns with the deck
+  sketch top_plan on xy(20.74) { plate = rect(76.2, 76.2) - circle(d: 33.3) - repeat(circle(d: 4.2), at: grid(center: [0, 0], count: [2, 2], step: [65.1, 65.1])) }
+  top_plate = extrude(top_plan, 1.2)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

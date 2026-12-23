@@ -1,0 +1,12 @@
+partdown 2
+part "USB extension plug end" {
+  material "PA12"
+  color "#2b2b2b"
+  bought
+  designation ""
+  mass 3 g
+  // rough: the extension's right-angle plug in the Pi's lower USB 2 port, its cable leaving upward; it must stand no more than 15 mm out of the port
+  sketch pi_plug_plan on yz(40.6) { pi_plug = rect(15, 12, center: [-7.5, 52]) }
+  pi_plug = extrude(pi_plug_plan, 13)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

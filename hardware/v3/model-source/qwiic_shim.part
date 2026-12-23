@@ -1,0 +1,19 @@
+partdown 2
+part "Qwiic SHIM" {
+  material "PA12"
+  color "#c23b2b"
+  bought
+  designation "SparkFun Qwiic SHIM for Raspberry Pi"
+  mass 1 g
+  // Pressed down over pins 1 to 6 to the header's plastic; outline, hole rows and socket from SparkFun's model as downloaded
+  // why: drawn only where it reaches past the pin header (the real board is 10.16 x 13.98 mm and covers pins 1 to 6 too), so the header's block in the Pi model doesn't count as a clash
+  sketch board_plan on xy(53.05) { board = rect(10.16, 8.83, center: [-36.32, 28.985]) }
+  board = extrude(board_plan, 0.88)
+  // The Qwiic socket opens toward the middle of the Pi (+x)
+  sketch socket_plan on xy(53.93) { socket = rect(3.95, 6, center: [-38.085, 30.08]) }
+  socket = extrude(socket_plan, 2.46)
+  // rough: the bus cable's plug and the start of its bend
+  sketch plug_plan on xy(53.93) { plug = rect(6, 6, center: [-33.11, 30.08]) }
+  plug = extrude(plug_plan, 3.2)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

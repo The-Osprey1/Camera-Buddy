@@ -1,0 +1,33 @@
+partdown 2
+part "Light ring carrier" {
+  material "PLA"
+  color "#ece6db"
+  made by print(walls: 3, infill: 30)
+  or made by print(process: "SLS"), material "PA12"
+
+  param w: length = 84 "Head width"
+  param dp: length = 72 "Head depth"
+  let z0 = 148.94
+  let cap_points = [[28.364, -22.364], [-28.364, 22.364]]
+
+  // The centre opening lets the ring's wires and light down into the head
+  // why: the notch lets the ring's Grove socket and plug hang below the plate
+  sketch plan on xy(z0) { outline = rect(w, dp, corner: 20) - circle(d: 56) - rect(17, 12, center: [29, 0]) }
+  plate = extrude(plan, 2)
+  // The ring drops into this recess with 0.5 mm clearance and the cap clamps it
+  // why: 61 mm, because Seeed's board files give the ring as 60 mm across, not the 59 mm first measured off a photo
+  sketch recess_plan on plate.end { recess = circle(d: 61) }
+  recess = cut(recess_plan, depth: 0.8)
+  // Lip drops inside the head's rim so the plate can't slide
+  sketch lip_plan on xy(z0 - 2) { lip = rect(w - 5.2, dp - 5.2, corner: 17.4) - rect(w - 8.4, dp - 8.4, corner: 15.8) }
+  lip = extrude(lip_plan, 2)
+  // Spacers down onto the head's columns, for the two M2 x 16 cap screws
+  sketch spacer_plan on xy(z0 - 2) { spacers = repeat(circle(d: 5), at: cap_points) }
+  spacers = extrude(spacer_plan, 2)
+  sketch screw_plan on xy(z0 + 2) { screws = repeat(circle(d: 2.4), at: cap_points) }
+  screw_holes = cut(screw_plan, depth: 4)
+
+  // Prints top-down: the ledge round the recess is under 2 mm wide, so no supports
+  frame print_bed = place(plate.end, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

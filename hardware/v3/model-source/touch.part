@@ -1,0 +1,17 @@
+partdown 2
+part "Touch sensor" {
+  material "PA12"
+  color "#1f5fbf"
+  bought
+  designation "Seeed Grove touch sensor (TTP223-B), 20 x 20 mm"
+  mass 2 g
+  // On 1 mm foam tape under the cap's top, below the round dish, inside the light ring's hole
+  sketch plan on xy(151.74) { board = rect(20, 20, corner: 1) }
+  board = extrude(plan, 1.6)
+  // rough: Grove socket underneath, with the cable's plug in it
+  sketch socket_plan on xy(145.74) { socket = rect(6, 10, center: [5, 0]) }
+  socket = extrude(socket_plan, 6)
+  sketch plug_plan on xy(146.24) { plug = rect(8.5, 8, center: [12.25, 0]) }
+  plug = extrude(plug_plan, 5)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

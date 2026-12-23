@@ -1,0 +1,18 @@
+partdown 2
+part "Camera keeper" {
+  material "PLA"
+  color "#1d1f22"
+  made by print(walls: 3, infill: 100)
+  or made by print(process: "SLS"), material "PA12"
+  // A flat strip that slides down the visor's rail grooves behind the camera board and holds the lens barrel in the plate's window
+  sketch strip_plan on xz(24.99) { strip = rect(29.8, 18, center: [0, 136]) }
+  strip = extrude(strip_plan, 1.4)
+  // why: the pad reaches forward between the ribs to touch the board, and stops above the ribbon socket
+  sketch pad_plan on xz(26.39) { pad = rect(20, 15, center: [0, 135]) }
+  pad = extrude(pad_plan, 0.46)
+  // A tab to pull it out with pliers
+  sketch tab_plan on xz(24.99) { tab = rect(8, 4, center: [0, 146.5]) }
+  tab = extrude(tab_plan, 1.4)
+  frame print_bed = place(strip.start, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}
