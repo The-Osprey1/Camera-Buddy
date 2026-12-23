@@ -2,8 +2,10 @@ import logging
 import os
 import shutil
 import subprocess
+import re
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -232,7 +234,8 @@ def test_talking_to_the_pi(monkeypatch, caplog):
     port = FakePort(lines, each_line=lambda: pc.later(5), done=stop.set)
     helper.port = port
     helper.talk(port, FakeTimeout)
-    assert port.written == [b"UNLOCKED\n", b"INPUT 0\n"]
+    told = time.strftime("%Y%m%d %H%M%S", time.localtime(pc.now - 15)).encode()
+    assert port.written == [b"TIME " + told + b"\n", b"UNLOCKED\n", b"INPUT 0\n"]
     assert caplog.messages == [
         "Practice mode: would have locked now (keyboard and mouse last used 15 s ago; "
         "camera in the last minute: sitting 10 s, no report 5 s)"
@@ -515,7 +518,8 @@ def test_hand_at_ear_presses_play_pause(monkeypatch, caplog):
     helper.on_message("MEDIA PLAY_PAUSE")
     helper.on_message("GESTURE WAVE")
     assert pressed == [1]
-    assert caplog.messages == ["Hand at your ear: pressed Play/Pause", "You waved, and Buddy waved back"]
+    assert caplog.messages == ["Gesture: pressed Play/Pause", "You waved, and Buddy waved back"]
+    assert desk_helper.SOUNDS["play_pause"][0] == "Gesture: Play/Pause"
     pc.locked = True
     helper.check_pc()
     helper.on_message("MEDIA PLAY_PAUSE")
@@ -571,3 +575,496 @@ def test_read_history_tolerates_invalid_utf8(tmp_path):
     history.write_bytes(b'\xff\xfe{"at": 1, "kind": "bad"}\n{"at": 2, "kind": "held"}\n')
     entries = desk_helper.read_history(history)
     assert entries == [{"at": 2, "kind": "held"}]
+
+
+def test_read_history_skips_bool_and_nonfinite_timestamps(tmp_path):
+    history = tmp_path / "history.jsonl"
+    history.write_text(
+        '{"at": true, "kind": "lock"}\n'
+        '{"at": 1e309, "kind": "lock"}\n'
+        '{"at": 100.0, "kind": "held"}\n',
+        encoding="utf-8",
+    )
+    assert desk_helper.read_history(history) == [{"at": 100.0, "kind": "held"}]
+
+
+def test_scorecard_sorts_days_ignores_bad_numbers_and_rejects_zero_days():
+    import time
+
+    base = 1_700_000_000.0
+    entries = [
+        {"at": base + 86400, "kind": "lock", "wrong": False, "input_age": True},
+        {"at": base, "kind": "lock", "wrong": False, "input_age": 10.0},
+        {"at": base + 86400, "kind": "spell", "locked": False, "nobody": True},
+    ]
+    text = desk_helper.scorecard(entries, base + 2 * 86400, days=7)
+    day1 = time.strftime("%a %b %d", time.localtime(base))
+    day2 = time.strftime("%a %b %d", time.localtime(base + 86400))
+    assert text.index(day1) < text.index(day2)
+    assert "10.0 s on average" in text
+    assert "Missed breaks  0 of 2" in text
+    with pytest.raises(ValueError):
+        desk_helper.scorecard(entries, base, days=0)
+def test_the_pi_is_told_the_date_and_its_day_totals_are_kept(tmp_path, monkeypatch):
+    pc = FakePC(monkeypatch)
+    helper = desk_helper.Helper(None, clock=lambda: pc.now, habits=tmp_path / "habits.json")
+    port = FakePort([], each_line=lambda: None, done=lambda: None)
+    helper.port = port
+    helper.send_time()
+    assert re.fullmatch(rb"TIME \d{8} \d{6}\n", port.written[0])
+    assert len(port.written[0]) <= desk_helper.MAX_LINE + 1
+
+    assert desk_helper.parse_from_pi(b"DAY 20261221 192 4 82 52\n") == "DAY 20261221 192 4 82 52"
+    assert desk_helper.parse_from_pi(b"DAY 20261221 192 4 - 52\n") == "DAY 20261221 192 4 - 52"
+    assert desk_helper.parse_from_pi(b"DAY 2026122 192 4 82 52\n") is None
+    assert desk_helper.parse_from_pi(b"DAY 20261221 192 4 82 52; del\n") is None
+    helper.on_message("DAY 20261220 300 6 - 70")
+    helper.on_message("DAY 20261221 150 3 75 40")
+    helper.on_message("DAY 20261221 192 4 82 52")  # later the same day: replaces it
+    days = desk_helper.read_habits(tmp_path / "habits.json")
+    assert days == {
+        "2026-12-20": {"desk_minutes": 300, "breaks": 6, "upright": None, "longest_minutes": 70},
+        "2026-12-21": {"desk_minutes": 192, "breaks": 4, "upright": 82, "longest_minutes": 52},
+    }
+    text = desk_helper.habits_report(days, "2026-12-21", 7)
+    assert "Sun Dec 20" in text and "5h 00m" in text and "3h 12m" in text and "82%" in text
+    assert "Average 4h 06m at the desk a day, with 5.0 breaks." in text
+    assert "Nothing yet" in desk_helper.habits_report({}, "2026-12-21")
+
+
+def test_break_and_posture_nudges_are_logged_with_a_chirp(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="desk_helper")
+    played = []
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False: played.append(name))
+    monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: 1.0)
+    helper = desk_helper.Helper(None)
+    for message in (b"BREAK_DUE\n", b"SIT_UP\n"):
+        helper.on_message(desk_helper.parse_from_pi(message))
+    assert played == ["break_due", "sit_up"]
+    assert "time to stretch your legs" in caplog.messages[0]
+    assert set(played) <= set(desk_helper.SOUNDS)
+
+
+def test_nudges_show_a_note_only_while_unlocked(monkeypatch):
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False: None)
+    monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: 1.0)
+    notes = []
+    helper = desk_helper.Helper(None, note=lambda title, text: notes.append(title))
+    helper.locked = False
+    helper.on_message("BREAK_DUE")
+    helper.locked = True
+    helper.on_message("SIT_UP")
+    assert notes == ["Time for a break?"]
+
+
+def test_daily_summary_note_once_a_day_after_the_set_time(tmp_path, monkeypatch):
+    notes = []
+    path = tmp_path / "habits.json"
+    when = time.mktime((2026, 12, 21, 17, 0, 0, 0, 0, -1))
+    helper = desk_helper.Helper(None, clock=lambda: when, habits=path, note=lambda t, x: notes.append((t, x)))
+    helper.locked = False
+    helper.on_message("DAY 20261221 192 4 82 52")
+    helper.daily_summary(when)  # before 5:30 PM
+    assert notes == []
+    later = time.mktime((2026, 12, 21, 17, 31, 0, 0, 0, -1))
+    helper.daily_summary(later)
+    helper.daily_summary(later + 60)
+    assert len(notes) == 1
+    title, text = notes[0]
+    assert title == "Your day at the desk"
+    assert text == "At your desk 3h 12m, with 4 breaks.\nLongest stretch without a break: 52m.\nSitting upright 82% of the time."
+    # A short day gets no note.
+    helper2 = desk_helper.Helper(None, habits=path, note=lambda t, x: notes.append((t, x)))
+    helper2.locked = False
+    helper2.on_message("DAY 20261222 10 0 - 10")
+    helper2.daily_summary(time.mktime((2026, 12, 22, 18, 0, 0, 0, 0, -1)))
+    assert len(notes) == 1
+
+
+def test_daily_summary_persists_across_restarts_and_survives_record_day(tmp_path):
+    import json
+
+    path = tmp_path / "habits.json"
+    day1 = time.mktime((2026, 12, 21, 17, 45, 0, 0, 0, -1))
+    day2 = time.mktime((2026, 12, 22, 17, 45, 0, 0, 0, -1))
+    notes = []
+
+    h1 = desk_helper.Helper(None, clock=lambda: day1, habits=path, note=lambda t, x: notes.append((t, x)))
+    h1.locked = False
+    h1.on_message("DAY 20261221 120 2 80 45")
+    h1.daily_summary(day1)
+    assert len(notes) == 1
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["_summary_shown"] == "2026-12-21"
+    assert "_summary_shown" not in desk_helper.read_habits(path)
+    report = desk_helper.habits_report(desk_helper.read_habits(path), "2026-12-21", 7)
+    assert "2h 00m" in report
+
+    # Updating today's totals must preserve _summary_shown.
+    h1.on_message("DAY 20261221 180 3 85 50")
+    assert json.loads(path.read_text(encoding="utf-8"))["_summary_shown"] == "2026-12-21"
+
+    # Restarted helper on the same day must not show the summary again.
+    h2 = desk_helper.Helper(None, clock=lambda: day1 + 120, habits=path, note=lambda t, x: notes.append((t, x)))
+    h2.locked = False
+    assert h2.summary_shown_for == "2026-12-21"
+    h2.daily_summary(day1 + 120)
+    assert len(notes) == 1
+
+    # Next day after 5:30 PM shows again and updates _summary_shown.
+    h2.on_message("DAY 20261222 90 2 75 40")
+    h2.daily_summary(day2)
+    assert len(notes) == 2
+    assert json.loads(path.read_text(encoding="utf-8"))["_summary_shown"] == "2026-12-22"
+
+    # Malformed _summary_shown is ignored safely.
+    bad = tmp_path / "bad_habits.json"
+    bad.write_text('{"_summary_shown": "not-a-date"}', encoding="utf-8")
+    assert desk_helper.read_summary_shown(bad) == ""
+
+
+def test_monotonic_clock_isolates_durations_from_wall_clock_jumps(monkeypatch, tmp_path):
+    pc = FakePC(monkeypatch)
+    wall = {"now": 1_700_000_000.0}
+    mono = {"now": 500.0}
+    history = tmp_path / "history.jsonl"
+    monkeypatch.setattr(desk_helper, "seconds_since_input", lambda: pc.idle)
+    asked = []
+
+    def ask():
+        asked.append(1)
+        return None
+
+    helper = desk_helper.Helper(
+        None, stop=threading.Event(), clock=lambda: wall["now"], mono_clock=lambda: mono["now"],
+        dimmer=FakeDimmer(), history=history, ask_pin=ask,
+    )
+    helper.check_pc()
+
+    # Dimming stays up when wall clock jumps forward by an hour, ends when monotonic exceeds DIM_MAX.
+    pc.idle = 10.0
+    helper.on_message("DIM")
+    assert helper.dimmer.showing
+    wall["now"] += 3600.0
+    mono["now"] += 5.0
+    pc.idle = 15.0
+    helper.check_pc()
+    assert helper.dimmer.showing
+    mono["now"] += desk_helper.DIM_MAX
+    pc.idle += desk_helper.DIM_MAX
+    helper.check_pc()
+    assert not helper.dimmer.showing
+
+    # Grading uses monotonic elapsed time while recording wall-clock timestamps and no mono_at leak.
+    lock_wall = wall["now"]
+    pc.idle = 20.0
+    helper.on_message("WOULD_LOCK")
+    wall["now"] += 3600.0  # wall jump must not finish grading early
+    mono["now"] += 1.0
+    pc.idle = 21.0
+    helper.check_pc()
+    assert helper.grading is not None
+    mono["now"] += desk_helper.WRONG_AFTER + 1.0
+    pc.idle += desk_helper.WRONG_AFTER + 1.0
+    helper.check_pc()
+    assert helper.grading is None
+    (entry,) = desk_helper.read_history(history)
+    assert entry["when"] == lock_wall
+    assert entry["at"] == round(wall["now"], 1)
+    assert "mono_at" not in entry
+    assert entry["wrong"] is False
+
+    # PIN snooze ignores backward wall-clock jumps.
+    helper.offer_pin_box()
+    for t in threading.enumerate():
+        if t.name == "pin-box":
+            t.join(5)
+    assert asked == [1]
+    wall["now"] += 100_000.0  # huge forward wall jump must not expire monotonic snooze
+    helper.offer_pin_box()
+    assert asked == [1]
+    mono["now"] += desk_helper.PIN_SNOOZE + 1.0
+    helper.offer_pin_box()
+    for t in threading.enumerate():
+        if t.name == "pin-box":
+            t.join(5)
+    assert asked == [1, 1]
+
+
+def test_default_mono_clock_uses_time_monotonic_for_real_clock():
+    real_helper = desk_helper.Helper(None)
+    assert real_helper.mono_clock is time.monotonic
+    custom_clock = lambda: 123.0
+    test_helper = desk_helper.Helper(None, clock=custom_clock)
+    assert test_helper.mono_clock is custom_clock
+
+
+class _FakeWidget:
+    def __init__(self, master=None, **kwargs):
+        self.master = master
+        self.kwargs = kwargs
+        self.children = []
+        self.bindings = {}
+        self.protocols = {}
+        self.destroyed = False
+        self.withdrawn = False
+        self.shown = False
+        self.grabbed = False
+        self.released = False
+        self.attrs = {}
+        self.after_calls = []
+        self.cancelled = []
+        self.text = kwargs.get("text", "")
+        self.value = ""
+        self._after_seq = 0
+        if master is not None and hasattr(master, "children"):
+            master.children.append(self)
+
+    def withdraw(self):
+        self.withdrawn = True
+        self.shown = False
+
+    def deiconify(self):
+        self.withdrawn = False
+        self.shown = True
+
+    def overrideredirect(self, _flag):
+        pass
+
+    def attributes(self, name, value=None):
+        self.attrs[name] = value
+
+    def configure(self, **kwargs):
+        self.kwargs.update(kwargs)
+
+    def config(self, **kwargs):
+        if "text" in kwargs:
+            self.text = kwargs["text"]
+        self.kwargs.update(kwargs)
+
+    def title(self, _text):
+        pass
+
+    def resizable(self, _w, _h):
+        pass
+
+    def geometry(self, spec):
+        self.geo = spec
+
+    def place(self, **_kwargs):
+        pass
+
+    def pack(self, **_kwargs):
+        pass
+
+    def winfo_children(self):
+        return list(self.children)
+
+    def winfo_id(self):
+        return id(self)
+
+    def winfo_reqwidth(self):
+        return 300
+
+    def winfo_reqheight(self):
+        return 80
+
+    def winfo_screenwidth(self):
+        return 1920
+
+    def winfo_screenheight(self):
+        return 1080
+
+    def winfo_exists(self):
+        return not self.destroyed
+
+    def update_idletasks(self):
+        pass
+
+    def update(self):
+        pass
+
+    def lift(self):
+        pass
+
+    def grab_set(self):
+        self.grabbed = True
+
+    def grab_release(self):
+        self.released = True
+
+    def focus_force(self):
+        pass
+
+    def get(self):
+        return self.value
+
+    def bind(self, event, fn):
+        self.bindings[event] = fn
+
+    def protocol(self, name, fn):
+        self.protocols[name] = fn
+
+    def after(self, ms, fn):
+        self._after_seq += 1
+        token = f"after-{self._after_seq}"
+        self.after_calls.append((token, ms, fn))
+        return token
+
+    def after_cancel(self, token):
+        self.cancelled.append(token)
+
+    def destroy(self):
+        self.destroyed = True
+
+    def quit(self):
+        self.quit_called = True
+
+    def mainloop(self):
+        # Run queued after callbacks until quit is called.
+        while not getattr(self, "quit_called", False):
+            pending = self.after_calls[:]
+            self.after_calls.clear()
+            if not pending:
+                break
+            for _token, _ms, fn in pending:
+                fn()
+
+
+class _FakeTk:
+    def __init__(self, fail_tk=False):
+        self.fail_tk = fail_tk
+        self.roots = []
+        self.toplevels = []
+        self.entries = []
+        self.buttons = []
+        self.labels = []
+
+    def Tk(self):
+        if self.fail_tk:
+            raise RuntimeError("no display")
+        r = _FakeWidget()
+        self.roots.append(r)
+        return r
+
+    def Toplevel(self, master=None):
+        w = _FakeWidget(master)
+        self.toplevels.append(w)
+        return w
+
+    def Frame(self, master=None, **kwargs):
+        return _FakeWidget(master, **kwargs)
+
+    def Label(self, master=None, **kwargs):
+        w = _FakeWidget(master, **kwargs)
+        self.labels.append(w)
+        return w
+
+    def Entry(self, master=None, **kwargs):
+        w = _FakeWidget(master, **kwargs)
+        self.entries.append(w)
+        return w
+
+    def Button(self, master=None, **kwargs):
+        w = _FakeWidget(master, **kwargs)
+        self.buttons.append(w)
+        return w
+
+
+class _FakeUser32:
+    def __init__(self):
+        self.shows = []
+        self.styles = {}
+
+    def GetSystemMetrics(self, idx):
+        return {76: 0, 77: 0, 78: 1920, 79: 1080}[idx]
+
+    def GetParent(self, hwnd):
+        return hwnd
+
+    def GetWindowLongW(self, hwnd, _idx):
+        return self.styles.get(hwnd, 0)
+
+    def SetWindowLongW(self, hwnd, _idx, value):
+        self.styles[hwnd] = value
+
+    def ShowWindow(self, hwnd, cmd):
+        self.shows.append((hwnd, cmd))
+
+
+def test_ui_host_dispatch_dimmer_notes_and_pin_without_live_tk():
+    fake_tk = _FakeTk()
+    fake_u32 = _FakeUser32()
+    host = desk_helper._UiHost(tk_module=fake_tk, user32_api=fake_u32)
+    host._tk = fake_tk
+    host._root = fake_tk.Tk()
+    host._root.withdraw()
+    assert host._root.withdrawn
+
+    # Dimmer reuses a single Toplevel window and toggles SW_SHOWNOACTIVATE / SW_HIDE.
+    errors = []
+    host._dispatch("dimmer", (True, 0.6, lambda: errors.append(1)))
+    assert len(fake_tk.toplevels) == 1
+    assert host._dimmer_shown is True
+    assert fake_u32.shows[-1][1] == 4  # SW_SHOWNOACTIVATE
+    host._dispatch("dimmer", (False, 0.6, lambda: errors.append(1)))
+    assert host._dimmer_shown is False
+    assert fake_u32.shows[-1][1] == 0  # SW_HIDE
+    host._dispatch("dimmer", (True, 0.6, lambda: errors.append(1)))
+    assert len(fake_tk.toplevels) == 1 and host._dimmer_shown is True
+    assert errors == []
+
+    # A new toast note closes the previous note and cancels its after timer.
+    host._dispatch("note", ("First", "One", 10.0))
+    first_note = host._note_win
+    first_after = host._note_after
+    host._dispatch("note", ("Second", "Two", 10.0))
+    assert first_note.destroyed is True
+    assert first_after in host._root.cancelled
+    assert host._note_win is not first_note and not host._note_win.destroyed
+
+    # PIN box rejects invalid input, then resolves Event synchronously with a valid PIN.
+    done = threading.Event()
+    result = {"pin": None}
+    host._dispatch("pin", (done, result))
+    pin_win = fake_tk.toplevels[-1]
+    entry = fake_tk.entries[-1]
+    entry.value = "12"
+    pin_win.bindings["<Return>"](None)
+    assert not done.is_set()
+    entry.value = "8642"
+    pin_win.bindings["<Return>"](None)
+    assert done.is_set() and result["pin"] == "8642"
+    assert pin_win.destroyed and pin_win.released
+
+    # Closing via WM_DELETE_WINDOW resolves Event with None.
+    done2 = threading.Event()
+    result2 = {"pin": "stale"}
+    host._dispatch("pin", (done2, result2))
+    pin_win2 = fake_tk.toplevels[-1]
+    pin_win2.protocols["WM_DELETE_WINDOW"]()
+    assert done2.is_set() and result2["pin"] is None
+
+
+def test_ui_host_runs_on_single_daemon_thread_and_handles_init_failure():
+    # Normal FIFO run + clean quit.
+    fake_tk = _FakeTk()
+    host = desk_helper._UiHost(tk_module=fake_tk, user32_api=_FakeUser32())
+    assert host.show_note("Hi", "There", 5.0) is True
+    thread = host._thread
+    assert thread is not None and thread.daemon is True
+    assert host.post("quit") is True
+    thread.join(5)
+    assert not thread.is_alive()
+    assert len(fake_tk.roots) == 1 and fake_tk.roots[0].withdrawn
+    assert len(fake_tk.toplevels) == 1
+
+    # Init failure marks host broken, unblocks ask_pin() with None, and notifies dimmer error hook.
+    broken_host = desk_helper._UiHost(tk_module=_FakeTk(fail_tk=True), user32_api=_FakeUser32())
+    dimmer_errors = []
+    assert broken_host.set_dimmer(True, 0.6, lambda: dimmer_errors.append(1)) is True
+    assert broken_host.ask_pin() is None
+    assert broken_host.broken is True
+    assert dimmer_errors == [1]
+    assert broken_host.show_note("Nope", "Broken") is False

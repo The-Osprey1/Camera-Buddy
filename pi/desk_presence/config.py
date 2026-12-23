@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -17,6 +18,10 @@ class PresenceSettings:
     away_seconds: float = 5.0
     # A body must be seen this long before it counts as "back" (ignores one-frame flickers).
     return_confirm_seconds: float = 0.5
+    # The camera often loses you for a frame or two while you sit there. Buddy's face, desk
+    # time and face unlock ignore gaps shorter than this. The lock countdown doesn't use it,
+    # so it never delays a lock. 0 turns it off.
+    flicker_seconds: float = 1.0
     # Shoulders this far above your usual seated height (as a share of picture height) means "stood up".
     stand_rise: float = 0.15
     # Below this brightness the Pi does nothing at all, because it can't judge. 0 turns the check off.
@@ -65,6 +70,31 @@ class UnlockSettings:
     # looks fake on fake_frames checks turns auto-unlock off until you unlock by hand.
     real_face_threshold: float = 0.0
     fake_frames: int = 3
+    # Face model: "auto" uses the optional stronger model (w600k_mbf.onnx, downloaded by
+    # setup/get-face-models.sh) when installed and matching your enrolled face, otherwise SFace.
+    # Set "sface" or "w600k_mbf" to pick one explicitly.
+    face_model: str = "auto"
+    # Compare against the best match_top_k enrolled looks (1 = single closest look; 3 blends
+    # the closest look with the top 3 so different lighting or angles still match cleanly).
+    match_top_k: int = 3
+    # Maximum number of diverse enrolled looks kept in face.npz (numbers only).
+    max_enrolled_looks: int = 200
+    # Ignore faces turned away from the screen so glancing sideways doesn't cause false
+    # rejections or pollute enrollment.
+    facing_check: bool = True
+    # How far sideways your head may turn (0 to 1, nose shift relative to eye spacing).
+    max_yaw_ratio: float = 0.35
+    # How far your head may tilt sideways, in degrees (0 to 90).
+    max_roll_degrees: float = 25.0
+    # Vertical head angle range (0 to 1; ~0.5 is straight ahead, lower = looking up,
+    # higher = looking down).
+    min_pitch_ratio: float = 0.22
+    max_pitch_ratio: float = 0.78
+    # Stronger offline fake-face check: test both a tight face crop and a wider context
+    # crop, and include the optional multi-scale SilentFAS models when installed.
+    anti_spoof_multicrop: bool = True
+    # Minimum face sharpness while enrolling (skips motion-blurred frames; 0 turns it off).
+    min_enroll_sharpness: float = 15.0
 
 
 @dataclass
@@ -81,6 +111,11 @@ class DisplaySettings:
     style: str = "eyes"
     # If the eyes look away from you rather than at you, set this to true.
     eyes_mirror: bool = False
+    # Pictures a second for the eyes (5 to 60). Needs the I2C bus at 400 kHz, which
+    # setup turns on; at the Pi's default 100 kHz the screen manages about 10.
+    fps: int = 30
+    # A small mouth under the eyes that changes with the mood.
+    mouth: bool = True
 
 
 @dataclass
@@ -108,6 +143,26 @@ class GestureSettings:
     hand_model: str = "/opt/desk-presence/models/gesture_recognizer.task"
     # Pictures a second for hand tracking (more is smoother, and uses more processor).
     hand_fps: float = 10.0
+    # Longest side in pixels sent to MediaPipe (smaller is faster on a Pi 4).
+    hand_input_size: int = 256
+    # Only run hand tracking at full speed when body pose shows a raised wrist (or
+    # shortly after a hand was seen), cutting idle processor load on the Pi 4.
+    hand_pose_gate: bool = True
+    # When body pose can't see your wrists (common on Camera Buddy, which looks up):
+    # "probe" checks slowly at hand_idle_fps and speeds up as soon as a hand appears;
+    # "allow" runs at full hand_fps; "skip" waits for a raised wrist.
+    hand_missing_wrist_mode: str = "probe"
+    # Pictures a second used to check for raised hands while wrists aren't in pose.
+    hand_idle_fps: float = 2.0
+    # Keep running at full hand_fps for this long after a hand was last seen.
+    hand_gate_grace_seconds: float = 2.0
+    # Crop around the last hand box between frames for faster inference, then check
+    # the full picture again every hand_roi_refresh_frames (or straight away on a miss).
+    hand_roi_enabled: bool = True
+    hand_roi_padding: float = 0.5
+    hand_roi_refresh_frames: int = 10
+    # Number of recent frames used to smooth hand signs and finger counts (1 = off).
+    hand_smooth_window: int = 5
     # A hand sign counts once the recognizer is at least this sure of it (0 to 1).
     min_sign_score: float = 0.6
     # An open palm held still this long pauses or resumes (longer than hold_seconds,
@@ -115,12 +170,114 @@ class GestureSettings:
     palm_hold_seconds: float = 1.5
     # Turn single gestures off.
     lock: bool = True
-    phone: bool = True
+    # A hand at your ear. Off: resting your head on a hand looks the same to the camera, and
+    # it went off about every 5 minutes in real use. A peace sign does the same job.
+    phone: bool = False
     hands_up: bool = True
     thumbs_up: bool = True
     palm: bool = True
     point: bool = True
     victory: bool = True
+
+
+@dataclass
+class ExpressionSettings:
+    # Your face, read when you look straight at Buddy (see expressions.py): Buddy smiles
+    # back while you look at it, winks when you wink, grins when you smile. Uses the
+    # hand tracking Python folder (setup/get-hands.sh) and a small face model; the
+    # pictures stay in memory.
+    enabled: bool = True
+    # Pictures a second of your head (more reacts faster, and uses more processor).
+    fps: float = 6.0
+    # Longest side in pixels of the head picture handed to the face model.
+    input_size: int = 192
+    model: str = "/opt/desk-presence/models/face_landmarker.task"
+    # How straight you must face Buddy: head turn (0 is straight on, 0.5 side on), and
+    # the head's up and down range (about 0.5 is level).
+    max_turn: float = 0.14
+    min_nod: float = 0.35
+    max_nod: float = 0.68
+    # Look this long before Buddy smiles at you.
+    look_seconds: float = 0.5
+    # Hold a wink this long (a blink is quicker, and shuts both eyes).
+    wink_seconds: float = 0.2
+    # Smile this long for Buddy to grin back.
+    smile_seconds: float = 0.6
+    # Nothing else fires for this long after a wink or smile.
+    cooldown_seconds: float = 2.5
+    # Turn single reactions off.
+    wink: bool = True
+    smile: bool = True
+    look_back: bool = True
+
+
+@dataclass
+class HabitSettings:
+    # Keep a history of desk time, breaks and posture (numbers only, see habits.py),
+    # and show daily summaries.
+    enabled: bool = True
+    folder: str = "~/desk-presence/habits"
+    # Days of history to keep (one small file a day). 0 keeps them all.
+    keep_days: int = 90
+    # The habit day starts at this hour, so a late night counts with the evening before.
+    day_starts_hour: int = 4
+    # Away at least this long counts as a break; a quicker trip doesn't end your stretch.
+    break_minutes: float = 3.0
+    # At the desk this long without a break: Buddy says it's time for one. 0 turns it off.
+    remind_after_minutes: float = 50.0
+    # Then again this often, while you stay.
+    remind_again_minutes: float = 15.0
+    # Judge posture while you sit (upright, slouched or leaning).
+    posture: bool = True
+    # Slouched: your head sits this share lower above your shoulders than your upright.
+    slouch_drop: float = 0.2
+    # Leaning: your shoulders tilt this many degrees or more.
+    lean_degrees: float = 12.0
+    # Slouched or leaning this long: Buddy nudges you to sit up. 0 turns nudges off.
+    posture_nudge_seconds: float = 120.0
+    posture_nudge_again_minutes: float = 10.0
+    # How long a daily summary stays on the screen.
+    summary_seconds: float = 8.0
+
+
+@dataclass
+class ObjectSettings:
+    # Desk object detection on the Pi's own processor (see objects.py): spots a phone,
+    # cup, bottle or book on your desk. Needs setup/get-objects.sh; without it, turns
+    # off cleanly without stopping presence, gestures or face unlock.
+    enabled: bool = True
+    # Practice mode for object actions: logs would_block_unlock_phone and
+    # would_remind_drink without blocking face unlock or triggering live actions.
+    practice_mode: bool = True
+    model: str = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
+    # Pictures a second for object detection (keep low, e.g. 1-2, so Pi 4 stays light).
+    fps: float = 1.5
+    # While it isn't checking your face it only looks in a short burst this often, for the
+    # drink reminder. 0 keeps it looking all the time (about half a processor core more).
+    idle_seconds: float = 30.0
+    # OpenCV DNN CPU threads inside the object worker subprocess (1 to 8).
+    threads: int = 2
+    # Minimum confidence (0 to 1) per desk object class.
+    phone_threshold: float = 0.45
+    cup_threshold: float = 0.40
+    bottle_threshold: float = 0.40
+    book_threshold: float = 0.40
+    # Overlap threshold (0 to 1) for merging duplicate detections (NMS).
+    nms_threshold: float = 0.55
+    # Multi-frame confirmation: consecutive detections needed before an object counts.
+    confirm_frames: int = 2
+    # Keep a confirmed object active for this long after a brief drop-out.
+    hold_seconds: float = 2.0
+    # Phone in view during face unlock: logs would_block_unlock_phone in practice mode,
+    # and blocks unlock only when both practice_mode and objects.practice_mode are false.
+    block_unlock_on_phone: bool = True
+    # Minimum seconds between repeated phone-block log entries.
+    phone_log_cooldown_seconds: float = 15.0
+    # Seated minutes without seeing a cup or bottle before logging a drink reminder.
+    # 0 turns the drink reminder off.
+    drink_reminder_minutes: float = 60.0
+    # Minimum minutes between repeated drink reminders.
+    drink_cooldown_minutes: float = 30.0
 
 
 @dataclass
@@ -143,6 +300,9 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    expressions: ExpressionSettings = field(default_factory=ExpressionSettings)
+    habits: HabitSettings = field(default_factory=HabitSettings)
+    objects: ObjectSettings = field(default_factory=ObjectSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -160,6 +320,8 @@ def _apply(target, values: dict, where: str) -> None:
                 raise ValueError(
                     f"Setting '{where}{key}' should be {type(current).__name__}, got {value!r}"
                 )
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"Setting '{where}{key}' must be a finite number, got {value!r}")
             setattr(target, key, value)
 
 
@@ -182,6 +344,156 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("display.style must be 'eyes' or 'status'")
     if settings.gestures.hand_fps <= 0:
         raise ValueError("gestures.hand_fps must be more than 0")
+    if not (64 <= settings.gestures.hand_input_size <= 1920):
+        raise ValueError("gestures.hand_input_size must be between 64 and 1920")
+    if settings.gestures.hand_missing_wrist_mode not in ("probe", "allow", "skip"):
+        raise ValueError("gestures.hand_missing_wrist_mode must be 'probe', 'allow' or 'skip'")
+    if settings.gestures.hand_idle_fps <= 0:
+        raise ValueError("gestures.hand_idle_fps must be more than 0")
+    if settings.gestures.hand_gate_grace_seconds < 0:
+        raise ValueError("gestures.hand_gate_grace_seconds must be nonnegative")
+    if not (0.0 <= settings.gestures.hand_roi_padding <= 3.0):
+        raise ValueError("gestures.hand_roi_padding must be between 0 and 3")
+    if settings.gestures.hand_roi_refresh_frames < 1:
+        raise ValueError("gestures.hand_roi_refresh_frames must be at least 1")
+    if not (1 <= settings.gestures.hand_smooth_window <= 30):
+        raise ValueError("gestures.hand_smooth_window must be between 1 and 30")
+    e = settings.expressions
+    if not 0 < e.fps <= 30:
+        raise ValueError("expressions.fps must be more than 0 and at most 30")
+    if not 64 <= e.input_size <= 640:
+        raise ValueError("expressions.input_size must be between 64 and 640")
+    if not (0 < e.max_turn <= 0.5 and 0 <= e.min_nod < e.max_nod <= 1):
+        raise ValueError("expressions.max_turn must be 0 to 0.5, and min_nod below max_nod (0 to 1)")
+    if min(e.look_seconds, e.wink_seconds, e.smile_seconds, e.cooldown_seconds) < 0:
+        raise ValueError("expressions times must be 0 or more")
+    h = settings.habits
+    if not 0 <= h.day_starts_hour <= 23:
+        raise ValueError("habits.day_starts_hour must be 0 to 23")
+    if h.keep_days < 0:
+        raise ValueError("habits.keep_days must be 0 or more")
+    if h.break_minutes <= 0 or h.remind_after_minutes < 0 or h.remind_again_minutes <= 0:
+        raise ValueError("habits.break_minutes and remind_again_minutes must be more than 0")
+    if not 0 < h.slouch_drop < 1:
+        raise ValueError("habits.slouch_drop must be between 0 and 1")
+    if not 0 < h.lean_degrees < 90:
+        raise ValueError("habits.lean_degrees must be between 0 and 90")
+    if h.posture_nudge_seconds < 0 or h.posture_nudge_again_minutes <= 0 or h.summary_seconds <= 0:
+        raise ValueError("habits.posture_nudge_seconds must be 0 or more, and the other times more than 0")
+    if not 5 <= settings.display.fps <= 60:
+        raise ValueError("display.fps must be between 5 and 60")
+    if not 0 <= settings.presence.flicker_seconds <= 5:
+        raise ValueError("presence.flicker_seconds must be between 0 and 5")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    _check_ranges(settings)
     return settings
+
+
+def _check_ranges(settings: Settings) -> None:
+    p, s, u, g = settings.presence, settings.second_person, settings.unlock, settings.gestures
+    if settings.pause_seconds < 0:
+        raise ValueError("pause_seconds must be nonnegative")
+    if settings.pause_button_pin < 0:
+        raise ValueError("pause_button_pin must be nonnegative")
+    if not 0.0 <= p.min_keypoint_score <= 1.0:
+        raise ValueError("presence.min_keypoint_score must be between 0 and 1")
+    if not 1 <= p.min_upper_body_points <= 7:
+        raise ValueError("presence.min_upper_body_points must be between 1 and 7")
+    if p.away_seconds <= 0:
+        raise ValueError("presence.away_seconds must be more than 0")
+    if p.return_confirm_seconds < 0:
+        raise ValueError("presence.return_confirm_seconds must be nonnegative")
+    if not 0.0 < p.stand_rise < 1.0:
+        raise ValueError("presence.stand_rise must be between 0 and 1")
+    if p.min_lux < 0:
+        raise ValueError("presence.min_lux must be nonnegative")
+    if p.typing_grace_seconds < 0:
+        raise ValueError("presence.typing_grace_seconds must be nonnegative")
+    if p.dim_seconds < 0:
+        raise ValueError("presence.dim_seconds must be nonnegative")
+    if p.dim_seconds >= p.away_seconds:
+        raise ValueError("presence.dim_seconds must be less than presence.away_seconds")
+    if p.min_seconds_between_locks < 0:
+        raise ValueError("presence.min_seconds_between_locks must be nonnegative")
+    if not 0.0 < s.min_size_ratio <= 1.0:
+        raise ValueError("second_person.min_size_ratio must be greater than 0 and at most 1")
+    if s.seconds < 0:
+        raise ValueError("second_person.seconds must be nonnegative")
+    if s.cooldown_seconds < 0:
+        raise ValueError("second_person.cooldown_seconds must be nonnegative")
+    if not 0.0 < u.match_threshold <= 1.0:
+        raise ValueError("unlock.match_threshold must be greater than 0 and at most 1")
+    if u.match_frames < 1:
+        raise ValueError("unlock.match_frames must be at least 1")
+    if u.match_seconds < 0:
+        raise ValueError("unlock.match_seconds must be nonnegative")
+    if u.give_up_seconds <= 0:
+        raise ValueError("unlock.give_up_seconds must be more than 0")
+    if u.max_hours <= 0:
+        raise ValueError("unlock.max_hours must be more than 0")
+    if u.fake_frames < 1:
+        raise ValueError("unlock.fake_frames must be at least 1")
+    if u.face_model not in ("auto", "sface", "w600k_mbf"):
+        raise ValueError("unlock.face_model must be 'auto', 'sface' or 'w600k_mbf'")
+    if u.match_top_k < 1:
+        raise ValueError("unlock.match_top_k must be at least 1")
+    if not (20 <= u.max_enrolled_looks <= 2000):
+        raise ValueError("unlock.max_enrolled_looks must be between 20 and 2000")
+    if not (0.0 < u.max_yaw_ratio <= 1.0):
+        raise ValueError("unlock.max_yaw_ratio must be between 0 and 1")
+    if not (0.0 < u.max_roll_degrees <= 90.0):
+        raise ValueError("unlock.max_roll_degrees must be between 0 and 90")
+    if not (0.0 <= u.min_pitch_ratio < u.max_pitch_ratio <= 1.0):
+        raise ValueError("unlock.min_pitch_ratio must be less than unlock.max_pitch_ratio, both in [0, 1]")
+    if u.min_enroll_sharpness < 0:
+        raise ValueError("unlock.min_enroll_sharpness must be nonnegative")
+    if g.hold_seconds <= 0:
+        raise ValueError("gestures.hold_seconds must be more than 0")
+    if g.lock_hold_seconds <= 0:
+        raise ValueError("gestures.lock_hold_seconds must be more than 0")
+    if g.palm_hold_seconds <= 0:
+        raise ValueError("gestures.palm_hold_seconds must be more than 0")
+    if g.cooldown_seconds < 0:
+        raise ValueError("gestures.cooldown_seconds must be nonnegative")
+    if g.grace_seconds < 0:
+        raise ValueError("gestures.grace_seconds must be nonnegative")
+    if not 0.0 <= g.min_arm_score <= 1.0:
+        raise ValueError("gestures.min_arm_score must be between 0 and 1")
+    if not 0.0 <= g.min_sign_score <= 1.0:
+        raise ValueError("gestures.min_sign_score must be between 0 and 1")
+    _validate_objects(settings.objects)
+    return settings
+
+
+def _require_finite_float(name: str, value: float, *, low: float, high: float, low_open: bool = False) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    if (value <= low if low_open else value < low) or value > high:
+        op = ">" if low_open else ">="
+        raise ValueError(f"{name} must be {op} {low} and <= {high}, got {value!r}")
+
+
+def _require_int_range(name: str, value: int, *, low: int, high: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    if value < low or value > high:
+        raise ValueError(f"{name} must be between {low} and {high}, got {value!r}")
+
+
+def _validate_objects(o: ObjectSettings) -> None:
+    if not isinstance(o.model, str) or not o.model.strip():
+        raise ValueError("objects.model must be a non-empty path")
+    _require_finite_float("objects.fps", o.fps, low=0.0, high=15.0, low_open=True)
+    _require_finite_float("objects.idle_seconds", o.idle_seconds, low=0.0, high=3600.0)
+    _require_int_range("objects.threads", o.threads, low=1, high=8)
+    _require_finite_float("objects.phone_threshold", o.phone_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.cup_threshold", o.cup_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.bottle_threshold", o.bottle_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.book_threshold", o.book_threshold, low=0.0, high=1.0, low_open=True)
+    _require_finite_float("objects.nms_threshold", o.nms_threshold, low=0.0, high=1.0, low_open=True)
+    _require_int_range("objects.confirm_frames", o.confirm_frames, low=1, high=30)
+    _require_finite_float("objects.hold_seconds", o.hold_seconds, low=0.0, high=60.0)
+    _require_finite_float("objects.phone_log_cooldown_seconds", o.phone_log_cooldown_seconds, low=0.0, high=3600.0)
+    _require_finite_float("objects.drink_reminder_minutes", o.drink_reminder_minutes, low=0.0, high=1440.0)
+    _require_finite_float("objects.drink_cooldown_minutes", o.drink_cooldown_minutes, low=0.0, high=1440.0, low_open=True)

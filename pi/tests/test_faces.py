@@ -1,15 +1,64 @@
+import math
 import sys
+import types
 
 import numpy as np
+import pytest
 
-from desk_presence import faces
-from desk_presence.faces import Faceprint
-from fake_faces import IMAGE, SOMEONE_ELSE, YOU, FakeEngine, face_box
+from desk_presence import config, faces
+from desk_presence.config import UnlockSettings
+from desk_presence.faces import Face, Faceprint
+from fake_faces import H, IMAGE, SOMEONE_ELSE, W, YOU, FakeEngine, face_box
 from helpers import person
 
 
 def faceprint(width=0.12):
     return Faceprint(np.stack([YOU, YOU, YOU]), np.array([width] * 3, dtype=np.float32))
+
+
+def make_face(
+    box=(280.0, 160.0, 80.0, 100.0),
+    yaw_shift=0.0,
+    roll_deg=0.0,
+    pitch_ratio=0.5,
+    score=0.95,
+    swap_eyes=False,
+):
+    """Builds a synthetic YuNet 15-float row with exact controllable yaw/roll/pitch."""
+    x, y, w, h = box
+    cx, cy = x + w / 2.0, y + h * 0.42
+    eye_dist = w * 0.46
+    eye_mouth = h * 0.40
+    rad = math.radians(roll_deg)
+    ux, uy = math.cos(rad), math.sin(rad)
+    vx, vy = -uy, ux  # downward perpendicular
+    re = (cx - (eye_dist / 2.0) * ux, cy - (eye_dist / 2.0) * uy)
+    le = (cx + (eye_dist / 2.0) * ux, cy + (eye_dist / 2.0) * uy)
+    if swap_eyes:
+        re, le = le, re
+    nose_x = cx + (yaw_shift * eye_dist) * ux + (pitch_ratio * eye_mouth) * vx
+    nose_y = cy + (yaw_shift * eye_dist) * uy + (pitch_ratio * eye_mouth) * vy
+    mouth_cx = cx + eye_mouth * vx
+    mouth_cy = cy + eye_mouth * vy
+    rm = (mouth_cx - (eye_dist * 0.36) * ux, mouth_cy - (eye_dist * 0.36) * uy)
+    lm = (mouth_cx + (eye_dist * 0.36) * ux, mouth_cy + (eye_dist * 0.36) * uy)
+    row = np.array(
+        [x, y, w, h, re[0], re[1], le[0], le[1], nose_x, nose_y, rm[0], rm[1], lm[0], lm[1], score],
+        dtype=np.float32,
+    )
+    return Face(box, score, row)
+
+
+def unit_vec(dim, idx, angle=0.0, idx2=None):
+    v = np.zeros(dim, dtype=np.float32)
+    v[idx] = math.cos(angle)
+    if angle != 0.0:
+        other = (idx + 1) % dim if idx2 is None else idx2
+        v[other] = math.sin(angle)
+    return faces.normalized(v)
+
+
+# --- Original baseline behavior ---
 
 
 def test_similarity_is_one_for_you_and_low_for_someone_else():
@@ -76,6 +125,41 @@ def test_face_needs_both_shoulders():
     assert not faces.fits_body(face_box(), body, 0.3, None)
 
 
+def test_each_off_body_look_says_why():
+    body = person()
+    assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == ""
+    assert faces.body_fit(face_box(x=0.8), body, 0.3, None)[0] == "off_head"
+    why, to_shoulders, _ = faces.body_fit(face_box(width=0.35), body, 0.3, None)
+    assert why == "big_for_shoulders" and to_shoulders == pytest.approx(0.35 / 0.3)
+    assert faces.body_fit(face_box(width=0.04), body, 0.3, None)[0] == "small_for_shoulders"
+    why, _, to_usual = faces.body_fit(face_box(width=0.2), body, 0.3, 0.1)
+    assert why == "bigger_than_usual" and to_usual == pytest.approx(2.0)
+
+
+def test_leaning_shoulders_are_measured_straight_across():
+    body = person()
+    # Leaning: the left shoulder drops, so side to side they're only 0.2 apart, 0.3 in a line.
+    body.keypoints[5] = (0.4, 0.82, 0.9)
+    body.keypoints[6] = (0.6, 0.6, 0.9)
+    assert faces.fits_body(face_box(width=0.2), body, 0.3, None)
+
+
+def test_a_shoulder_out_of_view_at_the_edge_is_allowed_once_your_size_is_known():
+    body = person(x=0.12)  # at the picture's left edge: the left shoulder is out of view
+    body.keypoints[5] = (0.0, 0.0, 0.0)
+    box = face_box(x=0.12)
+    assert faces.fits_body(box, body, 0.3, usual_width=0.12)
+    # Not without your enrolled size, and a photo held up close is still too big.
+    assert faces.body_fit(box, body, 0.3, None)[0] == "no_shoulders"
+    assert faces.body_fit(face_box(x=0.12, width=0.25), body, 0.3, 0.12)[0] == "bigger_than_usual"
+
+
+def test_a_missing_shoulder_in_the_middle_of_the_picture_still_refuses():
+    body = person()
+    body.keypoints[5] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == "no_shoulders"
+
+
 def test_look_finds_you():
     engine = FakeEngine()
     check, vector = faces.look(engine, IMAGE, person(), 0.3, faceprint())
@@ -102,3 +186,610 @@ def test_older_opencv_gets_the_older_face_finder():
     assert faces.opencv_version("4.10.0-dev") == (4, 10, 0)
     assert faces.detector_for((4, 6, 0)) == faces.OLD_DETECTOR
     assert faces.detector_for((4, 10, 0)) == faces.DETECTOR
+
+
+# --- Multi-faceprint v2, diversity filtering, best/top-K scoring & backward compat ---
+
+
+def test_v1_faceprint_loads_cleanly_and_merges_with_v2(tmp_path):
+    path = tmp_path / "face.npz"
+    v_morning = unit_vec(128, 0, 0.0)
+    np.savez(path, vectors=np.stack([v_morning, v_morning]), widths=np.array([0.12, 0.13], dtype=np.float32))
+    v1, err = faces.load_faceprint_status(path)
+    assert err is None and v1 is not None
+    assert v1.model_name == "sface" and v1.embedding_dim == 128
+    assert v1.brightnesses is None and v1.poses is None
+
+    v_evening = unit_vec(128, 0, 0.55)
+    v2_new = Faceprint(
+        vectors=np.stack([v_evening]),
+        widths=np.array([0.12], dtype=np.float32),
+        brightnesses=np.array([62.0], dtype=np.float32),
+        qualities=np.array([0.85], dtype=np.float32),
+        poses=np.array([[0.15, 1.0, 0.48]], dtype=np.float32),
+        model_id=faces.MODEL_ID_SFACE,
+    )
+    merged = faces.merge_faceprints(v1, v2_new, max_looks=50)
+    assert len(merged.vectors) == 2
+    assert faces.similarity(v_morning, merged, top_k=1) > 0.99
+    assert faces.similarity(v_evening, merged, top_k=1) > 0.99
+
+    faces.save_faceprint(path, merged)
+    with np.load(path, allow_pickle=False) as data:
+        assert "format_version" in data.files and "model_id" in data.files
+        for key in data.files:
+            arr = data[key]
+            assert np.issubdtype(arr.dtype, np.number) and arr.dtype != np.bool_
+            assert arr.ndim <= 2  # numbers only, never an HxWx3 image
+    back, err = faces.load_faceprint_status(path)
+    assert err is None and back is not None
+    assert back.model_id == faces.MODEL_ID_SFACE
+    assert back.brightnesses is not None and back.poses is not None and back.qualities is not None
+
+
+def test_load_faceprint_status_rejects_corrupt_and_non_numeric_files(tmp_path):
+    bad = tmp_path / "face.npz"
+    # NaN in vectors
+    vecs = np.stack([YOU, YOU]).copy()
+    vecs[1, 0] = np.nan
+    np.savez(bad, vectors=vecs, widths=np.array([0.12, 0.12], dtype=np.float32))
+    fp, err = faces.load_faceprint_status(bad)
+    assert fp is None and err is not None
+
+    # Zero-norm vector
+    np.savez(bad, vectors=np.zeros((2, 128), dtype=np.float32), widths=np.array([0.12, 0.12], dtype=np.float32))
+    assert faces.load_faceprint_status(bad)[0] is None
+
+    # Non-positive width
+    np.savez(bad, vectors=np.stack([YOU]), widths=np.array([0.0], dtype=np.float32))
+    assert faces.load_faceprint_status(bad)[0] is None
+
+    # String data
+    np.savez(bad, vectors=np.array([["a", "b"]]), widths=np.array([0.12], dtype=np.float32))
+    assert faces.load_faceprint_status(bad)[0] is None
+
+    # Mismatched model_id vs vector dimension (says w600k_mbf 512-D, has 128-D)
+    np.savez(
+        bad,
+        vectors=np.stack([YOU]),
+        widths=np.array([0.12], dtype=np.float32),
+        model_id=np.array([faces.MODEL_ID_W600K_MBF], dtype=np.int32),
+    )
+    fp, err = faces.load_faceprint_status(bad)
+    assert fp is None and "doesn't match" in err
+
+    # Unknown model_id
+    np.savez(
+        bad,
+        vectors=np.stack([YOU]),
+        widths=np.array([0.12], dtype=np.float32),
+        model_id=np.array([99], dtype=np.int32),
+    )
+    assert faces.load_faceprint_status(bad)[0] is None
+
+
+def test_select_diverse_faceprints_dedups_keeps_best_quality_and_preserves_buckets():
+    # 5 identical morning vectors with varying quality -> keeps single highest quality.
+    vecs = [YOU.copy() for _ in range(5)]
+    widths = [0.12] * 5
+    bright = [180.0] * 5
+    quals = [0.4, 0.95, 0.6, 0.5, 0.7]
+    poses = [(0.0, 0.0, 0.5)] * 5
+    # Plus identical vector in dim evening light and turned slightly left -> different buckets, both kept!
+    vecs += [YOU.copy(), YOU.copy()]
+    widths += [0.12, 0.12]
+    bright += [60.0, 120.0]
+    quals += [0.8, 0.85]
+    poses += [(0.0, 0.0, 0.5), (-0.2, 0.0, 0.5)]
+
+    fp = faces.select_diverse_faceprints(vecs, widths, bright, quals, poses, model_id=faces.MODEL_ID_SFACE, max_looks=50)
+    assert len(fp.vectors) == 3
+    cov = fp.coverage_summary()
+    assert set(cov["lighting"]) == {"dim", "normal", "bright"}
+    assert "left" in cov["angles"] and "center" in cov["angles"]
+    # The bright center prototype should be the 0.95 quality sample.
+    bright_idx = int(np.argmax(fp.brightnesses))
+    assert abs(float(fp.qualities[bright_idx]) - 0.95) < 1e-5
+
+
+def test_select_diverse_faceprints_respects_budget_without_evicting_old_lighting():
+    # 30 diverse bright vectors + 10 diverse dim vectors, pruned down to max_looks=12.
+    vecs, widths, bright, quals, poses = [], [], [], [], []
+    for i in range(30):
+        vecs.append(unit_vec(128, 0, i * 0.08, idx2=1 + (i % 10)))
+        widths.append(0.12)
+        bright.append(185.0)
+        quals.append(0.8)
+        poses.append((0.0, 0.0, 0.5))
+    for i in range(10):
+        vecs.append(unit_vec(128, 20, i * 0.12, idx2=21 + (i % 5)))
+        widths.append(0.12)
+        bright.append(62.0)
+        quals.append(0.8)
+        poses.append((0.0, 0.0, 0.5))
+
+    fp = faces.select_diverse_faceprints(vecs, widths, bright, quals, poses, max_looks=12, dedup_similarity=0.999)
+    assert len(fp.vectors) == 12
+    cov = fp.coverage_summary()
+    assert cov["lighting"]["dim"] >= 5 and cov["lighting"]["bright"] >= 5
+
+
+def test_similarity_blended_top_k_helps_sparse_lighting_while_blocking_stranger():
+    # 20 bright prototypes (orthogonal to evening) + 1 evening prototype.
+    bright_vec = unit_vec(128, 0)
+    evening_vec = unit_vec(128, 1)
+    # Slightly shifted evening query (cosine ~0.68 to evening_vec, 0.30 to bright_vec).
+    query = faces.normalized(0.68 * evening_vec + 0.30 * bright_vec + 0.67 * unit_vec(128, 2))
+    fp = Faceprint(
+        vectors=np.stack([bright_vec] * 20 + [evening_vec]),
+        widths=np.full(21, 0.12, dtype=np.float32),
+    )
+    blended, best = faces.similarity_details(query, fp, top_k=3)
+    assert best > 0.65
+    # Blended score stays comfortably above 0.45 threshold even with only 1 evening prototype!
+    assert blended > 0.52
+    assert faces.similarity(query, fp, top_k=1) == pytest.approx(best, abs=1e-5)
+
+    # Stranger with a single noisy 0.46 hit against one prototype and 0.0 against the rest stays below 0.45.
+    stranger = faces.normalized(0.46 * evening_vec + 0.888 * unit_vec(128, 3))
+    stranger_score = faces.similarity(stranger, fp, top_k=3)
+    assert stranger_score < 0.40
+
+
+def test_incompatible_model_dim_never_crashes_look_or_merge():
+    fp_512 = Faceprint(np.stack([unit_vec(512, 0)]), np.array([0.12], dtype=np.float32), model_id=faces.MODEL_ID_W600K_MBF)
+    fp_128 = Faceprint(np.stack([YOU]), np.array([0.12], dtype=np.float32), model_id=faces.MODEL_ID_SFACE)
+    with pytest.raises(faces.FaceprintIncompatible):
+        faces.similarity(YOU, fp_512)
+    with pytest.raises(faces.FaceprintIncompatible):
+        faces.merge_faceprints(fp_512, fp_128)
+
+    engine = FakeEngine()  # returns 128-D YOU
+    check, vec = faces.look(engine, IMAGE, person(), 0.3, fp_512)
+    assert check.found and check.model_mismatch and not check.usable and check.similarity is None
+    assert vec is None
+
+
+# --- Facing-the-screen landmark checks ---
+
+
+def test_assess_facing_accepts_frontal_slight_turn_and_rotated_level_pose():
+    straight = make_face(yaw_shift=0.0, roll_deg=0.0, pitch_ratio=0.50)
+    a = faces.assess_facing(straight)
+    assert a.facing and a.available and a.reason == ""
+    assert abs(a.yaw_ratio) < 0.02 and abs(a.roll_deg) < 0.5 and abs(a.pitch_ratio - 0.5) < 0.02
+
+    # Mild turn & upward desk camera view stay within default tolerances.
+    desk = make_face(yaw_shift=0.20, roll_deg=12.0, pitch_ratio=0.35)
+    a_desk = faces.assess_facing(desk)
+    assert a_desk.facing and abs(a_desk.yaw_ratio - 0.20) < 0.02 and abs(a_desk.roll_deg - 12.0) < 0.5
+
+    # Swapped eye order (mirrored) still evaluates cleanly.
+    swapped = make_face(yaw_shift=0.0, roll_deg=5.0, pitch_ratio=0.5, swap_eyes=True)
+    assert faces.assess_facing(swapped).facing
+
+
+def test_assess_facing_rejects_turned_tilted_looking_up_down_and_corrupt():
+    assert faces.assess_facing(make_face(yaw_shift=-0.50)).reason == "turned_left"
+    assert faces.assess_facing(make_face(yaw_shift=0.50)).reason == "turned_right"
+    assert faces.assess_facing(make_face(roll_deg=35.0)).reason == "tilted"
+    assert faces.assess_facing(make_face(pitch_ratio=0.10)).reason == "looking_up"
+    assert faces.assess_facing(make_face(pitch_ratio=0.90)).reason == "looking_down"
+
+    # Degenerate / corrupted landmarks (eyes collapsed or mouth above eyes) -> no ZeroDivisionError.
+    collapsed = Face((100.0, 100.0, 80.0, 100.0), 0.9, np.array([100, 100, 80, 100, 140, 140, 140, 140, 140, 150, 130, 170, 150, 170, 0.9], dtype=np.float32))
+    assert not faces.assess_facing(collapsed).facing and faces.assess_facing(collapsed).reason == "landmarks_invalid"
+
+    # All-zero or short mock row -> available=False, facing=True.
+    mock_face = Face((100.0, 100.0, 80.0, 100.0), 0.9, np.array([0.0], dtype=np.float32))
+    a_mock = faces.assess_facing(mock_face)
+    assert a_mock.facing and not a_mock.available
+
+
+def test_look_skips_turned_away_face_unless_facing_check_disabled():
+    box = face_box()
+    px_box = (box[0] * W, box[1] * H, box[2] * W, box[3] * H)
+    turned = make_face(box=px_box, yaw_shift=0.55)
+
+    class TurnedEngine:
+        def __init__(self):
+            self.described = 0
+
+        def find(self, _image):
+            return [turned]
+
+        def describe(self, _image, _face):
+            self.described += 1
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = TurnedEngine()
+    check, vec = faces.look(eng, IMAGE, person(), 0.3, faceprint(), unlock=UnlockSettings(facing_check=True))
+    assert check.found and check.fits_body and not check.facing_screen and check.facing_reason == "turned_right"
+    assert not check.usable and vec is None and eng.described == 0
+
+    check2, vec2 = faces.look(eng, IMAGE, person(), 0.3, faceprint(), unlock=UnlockSettings(facing_check=False))
+    assert check2.usable and check2.facing_screen and vec2 is not None and eng.described == 1
+
+
+# --- Anti-spoof, sharpness, and temporal checks ---
+
+
+def test_face_sharpness_distinguishes_crisp_from_blurry_and_empty():
+    # Crisp checkerboard-like face texture vs flat/smooth gradient.
+    crisp = np.zeros((120, 120, 3), dtype=np.uint8)
+    crisp[::2, ::2] = 220
+    crisp[1::2, 1::2] = 220
+    flat = np.full((120, 120, 3), 128, dtype=np.uint8)
+    assert faces.face_sharpness(crisp, (10, 10, 80, 80)) > 1000.0
+    assert faces.face_sharpness(flat, (10, 10, 80, 80)) == 0.0
+    assert faces.face_sharpness(crisp, (0, 0, 2, 2)) == 0.0
+
+
+def test_silent_fas_box_margin_and_fusion():
+    x1, y1, x2, y2 = faces.silent_fas_box(640, 480, (10, 10, 80, 100), 4.0)
+    assert 0 <= x1 <= x2 < 640 and 0 <= y1 <= y2 < 480
+
+    # [paper, real, screen]
+    assert faces.silent_fas_margin([np.array([-3.0, 4.0, -3.0])]) > 3.0
+    assert faces.silent_fas_margin([np.array([4.0, -2.0, -1.0])]) < -3.0
+    assert faces.silent_fas_margin([np.array([-1.0, -2.0, 4.0])]) < -3.0
+    # Numerically stable on huge logits
+    val = faces.silent_fas_margin([np.array([0.0, 1000.0, 0.0])])
+    assert math.isfinite(val) and val == pytest.approx(8.0)
+
+    # Conservative fusion catches spoof detected by wider crop or SilentFAS even if tight crop was fooled.
+    assert faces.fuse_spoof_scores([0.8, -3.0]) < 0.0
+    assert faces.fuse_spoof_scores([2.0, 1.8], silent_score=-2.5) == pytest.approx(-2.5)
+    assert faces.fuse_spoof_scores([3.0, 3.0], silent_score=2.0) == pytest.approx(2.5)
+
+
+def test_temporal_anti_spoof_frozen_frames_attacks_and_recovery():
+    rng = np.random.default_rng(7)
+    base_img = rng.integers(30, 220, size=(200, 200, 3), dtype=np.uint8)
+    box_px = (40.0, 40.0, 80.0, 90.0)
+    box_n = (0.2, 0.2, 0.4, 0.45)
+
+    # 1. Identical textured frames (frozen replay) flagged by 3rd frame.
+    t = faces.TemporalAntiSpoof()
+    s1, r1 = t.update(1.0, base_img, box_px, box_n, 2.5)
+    s2, r2 = t.update(1.2, base_img, box_px, box_n, 2.5)
+    s3, r3 = t.update(1.4, base_img, box_px, box_n, 2.5)
+    assert s1 > 0 and s2 > 0 and s3 <= -2.0 and r3 == "frozen_frame"
+
+    # 2. Natural camera noise across frames passes cleanly.
+    t.reset()
+    for i in range(4):
+        noisy = np.clip(base_img.astype(np.int16) + rng.integers(-6, 7, size=base_img.shape), 0, 255).astype(np.uint8)
+        s, r = t.update(1.0 + i * 0.2, noisy, box_px, box_n, 2.8)
+        assert s > 2.0 and r == ""
+
+    # 3. Real frames followed by sudden photo attack caught immediately on attack frame!
+    t.reset()
+    for i, raw in enumerate([3.0, 3.0, -3.0]):
+        noisy = np.clip(base_img.astype(np.int16) + rng.integers(-6, 7, size=base_img.shape), 0, 255).astype(np.uint8)
+        s, _ = t.update(1.0 + i * 0.2, noisy, box_px, box_n, raw)
+    assert s == pytest.approx(-3.0)
+
+    # 4. Photo with one lucky positive glitch stays rejected.
+    t.reset()
+    for i, raw in enumerate([-2.5, -2.0, 0.3]):
+        noisy = np.clip(base_img.astype(np.int16) + rng.integers(-6, 7, size=base_img.shape), 0, 255).astype(np.uint8)
+        s, _ = t.update(1.0 + i * 0.2, noisy, box_px, box_n, raw)
+    assert s == pytest.approx(-2.0)
+
+    # 5. Single real-face glitch followed by 2 real frames recovers.
+    t.reset()
+    for i, raw in enumerate([-0.5, 3.0, 3.0]):
+        noisy = np.clip(base_img.astype(np.int16) + rng.integers(-6, 7, size=base_img.shape), 0, 255).astype(np.uint8)
+        s, _ = t.update(1.0 + i * 0.2, noisy, box_px, box_n, raw)
+    assert s == pytest.approx(3.0)
+
+    # 6. Blank synthetic test image is never falsely flagged as frozen.
+    t.reset()
+    for i in range(4):
+        s, r = t.update(1.0 + i * 0.2, IMAGE, box_px, box_n, 3.0)
+        assert s > 2.0 and r != "frozen_frame"
+
+    # 7. Stale expected_generation does not mutate state after reset.
+    gen = t.generation
+    t.reset()
+    s, r = t.update(10.0, base_img, box_px, box_n, -3.0, expected_generation=gen)
+    assert s == pytest.approx(-3.0) and r == "" and t._last_time is None
+
+
+# --- FaceEngine optional v2 model loading & graceful fallback (fake cv2, no hardware) ---
+
+
+def _install_fake_cv2(monkeypatch, *, strong_fails=False, strong_dim=512, silent_logits=(0.0, 3.0, 0.0)):
+    class FakeCv2Error(Exception):
+        pass
+
+    class FakeDetector:
+        def setInputSize(self, _sz):
+            pass
+
+        def detect(self, _img):
+            return 0, None
+
+    class FakeSFace:
+        def alignCrop(self, img, _row):
+            return np.zeros((112, 112, 3), dtype=np.uint8)
+
+        def feature(self, _aligned):
+            return unit_vec(128, 0).reshape(1, 128)
+
+    class FakeNet:
+        def __init__(self, path):
+            self.path = path
+
+        def setInput(self, _blob):
+            pass
+
+        def forward(self):
+            if faces.STRONG_RECOGNIZER in self.path:
+                return unit_vec(strong_dim, 0).reshape(1, strong_dim)
+            if faces.SILENT_FAS_V2 in self.path or faces.SILENT_FAS_V1SE in self.path:
+                return np.array([silent_logits], dtype=np.float32)
+            return np.array([[2.5, -1.0]], dtype=np.float32)
+
+    class FakeDNN:
+        @staticmethod
+        def readNetFromONNX(path):
+            if strong_fails and faces.STRONG_RECOGNIZER in path:
+                raise FakeCv2Error("unsupported op")
+            return FakeNet(path)
+
+        @staticmethod
+        def blobFromImage(img, scalefactor=1.0, size=(112, 112), mean=(0, 0, 0), swapRB=False):
+            return np.zeros((1, 3, size[1], size[0]), dtype=np.float32)
+
+    mod = types.ModuleType("cv2")
+    mod.__version__ = "4.8.0"
+    mod.error = FakeCv2Error
+    mod.BORDER_REFLECT_101 = 0
+    mod.COLOR_BGR2RGB = 0
+    mod.INTER_AREA = 0
+    mod.INTER_LINEAR = 0
+    mod.LMEDS = 0
+    mod.FaceDetectorYN = types.SimpleNamespace(create=lambda *a, **k: FakeDetector())
+    mod.FaceRecognizerSF = types.SimpleNamespace(create=lambda *a, **k: FakeSFace())
+    mod.dnn = FakeDNN
+    mod.setNumThreads = lambda _n: None
+    mod.setUseOptimized = lambda _b: None
+    mod.copyMakeBorder = lambda part, *_a: np.zeros((max(part.shape[0], 128), max(part.shape[1], 128), 3), dtype=np.uint8)
+    mod.cvtColor = lambda img, _c: img
+    mod.resize = lambda img, sz, **_k: np.zeros((sz[1], sz[0], 3), dtype=np.uint8)
+    mod.estimateAffinePartial2D = lambda *_a, **_k: (np.eye(2, 3, dtype=np.float32), None)
+    mod.warpAffine = lambda _img, _m, sz, **_k: np.zeros((sz[1], sz[0], 3), dtype=np.uint8)
+    monkeypatch.setitem(sys.modules, "cv2", mod)
+
+
+def _seed_base_models(models_dir):
+    models_dir.mkdir(parents=True, exist_ok=True)
+    for name in (faces.DETECTOR, faces.RECOGNIZER, faces.REAL_FACE):
+        (models_dir / name).write_bytes(b"fake-onnx")
+
+
+def test_face_engine_uses_optional_v2_models_and_falls_back_cleanly(tmp_path, monkeypatch):
+    _seed_base_models(tmp_path)
+    _install_fake_cv2(monkeypatch)
+
+    # Base models only -> SFace 128-D, no SilentFAS.
+    eng_base = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"))
+    assert eng_base.model_name == "sface" and eng_base.embedding_dim == 128
+    assert eng_base.silent_fas_nets == []
+    assert eng_base.describe(IMAGE, make_face()).shape == (128,)
+
+    # Add optional v2 models -> "auto" picks w600k_mbf (512-D) for fresh enrollment and loads SilentFAS!
+    for name in faces.OPTIONAL_MODEL_FILES:
+        (tmp_path / name).write_bytes(b"fake-onnx")
+    eng_v2 = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"))
+    assert eng_v2.model_name == "w600k_mbf" and eng_v2.embedding_dim == 512
+    assert len(eng_v2.silent_fas_nets) == 2
+    assert eng_v2.describe(IMAGE, make_face()).shape == (512,)
+    assert eng_v2.real_score(IMAGE, make_face()) > 2.0
+
+    # Existing v1 sface faceprint -> "auto" respects preferred_model="sface" so upgrades never break!
+    eng_compat = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"), preferred_model="sface")
+    assert eng_compat.model_name == "sface" and eng_compat.embedding_dim == 128
+
+    # If optional model fails to load on an older OpenCV -> graceful fallback to SFace.
+    _install_fake_cv2(monkeypatch, strong_fails=True)
+    eng_fallback = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="w600k_mbf"))
+    assert eng_fallback.model_name == "sface" and eng_fallback.embedding_dim == 128
+
+    # Benchmark runs offline cleanly.
+    stats = eng_v2.benchmark(runs=3)
+    assert stats["recognizer"] == "w600k_mbf" and stats["embedding_dim"] == 512
+    assert stats["total_ms"] >= 0.0 and "under_150ms" in stats
+
+
+# --- Config backward compatibility & strict validation ---
+
+
+def test_unlock_config_backward_compat_and_validation(tmp_path):
+    f = tmp_path / "c.toml"
+    # Older config without any new [unlock] keys loads cleanly with safe defaults.
+    f.write_text("[unlock]\nmode = 'practice'\nmatch_threshold = 0.5\n")
+    s = config.load(f)
+    assert s.unlock.face_model == "auto"
+    assert s.unlock.match_top_k == 3
+    assert s.unlock.facing_check is True
+    assert s.unlock.anti_spoof_multicrop is True
+
+    # Invalid values, bools, nan/inf, and out-of-range settings must be rejected.
+    bad_configs = [
+        "[unlock]\nface_model = 'unknown'\n",
+        "[unlock]\nmatch_top_k = 0\n",
+        "[unlock]\nmatch_top_k = true\n",
+        "[unlock]\nmax_enrolled_looks = 5\n",
+        "[unlock]\nmax_enrolled_looks = 5000\n",
+        "[unlock]\nmax_yaw_ratio = 0.0\n",
+        "[unlock]\nmax_yaw_ratio = 1.5\n",
+        "[unlock]\nmax_yaw_ratio = nan\n",
+        "[unlock]\nmax_yaw_ratio = false\n",
+        "[unlock]\nmax_roll_degrees = 0\n",
+        "[unlock]\nmax_roll_degrees = 95\n",
+        "[unlock]\nmin_pitch_ratio = 0.8\nmax_pitch_ratio = 0.5\n",
+        "[unlock]\nmin_enroll_sharpness = -1.0\n",
+        "[unlock]\nmin_enroll_sharpness = inf\n",
+        "[unlock]\nreal_face_threshold = nan\n",
+        "[unlock]\nmatch_threshold = 0.0\n",
+        "[unlock]\nmatch_threshold = 1.5\n",
+        "[unlock]\nmatch_frames = 0\n",
+        "[unlock]\nfake_frames = 0\n",
+        "[unlock]\ngive_up_seconds = 0\n",
+        "[unlock]\nmax_hours = -1\n",
+    ]
+    for bad in bad_configs:
+        f.write_text(bad)
+        with pytest.raises(ValueError, match="."):
+            config.load(f)
+
+
+def test_look_skips_real_score_on_mismatch_unless_requested():
+    class CountingEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.real_calls = 0
+
+        def real_score(self, _image, _face):
+            self.real_calls += 1
+            return 2.5
+
+    class CountingSpoof(faces.TemporalAntiSpoof):
+        def __init__(self):
+            super().__init__()
+            self.updates = 0
+
+        def update(self, *args, **kwargs):
+            self.updates += 1
+            return super().update(*args, **kwargs)
+
+    eng = CountingEngine()
+    eng.faces = [(face_box(), SOMEONE_ELSE, 2.5)]
+    spoof = CountingSpoof()
+    unlock = UnlockSettings(match_threshold=0.5)
+
+    check, _ = faces.look(eng, IMAGE, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.0)
+    assert check.usable and check.similarity < 0.5
+    assert check.real_score is None
+    assert eng.real_calls == 0 and spoof.updates == 0
+
+    check2, _ = faces.look(
+        eng, IMAGE, person(), 0.3, faceprint(), unlock=unlock,
+        temporal_spoof=spoof, now=1.2, check_real_on_mismatch=True,
+    )
+    assert check2.real_score == pytest.approx(2.5)
+    assert eng.real_calls == 1 and spoof.updates == 1
+
+
+def test_look_head_crop_hit_offsets_box_and_landmarks():
+    # person() nose is at (0.5, 0.4) -> crop on 640x480 is 352x264 at (x1=144, y1=60).
+    full_box = face_box()
+    full_px = (full_box[0] * W, full_box[1] * H, full_box[2] * W, full_box[3] * H)
+    full_face = make_face(box=full_px, yaw_shift=0.0, roll_deg=0.0, pitch_ratio=0.5)
+    x1, y1 = 144, 60
+    crop_row = full_face.row.copy()
+    crop_row[0] -= x1
+    crop_row[1] -= y1
+    crop_row[4:14:2] -= x1
+    crop_row[5:14:2] -= y1
+    crop_face = Face((full_px[0] - x1, full_px[1] - y1, full_px[2], full_px[3]), 0.95, crop_row)
+
+    class CropEngine:
+        supports_crop = True
+
+        def __init__(self):
+            self.shapes = []
+            self.seen_face = None
+
+        def find(self, image):
+            self.shapes.append(image.shape[:2])
+            if image.shape[:2] == (264, 352):
+                return [crop_face]
+            raise AssertionError("full-frame find should not run after a crop hit")
+
+        def describe(self, _image, face):
+            self.seen_face = face
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = CropEngine()
+    check, vec = faces.look(eng, IMAGE, person(), 0.3, faceprint())
+    assert eng.shapes == [(264, 352)]
+    assert check.usable and vec is not None
+    assert eng.seen_face.box == pytest.approx(full_px)
+    assert np.allclose(eng.seen_face.row[:14], full_face.row[:14])
+
+
+def test_look_head_crop_falls_back_to_full_frame_on_miss():
+    full_box = face_box()
+    full_px = (full_box[0] * W, full_box[1] * H, full_box[2] * W, full_box[3] * H)
+    full_face = make_face(box=full_px)
+
+    class FallbackEngine:
+        supports_crop = True
+
+        def __init__(self):
+            self.shapes = []
+
+        def find(self, image):
+            self.shapes.append(image.shape[:2])
+            if image.shape[:2] == (264, 352):
+                return []
+            return [full_face]
+
+        def describe(self, _image, _face):
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = FallbackEngine()
+    check, vec = faces.look(eng, IMAGE, person(), 0.3, faceprint())
+    assert eng.shapes == [(264, 352), (480, 640)]
+    assert check.usable and vec is not None
+
+
+def test_look_skips_crop_for_small_image():
+    small_img = np.zeros((200, 300, 3), dtype=np.uint8)
+    small_face = make_face(box=(132.0, 58.0, 36.0, 47.0))
+
+    class SmallEngine:
+        supports_crop = True
+
+        def __init__(self):
+            self.shapes = []
+
+        def find(self, image):
+            self.shapes.append(image.shape[:2])
+            return [small_face]
+
+        def describe(self, _image, _face):
+            return YOU
+
+        def real_score(self, _image, _face):
+            return 3.0
+
+        def brightness(self, _image, _face):
+            return 120.0
+
+    eng = SmallEngine()
+    check, vec = faces.look(eng, small_img, person(), 0.3, faceprint())
+    assert eng.shapes == [(200, 300)]
+    assert check.usable and vec is not None

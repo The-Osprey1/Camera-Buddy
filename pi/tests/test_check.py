@@ -1,10 +1,12 @@
+import builtins
 import io
+from pathlib import Path
 
 import pytest
 
 from desk_presence import check
 from desk_presence.check import NOT_YET, OK, PROBLEM, WARNING
-from desk_presence.config import Settings
+from desk_presence.config import DisplaySettings, GestureSettings, Settings, UnlockSettings
 from desk_presence.pose import Frame
 from desk_presence.presence import PresenceTracker
 from helpers import person
@@ -199,3 +201,131 @@ def test_read_usb_handles_unreadable_udc_state(monkeypatch):
     monkeypatch.setattr(check, "Path", FakePath)
     state, devices = check.read_usb(Settings())
     assert state is None and devices is False
+
+
+def test_read_system_stats_parses_and_handles_missing(monkeypatch, tmp_path):
+    temp = tmp_path / "temp"
+    meminfo = tmp_path / "meminfo"
+    loadavg = tmp_path / "loadavg"
+    temp.write_text("54321\n", encoding="utf-8")
+    meminfo.write_text("MemTotal:        8000000 kB\nMemAvailable:    2048000 kB\n", encoding="utf-8")
+    loadavg.write_text("0.42 0.35 0.28 1/200 1234\n", encoding="utf-8")
+
+    settings = Settings(event_log=str(tmp_path / "missing-sub" / "events.jsonl"))
+    stats = check.read_system_stats(settings, temp_path=temp, meminfo_path=meminfo, loadavg_path=loadavg)
+    assert stats.temp_c == pytest.approx(54.321)
+    assert stats.avail_mb == 2000
+    assert stats.load_1m == pytest.approx(0.42)
+    assert isinstance(stats.free_disk_mb, int) and stats.free_disk_mb >= 0
+
+    default_stats = check.read_system_stats()
+    assert isinstance(default_stats, check.SystemStats)
+
+    temp.write_text("oops\n", encoding="utf-8")
+    meminfo.write_text("MemTotal: 8000000 kB\n", encoding="utf-8")
+    loadavg.write_text("nan 0.1 0.1\n", encoding="utf-8")
+
+    def boom(_path):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(check.shutil, "disk_usage", boom)
+    bad = check.read_system_stats(settings, temp_path=temp, meminfo_path=meminfo, loadavg_path=loadavg)
+    assert bad == check.SystemStats(temp_c=None, avail_mb=None, load_1m=None, free_disk_mb=None)
+
+
+def test_judge_system_thresholds():
+    healthy = check.judge_system(52.0, 2048, 4000, load_1m=0.42)
+    assert healthy.status == OK
+    assert "CPU 52°C" in healthy.detail
+    assert "RAM 2048 MB free" in healthy.detail
+    assert "disk 4000 MB free" in healthy.detail
+    assert "load 0.42" in healthy.detail
+
+    assert check.judge_system(75.0, 256, 500).status == WARNING
+    assert check.judge_system(82.0, 256, 500).status == PROBLEM
+    assert check.judge_system(50.0, 255, 500).status == WARNING
+    assert check.judge_system(50.0, 256, 500).status == OK
+    assert check.judge_system(50.0, 256, 499).status == WARNING
+    assert check.judge_system(50.0, 256, 149).status == PROBLEM
+
+    missing = check.judge_system(None, None, None)
+    assert missing.status == WARNING and "couldn't read" in missing.detail
+
+    combined = check.judge_system(85.0, 128, 100)
+    assert combined.status == PROBLEM
+    assert "CPU very hot" in combined.detail
+    assert "low free memory" in combined.detail
+    assert "very low disk space" in combined.detail
+
+
+def test_judge_features_never_reads_face_npz_and_reports_states(monkeypatch, tmp_path):
+    face_file = tmp_path / "face.npz"
+    face_file.write_bytes(b"secret-biometric-placeholder")
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "sface.onnx").write_bytes(b"model")
+    hand_py = tmp_path / "python"
+    hand_py.write_bytes(b"")
+    hand_model = tmp_path / "gesture_recognizer.task"
+    hand_model.write_bytes(b"")
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("judge_features must never open or read file contents")
+
+    monkeypatch.setattr(builtins, "open", forbid)
+    monkeypatch.setattr(Path, "open", forbid)
+    monkeypatch.setattr(Path, "read_bytes", forbid)
+    monkeypatch.setattr(Path, "read_text", forbid)
+
+    ready = Settings(
+        display=DisplaySettings(enabled=False, i2c_bus=99),
+        unlock=UnlockSettings(mode="practice", face_file=str(face_file), models_dir=str(models_dir)),
+        gestures=GestureSettings(hand_tracking=True, hand_python=str(hand_py), hand_model=str(hand_model)),
+    )
+    by_name = {r.name: r for r in check.judge_features(ready)}
+    assert by_name["OLED"].status == OK and "turned off" in by_name["OLED"].detail
+    assert by_name["Face unlock"].status == OK and "1 model file" in by_name["Face unlock"].detail
+    assert by_name["Hand tracking"].status == OK and by_name["Hand tracking"].detail == "ready."
+
+    missing = Settings(
+        display=DisplaySettings(enabled=True, i2c_bus=99),
+        unlock=UnlockSettings(mode="practice", face_file=str(tmp_path / "none.npz"), models_dir=str(tmp_path / "nomodels")),
+        gestures=GestureSettings(hand_tracking=True, hand_python=str(tmp_path / "nopy"), hand_model=str(tmp_path / "nomodel")),
+    )
+    by_name = {r.name: r for r in check.judge_features(missing)}
+    assert by_name["OLED"].status == WARNING and "/dev/i2c-99 missing" in by_name["OLED"].detail
+    assert by_name["Face unlock"].status == NOT_YET
+    assert by_name["Hand tracking"].status == NOT_YET
+
+    partial = Settings(
+        display=DisplaySettings(enabled=False, i2c_bus=99),
+        unlock=UnlockSettings(mode="practice", face_file=str(face_file), models_dir=str(tmp_path / "nomodels")),
+        gestures=GestureSettings(hand_tracking=True, hand_python=str(hand_py), hand_model=str(tmp_path / "nomodel")),
+    )
+    by_name = {r.name: r for r in check.judge_features(partial)}
+    assert by_name["Face unlock"].status == WARNING and "no .onnx models" in by_name["Face unlock"].detail
+    assert by_name["Hand tracking"].status == WARNING and "model file missing" in by_name["Hand tracking"].detail
+
+    off = Settings(
+        display=DisplaySettings(enabled=False, i2c_bus=99),
+        unlock=UnlockSettings(mode="off"),
+        gestures=GestureSettings(hand_tracking=False),
+    )
+    by_name = {r.name: r for r in check.judge_features(off)}
+    assert all(r.status == OK and "turned off" in r.detail for r in by_name.values())
+
+
+def test_report_extra_results_do_not_derail_next_step():
+    core = [check.Result(OK, "Power", "steady."), check.Result(OK, "Keyboard mode", "ready.")]
+    extras = [
+        check.Result(WARNING, "System", "couldn't read system status."),
+        check.Result(WARNING, "OLED", "/dev/i2c-1 missing (optional)."),
+        check.Result(NOT_YET, "Face unlock", "no face enrolled yet (run desk-face)."),
+        check.Result(NOT_YET, "Hand tracking", "not installed (optional; run setup/get-hands.sh)."),
+    ]
+    text = check.report(core, {}, True, extra_results=extras)
+    assert "SYSTEM AND OPTIONAL FEATURES" in text
+    assert "OLED: /dev/i2c-1 missing (optional)." in text
+    assert "Face unlock: no face enrolled yet" in text
+    assert "Hand tracking: not installed" in text
+    assert "Everything works." in text
