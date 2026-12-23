@@ -51,7 +51,9 @@ class UsbKeyboard:
 
     def press(self, modifiers: int, key: int, hold_seconds: float = 0.02) -> None:
         # Non-blocking, so an unplugged cable raises an error instead of freezing the program.
-        flags = os.O_WRONLY | getattr(os, "O_NONBLOCK", 0)
+        # O_APPEND does nothing to the keyboard device, but lets the splitter-day
+        # rehearsal (tests/virtual_desk.py) stand a plain file in for it.
+        flags = os.O_WRONLY | getattr(os, "O_NONBLOCK", 0) | os.O_APPEND
         fd = os.open(self.device, flags)
         try:
             pressed = False

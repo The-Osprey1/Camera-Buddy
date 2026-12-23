@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Callable
 
 from . import protocol
@@ -14,6 +15,9 @@ log = logging.getLogger(__name__)
 # The helper sends the lock status every 2 seconds. If it goes quiet for this
 # long, the Pi treats the lock status as unknown.
 STALE_SECONDS = 10.0
+# The helper refreshes CALL ON while a call is active. If it goes quiet for this
+# long (helper stopped or cable unplugged), the Pi clears "on call" safely.
+CALL_STALE_SECONDS = 30.0
 # A message the PC doesn't take within this long is dropped, so a PC that isn't
 # reading (helper not running, PC asleep) can never hold the Pi up.
 WRITE_TIMEOUT = 0.1
@@ -26,15 +30,26 @@ class HelperLink:
         on_pause: Callable[[], None],
         clock=time.monotonic,
         on_pin: Callable[[str], None] | None = None,
+        on_call_change: Callable[[bool], None] | None = None,
+        on_focus_start: Callable[[int | None], None] | None = None,
+        on_focus_stop: Callable[[], None] | None = None,
+        call_timeout: float = CALL_STALE_SECONDS,
     ):
         self.device = device
         self.on_pause = on_pause
         self.on_pin = on_pin
+        self.on_call_change = on_call_change
+        self.on_focus_start = on_focus_start
+        self.on_focus_stop = on_focus_stop
+        self.call_timeout = call_timeout
         self.clock = clock
         self._status: str | None = None
         self._heard_at: float | None = None
         self._input_age: float | None = None
         self._input_at: float | None = None
+        self._call_active = False
+        self._call_at: float | None = None
+        self._pc_time: tuple[datetime, float] | None = None
         self._port = None
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
@@ -68,7 +83,30 @@ class HelperLink:
         with self._lock:
             return None if self._heard_at is None else self.clock() - self._heard_at
 
+    @property
+    def on_call(self) -> bool:
+        """True if the helper reported an active call recently enough not to be stale."""
+        with self._lock:
+            if not self._call_active or self._call_at is None:
+                return False
+            return self.clock() - self._call_at <= self.call_timeout
+
+    def local_time(self) -> datetime | None:
+        """The PC's local date and time now, or None if the helper hasn't said yet. Counted
+        on from the last TIME message with the Pi's steady clock, so it stays right while
+        the helper is away."""
+        with self._lock:
+            if self._pc_time is None:
+                return None
+            told, at = self._pc_time
+            return told + timedelta(seconds=self.clock() - at)
+
     def handle(self, line: bytes | str) -> None:
+        told = protocol.parse_time(line)
+        if told is not None:
+            with self._lock:
+                self._pc_time = (told, self.clock())
+            return
         pin = protocol.parse_pin(line)
         if pin is not None:
             if self.on_pin is not None:
@@ -79,18 +117,45 @@ class HelperLink:
             with self._lock:
                 self._input_age, self._input_at = seconds, self.clock()
             return
+        focus_minutes = protocol.parse_focus_start(line)
+        if focus_minutes is not None:
+            if self.on_focus_start is not None:
+                self.on_focus_start(focus_minutes)
+            return
         message = protocol.parse(line, protocol.FROM_PC)
         if message is None:
             return
         if message == protocol.PAUSE:
             self.on_pause()
             return
+        if message == protocol.CALL_ON:
+            with self._lock:
+                self._call_active = True
+                self._call_at = self.clock()
+            if self.on_call_change is not None:
+                self.on_call_change(True)
+            return
+        if message == protocol.CALL_OFF:
+            with self._lock:
+                self._call_active = False
+                self._call_at = None
+            if self.on_call_change is not None:
+                self.on_call_change(False)
+            return
+        if message == protocol.FOCUS_START:
+            if self.on_focus_start is not None:
+                self.on_focus_start(None)
+            return
+        if message == protocol.FOCUS_STOP:
+            if self.on_focus_stop is not None:
+                self.on_focus_stop()
+            return
         with self._lock:
             self._status = message
             self._heard_at = self.clock()
 
     def send(self, message: str) -> None:
-        assert message in protocol.FROM_PI
+        assert protocol.sendable(message)
         with self._write_lock:
             port = self._port
             if port is None:
