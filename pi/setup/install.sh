@@ -46,11 +46,14 @@ for part in desk_presence setup; do
     mv "/opt/desk-presence/$part.new" "/opt/desk-presence/$part"
 done
 rm -rf /opt/desk-presence/desk_presence.old /opt/desk-presence/setup.old
+cp "$HERE/config.example.toml" /opt/desk-presence/config.example.toml.new
+chmod 644 /opt/desk-presence/config.example.toml.new
+mv /opt/desk-presence/config.example.toml.new /opt/desk-presence/config.example.toml
 sync
-chmod +x /opt/desk-presence/setup/*.sh /opt/desk-presence/setup/desk-check /opt/desk-presence/setup/desk-face
+chmod +x /opt/desk-presence/setup/*.sh /opt/desk-presence/setup/desk-check /opt/desk-presence/setup/desk-face /opt/desk-presence/setup/desk-ready /opt/desk-presence/setup/desk-body
 # desk-check or desk-face may be the one running this (through update.sh), so swap
 # them in one step instead of writing over them.
-for tool in desk-check desk-face; do
+for tool in desk-check desk-face desk-ready desk-body; do
     cp "/opt/desk-presence/setup/$tool" "/usr/local/bin/$tool.new"
     mv "/usr/local/bin/$tool.new" "/usr/local/bin/$tool"
 done

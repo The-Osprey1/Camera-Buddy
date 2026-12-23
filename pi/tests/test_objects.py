@@ -1121,3 +1121,70 @@ def test_get_objects_bash_syntax_and_behavior(tmp_path):
     assert res4.returncode != 0
     assert not (models_fail / "object_detection_nanodet_2022nov.onnx").exists()
     assert not list(models_fail.glob("*.part"))
+
+
+def test_pacer_peek_is_non_mutating_and_app_wants_images_idles(tmp_path):
+    pacer = objects.Pacer(ObjectSettings(idle_seconds=30.0))
+    assert pacer.peek(0.0, False) is True
+    assert pacer._since == float("-inf")
+    assert pacer.due(0.0, False) is True
+    assert pacer._since == 0.0
+    assert pacer.peek(1.0, False) is True
+    assert pacer.peek(10.0, False) is False
+    assert pacer._since == 0.0
+    assert pacer.peek(10.0, True) is True
+    assert pacer.peek(30.0, False) is True
+    assert pacer._since == 0.0
+
+    s = Settings(
+        event_log=str(tmp_path / "events.jsonl"),
+        practice_mode=True,
+        gestures=config.GestureSettings(enabled=False),
+        objects=ObjectSettings(idle_seconds=30.0),
+    )
+    obj = FakeObjects()
+    app = DeskPresence(s, PracticeKeyboard(), LivePC("2468"), EventLog(s.event_log), objects=obj)
+    app.handle(frame(0.0, [person()]))
+    app.handle(frame(0.6, [person()]))
+    assert app.wants_images is True  # burst window just started at 0.6
+    app.handle(frame(10.0, [person()]))
+    assert app.wants_images is False  # idle window skips 30 FPS image copies
+    app.handle(frame(31.0, [person()]))
+    assert app.wants_images is True  # next burst starts
+
+
+def test_object_tracker_clears_sent_handles_none_proc_and_early_death_backoff(tmp_path):
+    now = [0.0]
+    crash = tmp_path / "crash.py"
+    crash.write_text('print(\'{"error": "boom"}\', flush=True)\n', encoding="utf-8")
+    tracker = ObjectTracker([sys.executable, str(crash)], clock=lambda: now[0])
+    tracker._sent = {1: 0.0, 2: 0.1}
+    assert tracker.start() is True
+    assert tracker._sent == {}
+
+    deadline = time.monotonic() + 10
+    while tracker.running and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)
+    assert tracker.early_deaths == 1
+    assert tracker.retry_after == pytest.approx(objects.RESTART_SECONDS)
+    assert tracker.active is True
+    assert not tracker.start()
+
+    # Second early death permanently disables the tracker instead of spinning forever.
+    now[0] += objects.RESTART_SECONDS + 1.0
+    assert tracker.start() is True
+    deadline = time.monotonic() + 10
+    while tracker.running and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)
+    assert tracker.early_deaths == objects.MAX_EARLY_DEATHS
+    assert tracker.active is False
+    now[0] += 1000.0
+    assert tracker.start() is False
+
+    # show() with a cleared proc doesn't raise AttributeError.
+    t2 = ObjectTracker([sys.executable, str(crash)], clock=lambda: now[0])
+    t2.start = lambda: True
+    t2.proc = None
+    t2.show(np.zeros((32, 32, 3), dtype=np.uint8))

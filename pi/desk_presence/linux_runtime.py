@@ -283,6 +283,9 @@ def collect_health(
             "face_models_dir_exists": _path_is_dir(settings.unlock.models_dir),
             "hand_python_exists": _path_is_file(settings.gestures.hand_python),
             "hand_model_exists": _path_is_file(settings.gestures.hand_model),
+            "objects_model_exists": _path_is_file(settings.objects.model),
+            "expressions_model_exists": _path_is_file(settings.expressions.model),
+            "habits_dir_exists": _path_is_dir(settings.habits.folder),
         },
     }
 
@@ -405,7 +408,10 @@ def format_health(data: dict[str, Any]) -> str:
             f"face enrolled: {_yes_no(readiness.get('face_file_exists'))}, "
             f"face models: {_yes_no(readiness.get('face_models_dir_exists'))}, "
             f"hand python: {_yes_no(readiness.get('hand_python_exists'))}, "
-            f"hand model: {_yes_no(readiness.get('hand_model_exists'))}"
+            f"hand model: {_yes_no(readiness.get('hand_model_exists'))}, "
+            f"objects model: {_yes_no(readiness.get('objects_model_exists'))}, "
+            f"expressions model: {_yes_no(readiness.get('expressions_model_exists'))}, "
+            f"habits dir: {_yes_no(readiness.get('habits_dir_exists'))}"
         ),
     ]
     return "\n".join(lines)
