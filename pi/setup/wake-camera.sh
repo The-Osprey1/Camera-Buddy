@@ -3,6 +3,8 @@
 # After a cold power-on, the AI Camera's helper chip (an RP2040) sometimes isn't awake yet
 # when Linux first looks for it. Linux doesn't ask again, so the camera stays missing until
 # someone restarts the Pi. This asks again. It does nothing when the camera is fine.
+# Don't test it by unbinding a working camera: that upsets the kernel's video driver until
+# the Pi restarts, which isn't what a cold power-on does.
 # It never fails: without a camera, the program itself says what's wrong.
 I2C="${I2C_ROOT:-/sys/bus/i2c}"
 DRIVER="$I2C/drivers/rp2040-gpio-bridge"
