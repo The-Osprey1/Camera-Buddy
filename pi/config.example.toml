@@ -212,6 +212,38 @@ warm_night_kelvin = 3200.0
 hint_hold_seconds = 30.0
 hint_cooldown_seconds = 1800.0
 
+[air_macros]
+# Steady held finger-count "air macro pad" (uses hand tracking from [gestures]).
+# Hold a raised hand still with a mapped finger count to run a safe allowlisted action.
+# Always starts in practice mode: writes down what it would do (`would_macro`) and sends
+# nothing until BOTH practice_mode at the top of this file AND practice_mode here are false.
+enabled = true
+practice_mode = true
+# How long to hold the finger count steadily before firing (seconds).
+hold_seconds = 1.2
+# Quiet period after any macro or built-in gesture fires (seconds).
+cooldown_seconds = 3.0
+# Brief single-frame flickers or dropouts up to this long won't reset a hold (seconds).
+grace_seconds = 0.25
+# How far above the bottom of the picture (the desk, 0 to 1) your hand must be raised.
+# 0.30 ignores hands resting near the desk or keyboard (upper 70% of the picture only).
+min_hand_y_above_desk = 0.30
+# Never fire a macro while the PC's keyboard or mouse was used this recently (seconds).
+# Shorter than [presence] typing_grace_seconds so you can pause typing, raise your hand,
+# and trigger a macro promptly. 0 turns the check off.
+typing_grace_seconds = 2.0
+# Allowlisted actions only ("" disables that finger count):
+#   "media_play_pause", "media_next", "media_prev",
+#   "volume_up", "volume_down", "volume_mute", "mic_mute"
+# 1 (point to lock), 2 (peace sign) and 5 (open palm to pause) are left blank by default
+# so air macros never clash with built-in hand gestures.
+zero_fingers = ""
+one_finger = ""
+two_fingers = ""
+three_fingers = "mic_mute"
+four_fingers = "media_next"
+five_fingers = ""
+
 [focus]
 # "On Call" meeting guard and visual OLED Pomodoro focus timer.
 # The Windows helper checks locally whether an app is using your mic or webcam (no

@@ -180,6 +180,50 @@ class GestureSettings:
     victory: bool = True
 
 
+# Allowlisted actions for finger-count air macros ("" disables that finger count).
+# Fixed allowlist only: never arbitrary key names or shell commands.
+AIR_MACRO_ACTIONS = (
+    "",
+    "media_play_pause",
+    "media_next",
+    "media_prev",
+    "volume_up",
+    "volume_down",
+    "volume_mute",
+    "mic_mute",
+)
+
+
+@dataclass
+class AirMacroSettings:
+    # Steady held finger-count macros ("air macro pad", see air_macros.py).
+    # Uses hand tracking from [gestures].
+    enabled: bool = True
+    # Practice mode writes down what macro it would run and presses no keys / sends nothing.
+    # Live dispatch runs only when BOTH global practice_mode and this setting are false.
+    practice_mode: bool = True
+    # How long a mapped finger count must be held steadily before firing.
+    hold_seconds: float = 1.2
+    # Shared refractory cooldown after any macro or built-in gesture fires.
+    cooldown_seconds: float = 3.0
+    # Brief single-frame flickers or dropouts up to this long don't reset a hold.
+    grace_seconds: float = 0.25
+    # How far above the bottom of the camera picture (the desk, 0 to 1) the hand must be
+    # raised. 0.30 ignores hands resting near the desk or keyboard (y > 0.70).
+    min_hand_y_above_desk: float = 0.30
+    # Never fire a macro while the PC keyboard or mouse was used this recently. 0 turns it off.
+    typing_grace_seconds: float = 2.0
+    # Allowlisted action per held finger count ("" = disabled).
+    # 1 (point-lock), 2 (peace/play-pause) and 5 (open-palm pause) stay unmapped by default
+    # so they never clash with built-in hand gestures.
+    zero_fingers: str = ""
+    one_finger: str = ""
+    two_fingers: str = ""
+    three_fingers: str = "mic_mute"
+    four_fingers: str = "media_next"
+    five_fingers: str = ""
+
+
 @dataclass
 class CameraSettings:
     # Optional IMX500 dual-stream mode: keeps 640x480 lores for pose/gestures/hands while
@@ -522,6 +566,7 @@ class Settings:
     gestures: GestureSettings = field(default_factory=GestureSettings)
     camera: CameraSettings = field(default_factory=CameraSettings)
     lighting: LightingSettings = field(default_factory=LightingSettings)
+    air_macros: AirMacroSettings = field(default_factory=AirMacroSettings)
     focus: FocusSettings = field(default_factory=FocusSettings)
     expressions: ExpressionSettings = field(default_factory=ExpressionSettings)
     games: GameSettings = field(default_factory=GameSettings)
@@ -690,6 +735,26 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("display.rotate must be 0 or 180 degrees")
     _validate_camera(settings.camera)
     _validate_lighting(settings.lighting)
+    m = settings.air_macros
+    if not (0.1 <= m.hold_seconds <= 10.0):
+        raise ValueError("air_macros.hold_seconds must be between 0.1 and 10")
+    if not (0.0 <= m.cooldown_seconds <= 60.0):
+        raise ValueError("air_macros.cooldown_seconds must be between 0 and 60")
+    if not (0.0 <= m.grace_seconds <= 2.0):
+        raise ValueError("air_macros.grace_seconds must be between 0 and 2")
+    if not (0.0 <= m.min_hand_y_above_desk <= 1.0):
+        raise ValueError("air_macros.min_hand_y_above_desk must be between 0 and 1")
+    if not (0.0 <= m.typing_grace_seconds <= 60.0):
+        raise ValueError("air_macros.typing_grace_seconds must be between 0 and 60")
+    for field_name in (
+        "zero_fingers", "one_finger", "two_fingers",
+        "three_fingers", "four_fingers", "five_fingers",
+    ):
+        action = getattr(m, field_name)
+        if action not in AIR_MACRO_ACTIONS:
+            raise ValueError(
+                f"air_macros.{field_name} must be one of {AIR_MACRO_ACTIONS}, got {action!r}"
+            )
     focus = settings.focus
     if not (1 <= focus.work_minutes <= 240):
         raise ValueError("focus.work_minutes must be between 1 and 240")
