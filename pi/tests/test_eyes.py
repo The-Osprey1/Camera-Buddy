@@ -233,3 +233,18 @@ def test_steady_beat_even_when_drawing_is_slow():
         d._tick(t)
         t = d._next_tick + 0.004
     assert d._next_tick - 10.0 == pytest.approx(91 / 30, abs=0.2)
+
+
+def test_game_fist_pump_uses_beat_progress_not_wall_clock():
+    from desk_presence.games import GameView
+
+    def render_fist(beat_progress: float, now: float):
+        v = GameView("count", "ROCK...", beat=0, beat_progress=beat_progress)
+        look = choose(seen(game=v), now)
+        image = draw(look, look.x, look.y, now=now)
+        return image.crop((100, 10, 128, 40)).tobytes()
+
+    # Different beat_progress at the same wall-clock `now` moves the fist.
+    assert render_fist(0.0, now=1.0) != render_fist(0.5, now=1.0)
+    # Same beat_progress at different wall-clock `now` produces identical fist pixels.
+    assert render_fist(0.25, now=0.0) == render_fist(0.25, now=0.3)
