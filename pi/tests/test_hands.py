@@ -1195,3 +1195,44 @@ def test_new_hand_config_backward_compat_and_validation(tmp_path):
     ):
         with pytest.raises(ValueError):
             HandTracker(["python", "-m", "x"], **kw)
+
+
+def test_hands_raw_returns_unsmoothed_hands_with_freshness(tmp_path):
+    worker = tmp_path / "flip_worker.py"
+    worker.write_text(textwrap.dedent("""
+        import sys
+        from desk_presence.hands import Hand, encode_hands, read_frame
+        print('{"ready": true}', flush=True)
+        signs = ["fist", "fist", "fist", "palm"]
+        i = 0
+        while True:
+            got = read_frame(sys.stdin.buffer)
+            if got is None:
+                break
+            _image, millis = got
+            sign = signs[min(i, len(signs) - 1)]
+            i += 1
+            print(encode_hands(millis, [Hand(0.7, 0.35, 0.7, 0.42, 0.1, sign, 0.9)]), flush=True)
+    """))
+    now = [10.0]
+    tracker = HandTracker(
+        [sys.executable, str(worker)], fps=50.0, clock=lambda: now[0],
+        pose_gate=False, roi_enabled=False, smooth_window=5,
+    )
+    img = np.zeros((480, 640, 3), dtype=np.uint8)
+    assert tracker.hands_raw(now[0]) is None
+    try:
+        tracker.start()
+        assert tracker._ready.wait(timeout=10)
+        for expected in range(1, 5):
+            tracker.show(img, now=now[0])
+            _wait_processed(tracker, expected)
+            now[0] += 0.05
+        # 3 fists then 1 palm: smoothed view stays "fist", raw view immediately sees "palm".
+        assert tracker.hands(now[0])[0].sign == "fist"
+        assert tracker.hands_raw(now[0])[0].sign == "palm"
+        # Stale raw results expire with the same FRESH_SECONDS semantics as hands().
+        assert tracker.hands_raw(now[0] + hands.FRESH_SECONDS + 1.0) == []
+    finally:
+        tracker.stop()
+    assert tracker.hands_raw(now[0]) is None
