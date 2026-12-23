@@ -102,13 +102,51 @@ def test_head_turns_calmly_towards_you_and_stops_in_the_middle():
         pt.update(t, SEATED, you, paused=False)
     # Aimed once (the pictures lag the motors), not again on the way.
     assert pt.target[0] == pytest.approx(19.8)
-    assert pan.angles[-1] == pytest.approx(18.0)  # 60 degrees a second, 0.3 s
+    assert pan.angles[-1] == pytest.approx(7.2)  # easing in: 12, 24, 36 degrees a second
     t += 0.1
     pt.update(t, SEATED, person(x=0.55), paused=False)  # inside the deadband now: hold the target
-    for _ in range(5):
+    for _ in range(10):
         t += 0.1
         pt.update(t, SEATED, person(x=0.5), paused=False)
     assert pt.pan == pytest.approx(19.8)
+
+
+def test_every_move_eases_in_and_out_and_a_quarter_turn_takes_long_enough():
+    """The servo check: the servos only cope if a 90 degree turn takes 0.75 s or more and
+    starts and stops gently."""
+    for kw in ({}, {"max_speed": 120.0, "max_accel": 640.0}):  # the defaults, and the fastest allowed
+        pt, (pan, _) = pan_tilt(pan_min=-90.0, pan_max=90.0, pan_home=-45.0, **kw)
+        pt.target = (45.0, pt.tilt)
+        t, speeds, last = 0.0, [], pt.pan
+        while pt.pan != 45.0 and t < 10:
+            pt._step(0.02)
+            t += 0.02
+            speeds.append((pt.pan - last) / 0.02)
+            last = pt.pan
+        assert t >= 0.75
+        assert speeds[0] <= pt.s.max_accel * 0.02 + 1e-6  # no sudden start
+        assert speeds[-1] < speeds[len(speeds) // 2] or len(speeds) < 3  # slowing at the end
+        assert max(speeds) <= pt.s.max_speed + 1e-6
+        assert all(abs(b - a) <= pt.s.max_accel * 0.02 + 1e-6 for a, b in zip(speeds, speeds[1:-1]))
+
+
+@pytest.mark.parametrize("text", ["[motors]\nmax_speed = 200.0\n", "[motors]\nmax_accel = 1000.0\n"])
+def test_settings_cannot_make_the_servos_move_too_fast(tmp_path, text):
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        config.load(path)
+
+
+def test_going_home_glides_and_then_lets_go():
+    pt, (pan, tilt) = pan_tilt()
+    pt.pan, pt.target = 40.0, (40.0, pt.tilt)
+    pan.angles.clear()  # forget the start-up position
+    pt.home(sleep=lambda s: None)
+    assert pt.pan == MotorSettings().pan_home
+    steps = [b - a for a, b in zip([40.0] + pan.angles, pan.angles)]
+    assert len(steps) > 20 and max(abs(x) for x in steps) < 2.0  # many small steps, no jump
+    assert pan.released and tilt.released
 
 
 def test_head_never_passes_its_limits_and_does_not_tilt_unless_asked():

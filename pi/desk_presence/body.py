@@ -218,6 +218,7 @@ class PanTilt:
         self.pan = settings.pan_home
         self.tilt = settings.tilt_home
         self.target = (self.pan, self.tilt)
+        self.speed = (0.0, 0.0)  # degrees a second, pan and tilt
         self.last_time: float | None = None
         self.last_seen: float | None = None
         self.still_since: float | None = None
@@ -252,11 +253,7 @@ class PanTilt:
             self.target = self._clamp(pan, tilt)
         elif state is State.AWAY and (self.last_seen is None or now - self.last_seen >= s.home_after_seconds):
             self.target = (s.pan_home, s.tilt_home)
-        step = s.max_speed * dt
-        pan = self.pan + max(-step, min(step, self.target[0] - self.pan))
-        tilt = self.tilt + max(-step, min(step, self.target[1] - self.tilt))
-        self.moved = abs(pan - self.pan) > 0.05 or abs(tilt - self.tilt) > 0.05
-        self.pan, self.tilt = pan, tilt
+        self.moved = self._step(dt)
         if self.moved:
             self.still_since = None
             self._send()
@@ -265,6 +262,41 @@ class PanTilt:
                 self.still_since = now
             elif now - self.still_since >= s.release_after_seconds:
                 self._release()
+
+    def _ease(self, pos: float, speed: float, target: float, dt: float) -> tuple[float, float]:
+        """One step of an eased move: speed up gently, cruise at max_speed, and slow down
+        in time to stop on the target. The servos aren't strong enough for sudden starts."""
+        s = self.s
+        gap = target - pos
+        if abs(gap) < 0.05 and abs(speed) <= s.max_accel * max(dt, 0.02):
+            return target, 0.0
+        wanted = math.copysign(min(s.max_speed, math.sqrt(2 * s.max_accel * abs(gap))), gap)
+        change = s.max_accel * dt
+        speed += max(-change, min(change, wanted - speed))
+        new = pos + speed * dt
+        if (target - new) * gap < 0:  # would pass the target: stop on it
+            return target, 0.0
+        return new, speed
+
+    def _step(self, dt: float) -> bool:
+        pan, pan_speed = self._ease(self.pan, self.speed[0], self.target[0], dt)
+        tilt, tilt_speed = self._ease(self.tilt, self.speed[1], self.target[1], dt)
+        moved = abs(pan - self.pan) > 0.01 or abs(tilt - self.tilt) > 0.01
+        self.pan, self.tilt, self.speed = pan, tilt, (pan_speed, tilt_speed)
+        return moved
+
+    def move_to(self, pan: float, tilt: float, sleep=time.sleep, tick: float = 0.02,
+                timeout: float = 5.0) -> None:
+        """Glide to an angle and wait there (desk-body, and going home on stop)."""
+        self.target = self._clamp(pan, tilt)
+        waited = 0.0
+        while waited < timeout:
+            if self._step(tick):
+                self._send()
+            elif self.speed == (0.0, 0.0) and (self.pan, self.tilt) == self.target:
+                break
+            sleep(tick)
+            waited += tick
 
     def _send(self) -> None:
         if self.servos is not None:
@@ -277,11 +309,10 @@ class PanTilt:
             for servo in self.servos:
                 servo.release()
 
-    def home(self) -> None:
-        """Straight back to the rest position (on stop)."""
-        self.pan, self.tilt = self.s.pan_home, self.s.tilt_home
-        self.target = (self.pan, self.tilt)
-        self._send()
+    def home(self, sleep=time.sleep) -> None:
+        """Glide back to the rest position and let go (on stop)."""
+        self.move_to(self.s.pan_home, self.s.tilt_home, sleep=sleep)
+        self._release()
 
 
 # --- light ring -------------------------------------------------------------------------
@@ -718,18 +749,15 @@ def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_ro
                                   "sudo /opt/desk-presence/setup/enable-v3-hardware.sh and restart"))
     else:
         try:
+            head = PanTilt(m, settings.presence.min_keypoint_score, (pan, tilt))
             say("Turning the head: home, then to its left, then to its right, then home.")
             for angle in (m.pan_home, max(m.pan_min, -30.0), min(m.pan_max, 30.0), m.pan_home):
-                pan.move(angle)
-                tilt.move(m.tilt_home)
-                sleep(0.8)
+                head.move_to(angle, m.tilt_home, sleep=sleep)
+                sleep(0.3)
             say("Tilting: up, then home.")
-            tilt.move(min(m.tilt_max, m.tilt_home + 15.0))
-            sleep(0.8)
-            tilt.move(m.tilt_home)
-            sleep(0.8)
-            pan.release()
-            tilt.release()
+            head.move_to(m.pan_home, min(m.tilt_max, m.tilt_home + 15.0), sleep=sleep)
+            sleep(0.3)
+            head.home(sleep=sleep)
             answer = ask("Did it turn to its own left first, then right, and tilt up? [y/n] ").strip().lower()
             if answer.startswith("y"):
                 results.append(("Motors", "OK: set enabled = true under [motors]"))

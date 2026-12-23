@@ -527,8 +527,13 @@ class MotorSettings:
     camera_vfov_degrees: float = 52.0
     # Don't move for a head this close to the middle (share of the picture).
     deadband: float = 0.08
-    # Top speed, in degrees a second, so the head moves calmly.
+    # Top speed, in degrees a second, so the head moves calmly. At most 120: the
+    # servos are only strong enough if a 90 degree turn takes 0.75 s or more.
     max_speed: float = 60.0
+    # How quickly a move speeds up and slows down, in degrees a second per second.
+    # Every move eases in and out; at most 640 for the same reason. With 120 and a top
+    # speed of 60, a 90 degree turn takes 2 s and a 20 degree one about 0.8 s.
+    max_accel: float = 120.0
     # Let go of a servo this long after it stops (no buzzing, less power).
     release_after_seconds: float = 0.6
 
@@ -954,6 +959,10 @@ def _check_body(settings: Settings) -> None:
         raise ValueError("motors camera field of view must be between 0 and 180 degrees")
     if not 0 <= m.deadband < 0.5 or m.max_speed <= 0 or m.home_after_seconds < 0 or m.release_after_seconds < 0:
         raise ValueError("motors.deadband must be 0 to 0.5, max_speed more than 0, and times 0 or more")
+    # The servo check: they only hold up if a 90 degree turn takes at least 0.75 s.
+    if not 0 < m.max_speed <= 120 or not 0 < m.max_accel <= 640:
+        raise ValueError("motors.max_speed must be above 0 and at most 120, max_accel above 0 and at most 640 "
+                         "(a 90 degree turn must take 0.75 s or more)")
     if m.driver not in ("pca9685", "pwm"):
         raise ValueError('motors.driver must be "pca9685" or "pwm"')
     if m.driver == "pca9685" and max(m.pan_channel, m.tilt_channel) > 15:

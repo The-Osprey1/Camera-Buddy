@@ -553,6 +553,10 @@ tilt_home = 10.0
 home_after_seconds = 20.0
 # Degrees a second.
 max_speed = 60.0
+# Every move eases in and out (degrees a second per second). The servos are only strong
+# enough if a 90 degree turn takes 0.75 s or more, so max_speed is capped at 120 and
+# max_accel at 640.
+max_accel = 120.0
 
 [light_ring]
 # 20-light Grove RGB LED Ring (WS2813) on the Adafruit NeoDriver (two-wire bus, address 0x60).
