@@ -15,6 +15,7 @@ from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
 from .expressions import ExpressionDetector, head_box
 from .eyes import HELLO_SECONDS
+from .focus import FocusController
 from .games import RockPaperScissors
 from .gestures import GestureDetector
 from .habits import HabitTracker, day_line
@@ -116,6 +117,7 @@ class DeskPresence:
         self.object_pacer = Pacer(settings.objects)
         self._object_note = ""
         self.last_had_body = False
+        self.focus = FocusController(settings.focus)
         # Your face while you look at Buddy (expressions.ExpressionTracker), or None.
         self.expressions = expressions
         self.expression_detector = ExpressionDetector(settings.expressions)
@@ -197,6 +199,55 @@ class DeskPresence:
             if self._display_snapshot is not None:
                 self._publish_display_locked(replace(self._display_snapshot, pause_until=until))
 
+    def _refresh_focus_display(self, now: float) -> None:
+        st = self.focus.status(now)
+        with self._display_lock:
+            if self._display_snapshot is not None:
+                self._publish_display_locked(replace(
+                    self._display_snapshot,
+                    on_call=st.on_call,
+                    focus_label=st.label,
+                    focus_progress=st.progress,
+                ))
+
+    def set_on_call(self, active: bool, now: float | None = None) -> None:
+        at = self.clock() if now is None else now
+        for ev in self.focus.set_call(active, at):
+            self.events.write(ev.kind, **ev.details)
+        self._refresh_focus_display(at)
+
+    def start_focus(self, minutes: int | None = None, now: float | None = None) -> None:
+        at = self.clock() if now is None else now
+        try:
+            events = self.focus.start_focus(at, minutes)
+        except ValueError as e:
+            log.warning("Ignoring invalid focus duration: %s", e)
+            return
+        for ev in events:
+            self.events.write(ev.kind, **ev.details)
+        self._refresh_focus_display(at)
+
+    def stop_focus(self, now: float | None = None) -> None:
+        at = self.clock() if now is None else now
+        for ev in self.focus.stop_focus():
+            self.events.write(ev.kind, **ev.details)
+        self._refresh_focus_display(at)
+
+    def _call_lock_holding(
+        self, obs: Observation, pc_locked: bool | None, paused: bool, input_age: float | None
+    ) -> bool:
+        if (
+            obs.state is not State.AWAY
+            or not self.policy.armed
+            or pc_locked is True
+            or paused
+            or self.policy.typing(input_age)
+        ):
+            return False
+        absent_since = obs.time if self.policy.absent_since is None else self.policy.absent_since
+        away_for = max(0.0, obs.time - absent_since)
+        return self.focus.should_hold_lock_live(obs.time, away_for)
+
     def handle(self, frame: Frame) -> None:
         if frame.time - self._watchdog_at >= WATCHDOG_EVERY:
             self._watchdog_at = frame.time
@@ -215,14 +266,24 @@ class DeskPresence:
             self.events.write("resumed", reason="pause ran out")
             self.helper.send(protocol.RESUMED)
 
+        for ev in self.focus.step(frame.time, paused):
+            self.events.write(ev.kind, **ev.details)
+            if ev.kind == "focus_done":
+                self._display_action = ("FOCUS DONE", frame.time + RESULT_SECONDS)
+            elif ev.kind == "focus_break_done":
+                self._display_action = ("BREAK DONE", frame.time + RESULT_SECONDS)
+
         pc_locked = self.helper.pc_locked
         self.report_camera(obs, pc_locked)
-        for decision in self.policy.step(seen, pc_locked, paused, self.input_age()):
+        input_age = self.input_age()
+        call_holding = self._call_lock_holding(seen, pc_locked, paused, input_age)
+        for decision in self.policy.step(seen, pc_locked, paused or call_holding, input_age):
             if decision.action == "dim":
                 self.events.write("dimmed", reason=decision.reason)
                 self.helper.send(protocol.DIM)
             elif decision.action == "undim":
-                self.events.write("undimmed", reason=decision.reason)
+                reason = "on a call" if call_holding and not paused else decision.reason
+                self.events.write("undimmed", reason=reason)
                 self.helper.send(protocol.UNDIM)
             elif decision.action == "lock_held":
                 self._set_display_action("HELD: TYPING", frame.time + RESULT_SECONDS)
@@ -232,9 +293,30 @@ class DeskPresence:
                 self.events.write("second_person", reason=decision.reason)
                 self.helper.send(protocol.WARN_SECOND_PERSON)
             elif decision.action == "lock":
-                if obs.state is State.AWAY and self.media.on_leave(frame.time, decision.reason, self.events):
+                if seen.state is State.AWAY and self.policy.absent_since is not None:
+                    away_for = max(0.0, seen.time - self.policy.absent_since)
+                    if self.focus.should_log_would_hold(seen.time, away_for):
+                        self.events.write(
+                            "would_hold_lock_call",
+                            reason=decision.reason,
+                            away_seconds=round(away_for, 1),
+                        )
+                if seen.state is State.AWAY and self.media.on_leave(frame.time, decision.reason, self.events):
                     self.typed_at = self.clock()
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
+
+        if self.policy.absent_since is None:
+            self.focus.reset_absence_hold()
+        elif call_holding:
+            away_for = max(0.0, seen.time - self.policy.absent_since)
+            if away_for >= self.settings.presence.away_seconds and self.focus.claim_absence_hold():
+                self._set_display_action("HELD: ON CALL", frame.time + RESULT_SECONDS)
+                self.events.write(
+                    "lock_held_call",
+                    reason=f"away for {away_for:.1f} seconds, but on a call",
+                    away_seconds=round(away_for, 1),
+                )
+                self.helper.send(protocol.LOCK_HELD_CALL)
 
         confirmed_seated = (
             self.policy.armed
@@ -809,11 +891,20 @@ class DeskPresence:
     def report_display(self, frame: Frame, obs: Observation, paused: bool) -> None:
         if self.display is None:
             return
+        focus_status = self.focus.status(obs.time)
         remaining = None
         if (obs.state is State.AWAY and self.policy.armed
                 and self.policy.absent_since is not None and not paused
-                and self.helper.pc_locked is not True):
-            remaining = max(0.0, self.settings.presence.away_seconds - (obs.time - self.policy.absent_since))
+                and self.helper.pc_locked is not True
+                and not self._call_lock_holding(obs, self.helper.pc_locked, paused, self.input_age())):
+            away_rem = self.settings.presence.away_seconds - (obs.time - self.policy.absent_since)
+            if self.policy.dimmed and self.policy.dimmed_at is not None:
+                dim_rem = (self.settings.presence.away_seconds - self.settings.presence.dim_seconds) - (
+                    obs.time - self.policy.dimmed_at
+                )
+                remaining = max(0.0, away_rem, dim_rem)
+            else:
+                remaining = max(0.0, away_rem)
         with self._ui_state_lock:
             action, until = self._display_action
             card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
@@ -834,6 +925,9 @@ class DeskPresence:
             face_result=face_result, face_until=face_until,
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
+            on_call=focus_status.on_call,
+            focus_label=focus_status.label,
+            focus_progress=focus_status.progress,
             looking=self.looking and obs.state is State.SEATED,
             game=self.game.view(obs.time),
             card=card, card_until=card_until,
@@ -914,6 +1008,10 @@ def build(settings: Settings, display=None) -> DeskPresence:
         settings.helper_device,
         on_pause=lambda: holder["app"].toggle_pause(),
         on_pin=lambda pin: holder["app"].receive_pin(pin),
+        on_call_change=lambda active: holder["app"].set_on_call(active),
+        on_focus_start=lambda minutes: holder["app"].start_focus(minutes),
+        on_focus_stop=lambda: holder["app"].stop_focus(),
+        call_timeout=settings.focus.call_timeout_seconds,
     )
     from . import expressions, hands, objects
 
