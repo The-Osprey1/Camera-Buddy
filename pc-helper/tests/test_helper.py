@@ -681,6 +681,273 @@ def test_daily_summary_note_once_a_day_after_the_set_time(tmp_path, monkeypatch)
     assert len(notes) == 1
 
 
+def _decode_wav(wav_bytes: bytes):
+    import io
+    import wave
+    import numpy as np
+
+    with wave.open(io.BytesIO(wav_bytes)) as w:
+        params = (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes())
+        raw = w.readframes(w.getnframes())
+    samples = np.frombuffer(raw, dtype="<i2")
+    return params, samples
+
+
+def test_all_13_sounds_48khz_padding_no_clipping_and_uniform_loudness():
+    import math
+    import numpy as np
+
+    expected_cues = {
+        "hello", "paused", "resumed", "play_pause", "wink", "smile_back",
+        "game_you_win", "game_buddy_wins", "game_draw",
+        "would_lock", "locking", "would_unlock", "unlocking",
+        "someone_behind", "unlock_failed", "face_refused", "break_due", "sit_up",
+    }
+    assert set(desk_helper.SOUNDS) == expected_cues
+    assert set(desk_helper.SOUND_STYLES) == {"marimba", "chime", "soft"}
+    assert desk_helper.SOUND_RATE == 48000
+
+    # No harsh legacy voices anywhere in SOUNDS.
+    for name, (_meaning, notes) in desk_helper.SOUNDS.items():
+        for note in notes:
+            assert note[4] not in ("wobble", "buzz"), name
+
+    wavs_by_style = {}
+    for style in desk_helper.SOUND_STYLES:
+        whole_rms_dbs = []
+        active_rms_dbs = []
+        style_wavs = {}
+        for name, (_meaning, notes) in desk_helper.SOUNDS.items():
+            wav_bytes = desk_helper.sound(name, style=style)
+            style_wavs[name] = wav_bytes
+            (channels, width, rate, nframes), samples = _decode_wav(wav_bytes)
+            assert (channels, width, rate) == (1, 2, 48000), (style, name)
+            seconds = nframes / rate
+            assert 0.1 < seconds < 0.6, (style, name, seconds)
+
+            # Strict zero start/end samples and >=20 ms leading, >=30 ms trailing silence padding.
+            assert samples[0] == 0 and samples[-1] == 0, (style, name)
+            nonzero = np.flatnonzero(samples)
+            assert len(nonzero) > 0, (style, name)
+            lead_ms = int(nonzero[0]) * 1000.0 / rate
+            trail_ms = int(nframes - 1 - nonzero[-1]) * 1000.0 / rate
+            assert lead_ms >= 20.0, (style, name, lead_ms)
+            assert trail_ms >= 30.0, (style, name, trail_ms)
+
+            # Zero clipping (well below full-scale 32767) and negligible DC offset.
+            peak = int(np.max(np.abs(samples)))
+            assert 1000 < peak < int(32767 * 0.85), (style, name, peak)
+            assert abs(float(np.mean(samples))) <= 5.0, (style, name)
+
+            xf = samples.astype(np.float64) / 32767.0
+            whole_rms = float(np.sqrt(np.mean(xf ** 2)))
+            active = xf[int(nonzero[0]):int(nonzero[-1]) + 1]
+            active_rms = float(np.sqrt(np.mean(active ** 2)))
+            whole_db = 20.0 * math.log10(whole_rms)
+            active_db = 20.0 * math.log10(active_rms)
+            assert -24.0 <= whole_db <= -16.0, (style, name, whole_db)
+            whole_rms_dbs.append(whole_db)
+            active_rms_dbs.append(active_db)
+
+            # Internal loudness smoothness across notes inside multi-note cues (no 12 dB jumps).
+            if len(notes) > 1:
+                lead_n = round(rate * desk_helper.SOUND_LEAD_MS / 1000.0)
+                onset_dbs = []
+                for onset_ms, _s, _e, dur_ms, _v, _g in notes:
+                    s0 = lead_n + round(rate * onset_ms / 1000.0)
+                    s1 = min(len(xf), s0 + round(rate * min(dur_ms, 85) / 1000.0))
+                    seg_rms = float(np.sqrt(np.mean(xf[s0:s1] ** 2)))
+                    onset_dbs.append(20.0 * math.log10(max(seg_rms, 1e-12)))
+                assert max(onset_dbs) - min(onset_dbs) <= 4.0, (style, name, onset_dbs)
+
+        # Even desk volume across all 13 cues (<= 2.5 dB spread).
+        assert max(whole_rms_dbs) - min(whole_rms_dbs) <= 2.5, (style, whole_rms_dbs)
+        assert max(active_rms_dbs) - min(active_rms_dbs) <= 2.5, (style, active_rms_dbs)
+        assert len(set(style_wavs.values())) == len(desk_helper.SOUNDS)
+        wavs_by_style[style] = style_wavs
+
+    # All 3 presets must sound distinct for every cue.
+    for name in desk_helper.SOUNDS:
+        assert len({wavs_by_style[s][name] for s in desk_helper.SOUND_STYLES}) == 3, name
+
+
+def test_sounds_stay_in_warm_mid_register_without_piercing_highs():
+    import numpy as np
+
+    centroids = {style: {} for style in desk_helper.SOUND_STYLES}
+    for style in desk_helper.SOUND_STYLES:
+        for name in desk_helper.SOUNDS:
+            (_c, _w, rate, _n), samples = _decode_wav(desk_helper.sound(name, style=style))
+            nz = np.flatnonzero(samples)
+            active = samples[int(nz[0]):int(nz[-1]) + 1].astype(np.float64) / 32767.0
+            spec = np.abs(np.fft.rfft(active))
+            freqs = np.fft.rfftfreq(len(active), 1.0 / rate)
+            power = spec ** 2
+            dom_hz = float(freqs[int(np.argmax(spec))])
+            centroid = float(np.sum(freqs * power) / max(np.sum(power), 1e-12))
+            hi_3k_frac = float(np.sum(power[freqs >= 3000.0]) / max(np.sum(power), 1e-12))
+
+            if name == "face_refused":
+                assert 180.0 <= dom_hz <= 260.0, (style, name, dom_hz)
+            else:
+                assert 250.0 <= dom_hz <= 990.0, (style, name, dom_hz)
+            assert hi_3k_frac < 0.01, (style, name, hi_3k_frac)
+            centroids[style][name] = centroid
+
+    # Style palette brightness ordering on melodic cues: soft < marimba < chime.
+    for name in ("hello", "unlocking", "break_due", "paused"):
+        assert centroids["soft"][name] < centroids["marimba"][name] < centroids["chime"][name], name
+
+
+def test_sound_style_resolution_env_and_validation(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="desk_helper")
+    monkeypatch.setattr(desk_helper, "_sound_style", None)
+    monkeypatch.setattr(desk_helper, "_warned_sound_style_env", None)
+    monkeypatch.delenv(desk_helper.SOUND_STYLE_ENV, raising=False)
+
+    assert desk_helper.resolve_sound_style() == "marimba"
+    monkeypatch.setenv(desk_helper.SOUND_STYLE_ENV, " Chime ")
+    assert desk_helper.resolve_sound_style() == "chime"
+    assert desk_helper.resolve_sound_style("soft") == "soft"
+
+    assert desk_helper.set_sound_style("soft") == "soft"
+    assert desk_helper.resolve_sound_style() == "soft"
+    assert desk_helper.set_sound_style(None) == "chime"
+
+    # Invalid env var warns once and falls back safely to default.
+    monkeypatch.setenv(desk_helper.SOUND_STYLE_ENV, "laser")
+    assert desk_helper.resolve_sound_style() == "marimba"
+    assert desk_helper.resolve_sound_style() == "marimba"
+    assert len(caplog.messages) == 1
+
+    with pytest.raises(ValueError):
+        desk_helper.make_sound([], style="laser")
+    with pytest.raises(ValueError):
+        desk_helper.set_sound_style("laser")
+    with pytest.raises(ValueError):
+        desk_helper.make_sound([(0, float("nan"), 440.0, 100, "tone", 1.0)])
+    with pytest.raises(ValueError):
+        desk_helper.make_sound([(0, -100.0, 440.0, 100, "tone", 1.0)])
+
+    # Empty note list still produces a valid silent 48 kHz WAV with lead+trail padding.
+    (ch, sw, rate, nframes), samples = _decode_wav(desk_helper.make_sound([]))
+    assert (ch, sw, rate) == (1, 2, 48000)
+    assert nframes == round(48000 * (desk_helper.SOUND_LEAD_MS + desk_helper.SOUND_TRAIL_MS) / 1000.0)
+    assert int(samples.max()) == 0 and int(samples.min()) == 0
+
+
+def test_sound_player_fifo_single_worker_overflow_and_clean_shutdown():
+    played = []
+    worker_threads = set()
+    first_started = threading.Event()
+    release_first = threading.Event()
+    burst_done = threading.Event()
+
+    def backend(wav: bytes) -> None:
+        worker_threads.add(threading.current_thread())
+        played.append(wav)
+        if wav == b"fail":
+            raise RuntimeError("no audio device")
+        if wav == b"block":
+            first_started.set()
+            release_first.wait(5.0)
+        if wav == b"burst-5":
+            burst_done.set()
+
+    player = desk_helper.SoundPlayer(backend=backend, maxsize=3)
+    try:
+        # Strict FIFO order within capacity (3 items <= maxsize=3), surviving backend error.
+        assert player.enqueue(b"one")
+        assert player.enqueue(b"fail")  # backend error must not kill worker
+        assert player.enqueue(b"two", wait=True)
+        assert played == [b"one", b"fail", b"two"]
+        assert player.dropped == 0
+        assert len(worker_threads) == 1
+        worker = next(iter(worker_threads))
+        assert worker.daemon and worker.name == "sound-player"
+
+        # Bounded overflow drops oldest stale queued cues without blocking caller.
+        played.clear()
+        assert player.enqueue(b"block")
+        assert first_started.wait(2.0)
+        t0 = time.monotonic()
+        for idx in range(6):
+            assert player.enqueue(f"burst-{idx}".encode())
+        assert time.monotonic() - t0 < 0.2
+        assert player.dropped == 3
+
+        release_first.set()
+        assert burst_done.wait(2.0)
+        assert played == [b"block", b"burst-3", b"burst-4", b"burst-5"]
+        assert len(worker_threads) == 1
+    finally:
+        release_first.set()
+        player.close(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert player.enqueue(b"after-close") is False
+    player.close()  # idempotent
+
+
+def test_sound_player_close_unblocks_waiting_caller():
+    started = threading.Event()
+    release = threading.Event()
+
+    def backend(wav: bytes) -> None:
+        if wav == b"hold":
+            started.set()
+            release.wait(5.0)
+
+    player = desk_helper.SoundPlayer(backend=backend, maxsize=2)
+    waiter_done = threading.Event()
+
+    def waiter() -> None:
+        player.enqueue(b"queued-waiter", wait=True)
+        waiter_done.set()
+
+    try:
+        assert player.enqueue(b"hold")
+        assert started.wait(2.0)
+        t = threading.Thread(target=waiter, daemon=True)
+        t.start()
+        # Give waiter thread a moment to enqueue behind "hold".
+        deadline = time.monotonic() + 2.0
+        while player._queue.empty() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        release.set()
+        player.close(timeout=2.0)
+        assert waiter_done.wait(2.0)
+    finally:
+        release.set()
+        player.close(timeout=2.0)
+
+
+def test_sounds_cli_parses_single_cue_all_cues_and_styles(monkeypatch, capsys):
+    played = []
+    monkeypatch.setattr(desk_helper, "_sound_style", None)
+    monkeypatch.delenv(desk_helper.SOUND_STYLE_ENV, raising=False)
+    monkeypatch.setattr(desk_helper, "play", lambda name, wait=False, style=None: played.append((name, wait, style)))
+    monkeypatch.setattr(desk_helper.time, "sleep", lambda _s: None)
+
+    assert desk_helper.main(["--sounds", "hello", "--sound-style", "chime"]) == 0
+    assert played == [("hello", True, "chime")]
+    out = capsys.readouterr().out
+    assert "Sound style: chime" in out and "hello" in out
+
+    played.clear()
+    assert desk_helper.main(["--sounds"]) == 0
+    assert [cue for cue, _w, _s in played] == list(desk_helper.SOUNDS)
+    assert all(wait for _c, wait, _s in played)
+
+    with pytest.raises(SystemExit) as exc:
+        desk_helper.main(["--sounds", "not_a_real_cue"])
+    assert exc.value.code == 2
+
+    with pytest.raises(SystemExit) as exc2:
+        desk_helper.main(["--sound-style", "dubstep"])
+    assert exc2.value.code == 2
+
+
 def test_daily_summary_persists_across_restarts_and_survives_record_day(tmp_path):
     import json
 

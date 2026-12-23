@@ -32,12 +32,14 @@ adds the helper to your Startup apps (so it runs without a window each time you 
 and starts it. Double-click it again after an update to restart the helper.
     py desk_helper.py              runs it in this console instead
     py desk_helper.py --uninstall  stops it and takes it out of your Startup apps
-    py desk_helper.py --sounds     plays each of Buddy's sounds and says what it means
+    py desk_helper.py --sounds [name]  plays Buddy's sounds (or one cue) and says what each means
+    py desk_helper.py --sounds --sound-style chime   audition marimba, chime or soft palettes
 """
 
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import logging
 import math
@@ -274,132 +276,451 @@ class CameraLog:
         return ", ".join(parts)
 
 
-# Buddy's voice: short robot chirps, made on the spot (no sound files), each one different
-# so you can tell what happened without looking. A note is (start Hz, end Hz, milliseconds,
-# style): "glide" slides smoothly, "blip" is a quick plucked note, "wobble" slides with a
-# warble, "buzz" is a rougher tone for "no", and "rest" is a short silence.
-#     py desk_helper.py --sounds   plays them all, with what each one means
-SOUND_RATE = 22050
+# Buddy's voice: warm 48 kHz acoustic-style cues synthesized on the spot (no sound files),
+# tuned to A4 = 440 Hz in a comfortable mid-register (C4..A5, plus a low muted double-knock
+# for face_refused). Notes mix onto a float buffer with overlapping ring-out, raised-cosine
+# (Hann) attacks and releases, time-varying harmonic rolloff, leading/trailing silence padding
+# (to avoid Windows audio wake-up chop and close clicks), and per-cue RMS + peak normalization.
+#     py desk_helper.py --sounds [name] [--sound-style marimba|chime|soft]
+SOUND_RATE = 48000
 SOUND_VOLUME = 0.35
+SOUND_LEAD_MS = 25
+SOUND_TRAIL_MS = 40
+SOUND_DEFAULT_STYLE = "marimba"
+SOUND_STYLE_ENV = "CAMERA_BUDDY_SOUND_STYLE"
+SOUND_QUEUE_MAX = 4
+
+# Style presets: each defines Hann attack/release, decay scale, gentle high-frequency rolloff,
+# relative desk volume, and partial tables (freq_mult, amplitude, decay_rate_mult).
+# Upper partials decay 2x-4.5x faster than the fundamental for a warm, organic timbre.
+SOUND_STYLES = {
+    "marimba": {
+        "description": "warm wooden marimba",
+        "attack_ms": 8.0,
+        "release_ms": 22.0,
+        "decay_scale": 0.85,
+        "rolloff_hz": 1750.0,
+        "volume_mult": 1.0,
+        "partials": ((1.0, 1.0, 1.0), (2.0, 0.28, 2.3), (3.98, 0.20, 4.2)),
+        "knock_partials": ((1.0, 1.0, 1.0), (1.58, 0.22, 3.0), (2.0, 0.34, 2.4)),
+    },
+    "chime": {
+        "description": "soft warm bell chime",
+        "attack_ms": 9.0,
+        "release_ms": 30.0,
+        "decay_scale": 1.45,
+        "rolloff_hz": 2200.0,
+        "volume_mult": 1.0,
+        "partials": ((1.0, 1.0, 1.0), (2.0, 0.46, 1.8), (2.756, 0.09, 3.4), (3.0, 0.22, 2.6)),
+        "knock_partials": ((1.0, 1.0, 1.0), (1.50, 0.18, 2.8), (2.0, 0.32, 2.2)),
+    },
+    "soft": {
+        "description": "gentle muted felt tone",
+        "attack_ms": 12.0,
+        "release_ms": 34.0,
+        "decay_scale": 1.15,
+        "rolloff_hz": 900.0,
+        "volume_mult": 0.90,
+        "partials": ((1.0, 1.0, 1.0), (2.0, 0.06, 3.2)),
+        "knock_partials": ((1.0, 1.0, 1.0), (2.0, 0.18, 2.8)),
+    },
+}
+
+_VOICE_DECAY_MS = {
+    "tone": 135.0,
+    "ring": 195.0,
+    "tap": 72.0,
+    "knock": 56.0,
+}
+
+# Each note is (onset_ms, start_hz, end_hz, duration_ms, voice, gain) in 12-TET (A4 = 440 Hz).
+# Overlapping onsets let earlier notes ring out gently beneath later notes.
 SOUNDS = {
     # name: (what it means, notes)
     "hello": ("You waved: Buddy waves back", [
-        (880, 880, 55, "blip"), (0, 0, 25, "rest"), (1175, 1175, 55, "blip"), (0, 0, 30, "rest"),
-        (1000, 1650, 170, "wobble"),
+        (0, 659.25, 659.25, 140, "tone", 0.95),     # E5
+        (85, 587.33, 587.33, 140, "tone", 0.92),    # D5
+        (175, 783.99, 783.99, 240, "ring", 1.02),   # G5
     ]),
     "paused": ("Paused (both hands up, or Ctrl+Alt+P)", [
-        (900, 640, 120, "glide"), (0, 0, 30, "rest"), (640, 400, 210, "glide"),
+        (0, 440.00, 440.00, 185, "tone", 0.96),     # A4
+        (140, 293.66, 293.66, 235, "ring", 1.00),   # D4
     ]),
     "resumed": ("Watching again", [
-        (420, 660, 100, "glide"), (0, 0, 25, "rest"), (660, 1080, 150, "glide"),
+        (0, 293.66, 293.66, 165, "tone", 0.94),     # D4
+        (115, 440.00, 440.00, 240, "ring", 1.00),   # A4
     ]),
     "play_pause": ("Gesture: Play/Pause", [
-        (1319, 1319, 50, "blip"), (0, 0, 35, "rest"), (988, 988, 80, "blip"),
+        (0, 587.33, 587.33, 100, "tap", 1.00),      # D5
+        (85, 440.00, 440.00, 120, "tap", 0.95),     # A4
     ]),
     "wink": ("You winked: Buddy winks back", [
-        (1400, 1400, 40, "blip"), (0, 0, 20, "rest"), (1050, 1500, 110, "glide"),
+        (0, 783.99, 783.99, 95, "tap", 0.95),       # G5
+        (70, 659.25, 987.77, 165, "ring", 1.00),    # E5 -> B5
     ]),
     "smile_back": ("You smiled: Buddy grins back", [
-        (700, 900, 90, "glide"), (0, 0, 20, "rest"), (900, 1250, 200, "wobble"),
+        (0, 523.25, 659.25, 130, "tone", 0.95),     # C5 -> E5
+        (100, 659.25, 783.99, 210, "ring", 1.02),   # E5 -> G5
     ]),
     "game_you_win": ("Rock, paper, scissors: you won the round", [
-        (523, 523, 60, "blip"), (659, 659, 60, "blip"), (784, 784, 60, "blip"), (1047, 1047, 140, "blip"),
+        (0, 392.00, 392.00, 110, "tap", 0.95),      # G4
+        (75, 493.88, 493.88, 110, "tap", 0.96),     # B4
+        (150, 587.33, 587.33, 115, "tap", 0.98),    # D5
+        (225, 783.99, 783.99, 220, "ring", 1.02),   # G5
     ]),
     "game_buddy_wins": ("Rock, paper, scissors: Buddy won the round", [
-        (600, 1200, 120, "wobble"), (0, 0, 30, "rest"), (1200, 1500, 90, "glide"),
+        (0, 440.00, 659.25, 145, "tone", 0.96),     # A4 -> E5
+        (125, 659.25, 783.99, 190, "ring", 1.00),   # E5 -> G5
     ]),
     "game_draw": ("Rock, paper, scissors: a draw", [
-        (700, 700, 70, "blip"), (0, 0, 40, "rest"), (700, 700, 70, "blip"),
+        (0, 523.25, 523.25, 115, "tap", 0.96),      # C5
+        (110, 523.25, 523.25, 145, "tap", 0.96),    # C5
     ]),
     "would_lock": ("Practice: would have locked", [
-        (720, 430, 230, "glide"),
+        (0, 392.00, 392.00, 150, "tone", 0.94),     # G4
+        (95, 329.63, 329.63, 195, "ring", 1.00),    # E4
     ]),
     "locking": ("Locking: you walked away", [
-        (780, 540, 150, "glide"), (0, 0, 40, "rest"), (540, 300, 280, "glide"),
+        (0, 392.00, 392.00, 155, "tone", 0.94),     # G4
+        (100, 329.63, 329.63, 160, "tone", 0.96),   # E4
+        (205, 261.63, 261.63, 245, "ring", 1.02),   # C4
     ]),
     "would_unlock": ("Practice: would have unlocked (it knew you)", [
-        (660, 660, 55, "blip"), (880, 880, 55, "blip"), (1320, 1320, 110, "blip"),
+        (0, 523.25, 523.25, 150, "tone", 0.95),     # C5
+        (95, 659.25, 659.25, 210, "ring", 1.00),    # E5
     ]),
     "unlocking": ("Unlocking: it knew you", [
-        (660, 660, 50, "blip"), (880, 880, 50, "blip"), (1100, 1100, 50, "blip"),
-        (1320, 1560, 170, "wobble"),
+        (0, 523.25, 523.25, 165, "tone", 0.92),     # C5
+        (85, 659.25, 659.25, 180, "tone", 0.96),    # E5
+        (175, 783.99, 783.99, 255, "ring", 1.02),   # G5
     ]),
     "someone_behind": ("Someone is standing behind you", [
-        (1100, 1300, 100, "wobble"), (0, 0, 45, "rest"), (1100, 1300, 100, "wobble"), (0, 0, 45, "rest"),
-        (1300, 900, 170, "wobble"),
+        (0, 783.99, 783.99, 105, "tone", 0.95),     # G5
+        (55, 880.00, 880.00, 125, "tone", 1.00),    # A5
+        (210, 783.99, 783.99, 105, "tone", 0.95),   # G5
+        (265, 880.00, 880.00, 155, "tone", 1.00),   # A5
     ]),
     "unlock_failed": ("Face unlock failed: unlock by hand once", [
-        (560, 330, 450, "wobble"),
+        (0, 349.23, 349.23, 200, "tone", 0.96),     # F4
+        (155, 293.66, 293.66, 270, "ring", 1.00),   # D4
     ]),
     "face_refused": ("Face unlock saw a photo or screen, not you", [
-        (300, 300, 120, "buzz"), (0, 0, 60, "rest"), (300, 210, 230, "buzz"),
+        (0, 246.94, 233.08, 120, "knock", 1.00),    # muted low double-knock (B3 -> G3)
+        (135, 207.65, 196.00, 140, "knock", 1.04),
     ]),
     "break_due": ("Time for a break: you've been at your desk a long while", [
-        (520, 780, 140, "glide"), (0, 0, 40, "rest"), (780, 780, 60, "blip"), (0, 0, 30, "rest"),
-        (660, 990, 200, "wobble"),
+        (0, 349.23, 349.23, 180, "ring", 0.94),     # F4
+        (125, 523.25, 523.25, 190, "ring", 0.96),   # C5
+        (245, 440.00, 440.00, 235, "ring", 1.00),   # A4
     ]),
     "sit_up": ("Sit up tall: slouching or leaning for a while", [
-        (440, 880, 180, "glide"), (0, 0, 30, "rest"), (880, 880, 50, "blip"),
+        (0, 392.00, 392.00, 145, "tone", 0.92),     # G4
+        (105, 523.25, 523.25, 215, "ring", 1.02),   # C5
     ]),
 }
 
 
-def make_sound(notes) -> bytes:
-    """A short WAV (16-bit, mono) of the notes, built in memory."""
-    samples = array("h")
-    phase = 0.0
-    phase_step = 2 * math.pi / SOUND_RATE
-    wobble_step = 2 * math.pi * 11 / SOUND_RATE
-    inv_attack = 1.0 / (SOUND_RATE * 0.006)
-    scale = 32767 * SOUND_VOLUME * 0.8
-    for start, end, ms, style in notes:
-        n = int(SOUND_RATE * ms / 1000)
-        if style == "rest":
-            samples.extend([0] * n)
+def make_sound(notes, style: str = SOUND_DEFAULT_STYLE) -> bytes:
+    """A short 48 kHz 16-bit mono WAV built in memory with smooth envelopes and even loudness."""
+    if style not in SOUND_STYLES:
+        raise ValueError(f"unknown sound style {style!r}; choose from: {', '.join(SOUND_STYLES)}")
+    preset = SOUND_STYLES[style]
+    rate = SOUND_RATE
+    lead_n = round(rate * SOUND_LEAD_MS / 1000.0)
+    trail_n = round(rate * SOUND_TRAIL_MS / 1000.0)
+
+    active_n = 0
+    parsed = []
+    for onset_ms, start_hz, end_hz, dur_ms, voice, gain in notes:
+        if voice not in _VOICE_DECAY_MS:
+            raise ValueError(f"unknown note voice {voice!r}")
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                   for v in (onset_ms, start_hz, end_hz, dur_ms, gain)):
+            raise ValueError("note parameters must be finite numbers")
+        if start_hz <= 0 or end_hz <= 0:
+            raise ValueError("note frequencies must be positive")
+        if onset_ms < 0 or dur_ms < 0 or gain < 0:
+            raise ValueError("note onset, duration, and gain must be non-negative")
+        start_idx = round(rate * onset_ms / 1000.0)
+        n = round(rate * dur_ms / 1000.0)
+        if n <= 1:
             continue
-        inv_release = 1.0 / (SOUND_RATE * (0.012 if style == "blip" else 0.03))
-        ratio = end / start
-        denom = max(1, n - 1)
-        is_wobble = style == "wobble"
-        is_buzz = style == "buzz"
-        is_blip = style == "blip"
+        active_n = max(active_n, start_idx + n)
+        parsed.append((start_idx, float(start_hz), float(end_hz), n, voice, float(gain)))
+
+    buf = [0.0] * active_n
+    two_pi_over_rate = 2.0 * math.pi / rate
+    rolloff_hz = preset["rolloff_hz"]
+    attack_base = preset["attack_ms"]
+    release_base = preset["release_ms"]
+    decay_scale = preset["decay_scale"]
+    sin = math.sin
+    cos = math.cos
+
+    for start_idx, start_hz, end_hz, n, voice, gain in parsed:
+        is_knock = voice == "knock"
+        raw_partials = preset["knock_partials"] if is_knock else preset["partials"]
+        base_decay_ms = _VOICE_DECAY_MS[voice] * (1.0 if is_knock else decay_scale)
+        if is_knock:
+            attack_ms = 10.2
+        elif voice == "tap":
+            attack_ms = 8.0
+        else:
+            attack_ms = attack_base + (1.5 if voice == "ring" else 0.0)
+        release_ms = min(release_base, n * 1000.0 / rate * 0.45)
+
+        attack_n = max(1, min(n - 1, round(rate * attack_ms / 1000.0)))
+        release_n = max(1, min(n - 1, round(rate * release_ms / 1000.0)))
+        pi_over_att = math.pi / attack_n
+        pi_over_rel = math.pi / release_n
+
+        mid_hz = math.sqrt(start_hz * end_hz)
+        partials = []
+        for mult, amp, dmult in raw_partials:
+            pf = mid_hz * mult
+            if pf >= rate * 0.45:
+                continue
+            if mult > 1.0:
+                amp *= 1.0 / (1.0 + (pf / rolloff_hz) ** 2)
+            tau_s = (base_decay_ms / dmult) / 1000.0
+            decay_step = math.exp(-1.0 / (rate * tau_s))
+            partials.append([mult, decay_step, amp])
+
+        phase = 0.0
+        same_freq = abs(end_hz - start_hz) < 1e-6
+        const_dp = two_pi_over_rate * start_hz
+        ratio = end_hz / start_hz
+        inv_denom = 1.0 / (n - 1)
+        last = n - 1
+
         for i in range(n):
-            t = i / denom
-            freq = start * (ratio ** t)  # slides evenly to the ear
-            if is_wobble:
-                freq *= 1 + 0.06 * math.sin(wobble_step * i)
-            phase += phase_step * freq
-            if is_buzz:
-                wave = sum(math.sin(k * phase) / k for k in (1, 3, 5, 7)) * 0.8
-            else:  # a soft, slightly electronic tone
-                wave = math.sin(phase) + 0.22 * math.sin(2 * phase) + 0.08 * math.sin(3 * phase)
-            level = math.exp(-5.0 * t) if is_blip else 1.0
-            level *= min(1.0, i * inv_attack, (n - i) * inv_release)
-            samples.append(int(scale * wave * level))
+            if same_freq:
+                phase += const_dp
+            else:
+                t = i * inv_denom
+                u = (1.0 - math.exp(-5.0 * t)) if is_knock else t
+                phase += two_pi_over_rate * (start_hz * (ratio ** u))
+
+            win = 1.0
+            if i < attack_n:
+                win *= 0.5 * (1.0 - cos(pi_over_att * i))
+            rem = last - i
+            if rem < release_n:
+                win *= 0.5 * (1.0 - cos(pi_over_rel * rem))
+
+            val = 0.0
+            for p in partials:
+                val += p[2] * sin(p[0] * phase)
+                p[2] *= p[1]
+
+            buf[start_idx + i] += gain * win * val
+
+    total_n = lead_n + active_n + trail_n
+    peak = max((abs(x) for x in buf), default=0.0)
+    energy = sum(x * x for x in buf)
+    rms = math.sqrt(energy / total_n) if total_n and energy > 0.0 else 0.0
+    if rms > 0.0 and peak > 0.0:
+        target_rms = SOUND_VOLUME * 0.30 * preset["volume_mult"]
+        peak_limit = min(0.85, SOUND_VOLUME * 2.2)
+        norm = min(target_rms / rms, peak_limit / peak)
+    else:
+        norm = 0.0
+
+    scale = 32767.0 * norm
+    samples = array("h", [0] * total_n)
+    for idx, x in enumerate(buf):
+        v = round(x * scale)
+        if v > 32767:
+            v = 32767
+        elif v < -32767:
+            v = -32767
+        samples[lead_n + idx] = v
+
     if sys.byteorder == "big":
         samples.byteswap()
     data = samples.tobytes()
     return (
         b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt "
-        + struct.pack("<IHHIIHH", 16, 1, 1, SOUND_RATE, SOUND_RATE * 2, 2, 16)
+        + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
         + b"data" + struct.pack("<I", len(data)) + data
     )
 
 
-_sound_cache: dict[str, bytes] = {}
+_sound_cache: dict[tuple[str, str], bytes] = {}
+_sound_style: str | None = None
+_warned_sound_style_env: str | None = None
 
 
-def sound(name: str) -> bytes:
-    if name not in _sound_cache:
-        _sound_cache[name] = make_sound(SOUNDS[name][1])
-    return _sound_cache[name]
+def resolve_sound_style(style: str | None = None) -> str:
+    """Resolve explicit style, active CLI style, CAMERA_BUDDY_SOUND_STYLE env var, or default."""
+    global _warned_sound_style_env
+    if style is not None:
+        normalized = style.strip().lower()
+        if normalized not in SOUND_STYLES:
+            raise ValueError(f"unknown sound style {style!r}; choose from: {', '.join(SOUND_STYLES)}")
+        return normalized
+    if _sound_style is not None:
+        return _sound_style
+    env_style = os.environ.get(SOUND_STYLE_ENV, "").strip().lower()
+    if env_style:
+        if env_style in SOUND_STYLES:
+            return env_style
+        if _warned_sound_style_env != env_style:
+            _warned_sound_style_env = env_style
+            log.warning(
+                "Ignoring unknown %s=%r; using %r (choose from: %s)",
+                SOUND_STYLE_ENV, env_style, SOUND_DEFAULT_STYLE, ", ".join(SOUND_STYLES),
+            )
+    return SOUND_DEFAULT_STYLE
 
 
-def play_all_sounds(pause: float = 0.7) -> None:
-    for name, (meaning, _notes) in SOUNDS.items():
-        print(f"{name:15} {meaning}")
-        play(name, wait=True)
-        time.sleep(pause)
+def set_sound_style(style: str | None) -> str:
+    """Set the active sound style (or pass None to reset to env/default)."""
+    global _sound_style
+    _sound_style = None if style is None else resolve_sound_style(style)
+    return resolve_sound_style()
+
+
+def sound(name: str, style: str | None = None) -> bytes:
+    resolved = resolve_sound_style(style)
+    key = (name, resolved)
+    if key not in _sound_cache:
+        _sound_cache[key] = make_sound(SOUNDS[name][1], style=resolved)
+    return _sound_cache[key]
+
+
+_SOUND_STOP = object()
+
+
+def _play_wav_default(wav: bytes) -> None:
+    if sys.platform != "win32":
+        return
+    import winsound
+
+    try:
+        winsound.PlaySound(wav, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    except RuntimeError:  # no sound device
+        pass
+
+
+class SoundPlayer:
+    """Single daemon worker with a bounded FIFO queue: preserves sound order, drops stale
+    burst overflow without blocking the serial loop, and shuts down cleanly."""
+
+    def __init__(self, backend=_play_wav_default, maxsize: int = SOUND_QUEUE_MAX):
+        if isinstance(maxsize, bool) or not isinstance(maxsize, int) or maxsize < 1:
+            raise ValueError("maxsize must be at least 1")
+        self._backend = backend
+        self._queue: queue.Queue = queue.Queue(maxsize=maxsize)
+        self._lock = threading.Lock()
+        self._worker: threading.Thread | None = None
+        self._closed = False
+        self.dropped = 0
+
+    def _ensure_worker(self) -> None:
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._run, name="sound-player", daemon=True)
+            self._worker.start()
+
+    def _run(self) -> None:
+        while True:
+            item = self._queue.get()
+            try:
+                if item is _SOUND_STOP:
+                    return
+                wav, done = item
+                try:
+                    self._backend(wav)
+                except Exception:
+                    log.debug("Sound playback failed", exc_info=True)
+                finally:
+                    if done is not None:
+                        done.set()
+            finally:
+                self._queue.task_done()
+
+    def enqueue(self, wav: bytes, wait: bool = False) -> bool:
+        done = threading.Event() if wait else None
+        item = (wav, done)
+        with self._lock:
+            if self._closed:
+                return False
+            self._ensure_worker()
+            while True:
+                try:
+                    self._queue.put_nowait(item)
+                    break
+                except queue.Full:
+                    try:
+                        stale = self._queue.get_nowait()
+                        self._queue.task_done()
+                    except queue.Empty:
+                        continue
+                    if stale is not _SOUND_STOP:
+                        self.dropped += 1
+                        if stale[1] is not None:
+                            stale[1].set()
+        if done is not None:
+            done.wait()
+        return True
+
+    def close(self, timeout: float = 2.0) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            worker = self._worker
+            if worker is None or not worker.is_alive():
+                return
+            while True:
+                try:
+                    stale = self._queue.get_nowait()
+                    self._queue.task_done()
+                    if stale is not _SOUND_STOP and stale[1] is not None:
+                        stale[1].set()
+                except queue.Empty:
+                    break
+            try:
+                self._queue.put_nowait(_SOUND_STOP)
+            except queue.Full:
+                pass
+        worker.join(timeout)
+
+
+_sound_player = SoundPlayer()
+
+
+def close_sound_player(timeout: float = 0.5) -> None:
+    _sound_player.close(timeout=timeout)
+
+
+atexit.register(close_sound_player)
+
+
+def play(name: str, wait: bool = False, style: str | None = None) -> None:
+    """Plays one of Buddy's sounds via the FIFO worker, in the background unless wait is set."""
+    wav = sound(name, style=style)
+    _sound_player.enqueue(wav, wait=wait)
+
+
+def play_all_sounds(pause: float = 0.7, name: str | None = None, style: str | None = None) -> None:
+    resolved = resolve_sound_style(style)
+    if name is not None and name != "all":
+        if name not in SOUNDS:
+            raise KeyError(name)
+        targets = [name]
+    else:
+        targets = list(SOUNDS)
+    print(f"Sound style: {resolved} ({SOUND_STYLES[resolved]['description']})")
+    for idx, cue in enumerate(targets):
+        meaning = SOUNDS[cue][0]
+        print(f"{cue:15} {meaning}")
+        if style is None:
+            play(cue, wait=True)
+        else:
+            play(cue, wait=True, style=resolved)
+        if idx + 1 < len(targets):
+            time.sleep(pause)
 
 
 if sys.platform == "win32":
@@ -551,24 +872,6 @@ if sys.platform == "win32":
         user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 0, 0)
         user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, KEYEVENTF_KEYUP, 0)
 
-    _sound_lock = threading.Lock()
-
-    def play(name: str, wait: bool = False) -> None:
-        """Plays one of Buddy's sounds, in the background unless wait is set."""
-        import winsound
-
-        def run():
-            with _sound_lock:  # one at a time, in order
-                try:
-                    winsound.PlaySound(sound(name), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
-                except RuntimeError:  # no sound device
-                    pass
-
-        if wait:
-            run()
-        else:
-            threading.Thread(target=run, daemon=True).start()
-
     def watch_hotkey(on_press) -> None:
         """Ctrl+Alt+P anywhere in Windows calls on_press."""
         MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x0001, 0x0002, 0x4000
@@ -691,9 +994,6 @@ else:  # lets the file be imported for tests on other systems
 
         def is_set(self) -> bool:
             return self.event.is_set()
-
-    def play(name: str, wait: bool = False) -> None:
-        sound(name)  # still built, so the tests catch a broken sound
 
     def press_play_pause() -> None:
         pass
@@ -1703,20 +2003,36 @@ def uninstall(startup: Path | None = None) -> int:
     return 0
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Desk presence PC helper")
     parser.add_argument("--port", help="COM port of the Pi, for example COM5 (found automatically if left out)")
     parser.add_argument("--install", action="store_true", help="start it in the background now and at every login")
     parser.add_argument("--uninstall", action="store_true", help="stop it, and stop it starting at login")
-    parser.add_argument("--sounds", action="store_true", help="play each of Buddy's sounds, with what it means")
+    parser.add_argument(
+        "--sounds", nargs="?", const="all", metavar="NAME",
+        help="play all of Buddy's sounds (or one named sound), with what each means",
+    )
+    parser.add_argument(
+        "--sound-style", choices=tuple(SOUND_STYLES), default=None,
+        help=f"sound style ({', '.join(SOUND_STYLES)}; default: {SOUND_DEFAULT_STYLE}, or {SOUND_STYLE_ENV})",
+    )
     parser.add_argument("--scorecard", nargs="?", type=int, const=7, metavar="DAYS",
                         help="grade the locks and breaks of the last few days (7 if not given)")
     parser.add_argument("--habits", "--summary", nargs="?", type=int, const=7, metavar="DAYS",
                         help="your desk time, breaks and posture over the last few days (7 if not given)")
-    args = parser.parse_args()
-    if args.sounds:
-        play_all_sounds()
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.sounds is not None:
+        if args.sounds != "all" and args.sounds not in SOUNDS:
+            parser.error(f"unknown sound {args.sounds!r}; choose from: {', '.join(SOUNDS)}")
+        play_all_sounds(name=None if args.sounds == "all" else args.sounds, style=args.sound_style)
         return 0
+    if args.sound_style is not None:
+        set_sound_style(args.sound_style)
     if args.scorecard is not None:
         if args.scorecard < 1:
             parser.error("--scorecard DAYS must be at least 1")
