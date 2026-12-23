@@ -1,0 +1,25 @@
+partdown 2
+part "Halo cap" {
+  material "PLA"
+  color "#f6f3ec"
+  made by print(walls: 2, infill: 15)
+  or made by print(process: "SLS"), material "PA12"
+  // why: print in translucent natural PLA or PETG so the light ring glows through it
+  let z0 = 150.94
+  let cap_points = [[28.364, -22.364], [-28.364, 22.364]]
+  sketch plan on xy(z0) { outline = rect(84, 72, corner: 20) }
+  cap = extrude(plan, 5)
+  // A chamfer, so the cap prints top-down with no supports
+  crown = chamfer(edges(cap.end, cap.sides), 3)
+  hollow = shell(open: cap.start, wall: 1.6)
+  // Shallow dish marks the touch spot; the touch sensor is taped underneath
+  sketch pad_plan on cap.end { pad = circle(d: 16) }
+  touch_dish = cut(pad_plan, depth: 0.6)
+  // Tubes under the two screw holes, so the M2 x 16 screws clamp the cap, carrier and head without crushing the cap
+  sketch tube_plan on xy(z0) { tubes = repeat(circle(d: 5), at: cap_points) }
+  tubes = extrude(tube_plan, 4)
+  sketch screw_plan on xy(z0 + 5) { screws = repeat(circle(d: 2.4), at: cap_points) }
+  screw_holes = cut(screw_plan, depth: 5)
+  frame print_bed = place(cap.end, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

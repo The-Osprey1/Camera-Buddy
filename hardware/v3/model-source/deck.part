@@ -1,0 +1,84 @@
+partdown 2
+part "Deck" {
+  material "PETG"
+  color "#d9d2c5"
+  made by print(walls: 3, infill: 25)
+  or made by print(process: "SLS"), material "PA12"
+
+  param t: length = 4 in 3..6 "Deck thickness"
+  // why: 23 mm posts lift the Pi clear of the hanging pan servo (2.2 mm gap) and line its ports up with the body's openings
+  param standoff_h: length = 23 in 18..30 "Pi post height"
+  // why: sizes that printed well in the earlier nut samples (M2 nut 4.0 across flats, M2.5 5.0, M3 5.5)
+  param m2_nut: length = 4.32 "M2 nut pocket across flats"
+  param m25_nut: length = 5.2 "M2.5 nut slot width"
+  param m3_nut: length = 5.76 "M3 nut slot width"
+  let z0 = 21.94
+  let hole_pitch = 65.1
+  let pi_holes = [[-45, -13], [-45, 36], [13, -13], [13, 36]]
+  // why: two diagonal mounting holes of the NeoDriver light driver; Adafruit's own model puts its four holes 20.32 x 12.7 mm apart, nearer the socket edge than the terminal edge
+  let board_bosses = [[21.84, -13.16], [42.16, -0.46]]
+  let servo_screws = [[0, 9.7], [0, -20]]
+
+  // Fits inside the body shell; the body and everything above turn with it
+  sketch plan on xy(z0) { outline = rect(110.4, 84.4, corner: 17.2) }
+  deck = extrude(plan, t)
+
+  // Pan servo drops through this opening and hangs on its tabs, 0.3 mm gap a side; 2 M2 x 6 through the tabs into nuts underneath
+  sketch servo_plan on deck.end { opening = rect(12.8, 23.4, center: [0, -5.3]) }
+  servo_opening = cut(servo_plan)
+  // why: MG90S copies differ: Tower Pro style tabs are about 29.7 mm between holes, the downloaded model 27.6 mm, so each screw hole is a short slot that takes either
+  sketch servo_slot_plan on deck.end { slots = slot(from: [0, 8.55], to: [0, 9.7], width: 2.2) + slot(from: [0, -18.85], to: [0, -20], width: 2.2) }
+  servo_screw_holes = cut(servo_slot_plan)
+  // why: 4.32 mm wide, so the nut's flats hold it from turning anywhere along the slot
+  sketch servo_nut_plan on xy(z0 + 2.5) { nuts = rect(m2_nut, 6.15, center: [0, 9.125]) + rect(m2_nut, 6.15, center: [0, -19.425]) }
+  servo_nut_pockets = cut(servo_nut_plan, depth: 2.5)
+
+  // why: four M3 x 10 studs come up from the bearing's top plate; the nut already on each stud drops into a pocket underneath, then a large washer and nut go on top
+  // why: the pockets are round, not hex, because each stud nut is already tightened at whatever angle it stopped
+  stud_holes = hole(deck.end, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 3.4)
+  nut_pockets = hole(deck.start, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 7, depth: 2.7)
+
+  // Pi 4 posts on its 58 x 49 mm hole pattern, for 4 M2.5 x 6 into nuts slid into slots near the top
+  // why: the post under the Pi's pin header is trimmed flat where the header's solder tails come through
+  sketch post_plan on deck.end { posts = repeat(circle(d: 8), at: pi_holes) - rect(51.4, 5.7, center: [-16, 36]) }
+  pi_posts = extrude(post_plan, standoff_h)
+  pi_screws = hole(pi_posts.end, at: pi_holes, d: 2.7, depth: 5)
+  // why: each slot ends in the nut's own hex shape, so the post keeps at least 1 mm of wall round it (a square end left 0.07 mm)
+  // why: the slots open toward the front and back, away from the board, so tweezers can push a nut in before the Pi goes on
+  sketch pi_nut_plan on xy(z0 + t + standoff_h - 1.74) {
+    slots = polygon([[-47.6, -17.5], [-42.4, -17.5], [-42.4, -11.499], [-45, -9.998], [-47.6, -11.499]]) + polygon([[10.4, -17.5], [15.6, -17.5], [15.6, -11.499], [13, -9.998], [10.4, -11.499]]) + polygon([[-47.6, 40.5], [-42.4, 40.5], [-42.4, 34.499], [-45, 32.998], [-47.6, 34.499]]) + polygon([[10.4, 40.5], [15.6, 40.5], [15.6, 34.499], [13, 32.998], [10.4, 34.499]])
+  }
+  pi_nut_slots = cut(pi_nut_plan, depth: 2.2)
+
+  // Blocks for the body's three M3 x 10 side screws; a nut drops into the slot in each from above before the body goes on
+  sketch block_plan on deck.end { blocks = repeat(rect(8, 10), at: [[-50.6, 8], [50.6, 18], [50.6, -18]]) }
+  blocks = extrude(block_plan, 7.5)
+  sketch left_block_plan on yz(-46.6) { hole_outline = circle(d: 3.4, center: [8, z0 + t + 4]) }
+  left_block_hole = cut(left_block_plan, depth: 8)
+  sketch right_block_plan on yz(54.6) { holes = repeat(circle(d: 3.4), at: [[18, z0 + t + 4], [-18, z0 + t + 4]]) }
+  right_block_holes = cut(right_block_plan, depth: 8)
+  sketch block_nut_plan on xy(z0 + t + 7.5) { slots = rect(2.8, m3_nut, center: [-50.5, 8]) + rect(2.8, m3_nut, center: [50.5, 18]) + rect(2.8, m3_nut, center: [50.5, -18]) }
+  block_nut_slots = cut(block_nut_plan, depth: 6.7)
+
+  // Rails and a stop hold the USB-C splitter on 1 mm foam tape, its PC and power sockets at the rear window
+  // why: the rail is cut back round the rear-left stud so a 9 mm washer and an 8 mm socket fit
+  sketch rail_plan on deck.end { rails = rect(1.2, 24, center: [-27.5, 27]) + rect(1.2, 24, center: [-0.5, 27]) + rect(4, 1.5, center: [-24.5, 10.85]) - circle(d: 10, center: [-32.55, 32.55]) }
+  splitter_rails = extrude(rail_plan, 3)
+
+  // Bosses for the NeoDriver light driver, M2 x 8 each into nuts underneath
+  sketch boss_plan on deck.end { bosses = repeat(circle(d: 5), at: board_bosses) }
+  board_bosses_3 = extrude(boss_plan, 3)
+  sketch boss_hole_plan on xy(z0 + t + 3) { holes = repeat(circle(d: 2.2), at: board_bosses) }
+  board_boss_holes = cut(boss_hole_plan, depth: t + 3)
+  sketch board_nut_plan on xy(z0 + 2.5) { nuts = repeat(ngon(6, across: m2_nut), at: board_bosses) }
+  board_nut_pockets = cut(board_nut_plan, depth: 2.5)
+
+  // Pad for the servo power socket: the barrel-to-screw-terminal adapter sits on foam tape, its socket at the body's left-wall window
+  // why: 5 mm tall so it clears the rear-left stud's washer and nut; cut back round them like the splitter rail
+  sketch barrel_pad_plan on deck.end { pad = rect(25, 15, center: [-42.3, 20.5]) - circle(d: 10, center: [-32.55, 32.55]) }
+  barrel_pad = extrude(barrel_pad_plan, 5)
+
+  frame print_bed = place(deck.start, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame pan = place(origin: [0, 0, z0], z: [0, 0, 1], x: [1, 0, 0])
+}

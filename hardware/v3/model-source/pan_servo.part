@@ -1,0 +1,18 @@
+partdown 2
+part "Pan servo MG90S" {
+  material "ABS"
+  color "#2b2d31"
+  bought
+  designation "MG90S metal gear micro servo (comes with cross horns and screws)"
+  mass 14 g
+  // Hangs upside down from the deck: tabs rest on the deck, the output spline points down into the horn in the foot
+  sketch case_plan on xy(22.06) { case_outline = rect(12.2, 22.8, center: [0, -5.3]) }
+  servo_case = extrude(case_plan, 24.68)
+  sketch tab_plan on xy(25.94) { tabs = rect(12, 31.3, center: [0, -5.15]) }
+  tabs = extrude(tab_plan, 2.5)
+  sketch dome_plan on xy(19.56) { dome = circle(d: 11.8) }
+  dome = extrude(dome_plan, 2.5)
+  sketch spline_plan on xy(16.06) { spline_shaft = circle(d: 4.8) }
+  spline_shaft = extrude(spline_plan, 3.5)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

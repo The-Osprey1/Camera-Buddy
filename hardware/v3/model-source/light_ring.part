@@ -1,0 +1,22 @@
+partdown 2
+part "Light ring" {
+  material "PA12"
+  color "#1f5fbf"
+  bought
+  designation "Seeed Grove RGB LED Ring, 20 WS2813 Mini lights"
+  mass 8 g
+  // rough: 60 mm across with a 43 mm hole, from Seeed's board files; lights on top, Grove socket underneath
+  sketch plan on xy(150.14) { pcb = circle(d: 60) - circle(d: 43) }
+  pcb = extrude(plan, 1.6)
+  sketch led_plan on xy(151.74) { leds = spin(rect(3.5, 3.5, center: [25.25, 0]), count: 20) }
+  leds = extrude(led_plan, 1.6)
+  // Grove socket under the ring, its opening facing out, with the cable's plug in it
+  sketch socket_plan on xy(144.14) { socket = rect(6, 10, center: [25.25, 0]) }
+  socket = extrude(socket_plan, 6)
+  sketch plug_plan on xy(144.64) { plug = rect(8.5, 8, center: [32.5, 0]) }
+  plug = extrude(plug_plan, 5)
+  color leds.end "#f2f2f2"
+  color leds.sides "#f2f2f2"
+  color socket.sides "#f2f2f2"
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

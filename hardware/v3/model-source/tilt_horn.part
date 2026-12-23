@@ -1,0 +1,15 @@
+partdown 2
+part "Tilt servo horn" {
+  material "PA12"
+  color "#f2f2f2"
+  bought
+  designation ""
+  mass 1 g
+  // The cross horn that comes with the servo, keyed in the right arm's pocket
+  let pivot_z = 129.94
+  sketch hub_plan on yz(40.3) { hub = circle(d: 7, center: [0, pivot_z]) - circle(d: 5, center: [0, pivot_z]) }
+  hub = extrude(hub_plan, 2.6)
+  sketch arms_plan on yz(42.9) { arms = rect(21, 5, center: [0, pivot_z]) + rect(5, 21, center: [0, pivot_z]) - circle(d: 5, center: [0, pivot_z]) }
+  arms = extrude(arms_plan, 1.6)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,0 +1,21 @@
+partdown 2
+part "OLED screen 0.96 inch" {
+  material "PA12"
+  color "#2a4a8a"
+  bought
+  designation "0.96 inch SSD1306 I2C OLED screen (you already have it)"
+  mass 3 g
+  sketch board_plan on xz(30.1) { board = rect(27.5, 27.8, center: [0, 106.6]) }
+  board = extrude(board_plan, 1.2)
+  // rough: glass and its tape drawn as one block
+  sketch glass_plan on xz(31.3) { glass = rect(26.7, 19.3, center: [0, 108.1]) }
+  glass = extrude(glass_plan, 2.3)
+  color glass.end "#111317"
+  color glass.sides "#111317"
+  // The 4-pin header with the jumper plug on it, pins at the bottom
+  sketch plug_plan on xz(13.6) { plug = rect(10.16, 2.54, center: [0, 94.6]) }
+  plug = extrude(plug_plan, 16.5)
+  color plug.start "#1a1a1a"
+  color plug.sides "#1a1a1a"
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

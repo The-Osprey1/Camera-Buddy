@@ -54,7 +54,7 @@ the reason the PC can't see the Pi. Leave it for later.
 Open PowerShell on the PC and type the line you used before:
 
 ```
-ssh theosprey@pi4.local
+ssh yourname@deskcam.local
 ```
 
 If it asks for your password, the Pi is running. Paste these lines one at a
@@ -83,7 +83,7 @@ a power cut, and restart:
 sudo /opt/desk-presence/setup/update.sh main && sudo reboot
 ```
 
-After a minute, type `ssh theosprey@pi4.local` again and then `desk-check`.
+After a minute, type `ssh yourname@deskcam.local` again and then `desk-check`.
 
 If ssh says it can't find `pi4.local`, the Pi either isn't running or isn't on
 the Wi-Fi. Go to step 6.

@@ -1,0 +1,58 @@
+partdown 2
+part "Head" {
+  material "PLA"
+  color "#ece6db"
+  made by print(walls: 3, infill: 15)
+  or made by print(process: "SLS"), material "PA12"
+
+  param w: length = 84 in 76..96 "Head width"
+  param dp: length = 72 in 66..84 "Head depth"
+  param h: length = 64 in 54..70 "Head height"
+  param wall: length = 2.4 in 1.6..3.2 "Wall"
+  let pivot_z = 114.94
+  let z0 = pivot_z - 30
+  let face_z = 120.44
+  let cap_points = [[28.364, -22.364], [-28.364, 22.364]]
+
+  sketch plan on xy(z0) { outline = rect(w, dp, corner: 20) }
+  head = extrude(plan, h)
+  // why: a 45 degree chin, not a round one: it clears the body through the whole tilt and prints upright with no supports
+  chin = chamfer(edges(head.start, head.sides), 8)
+  // Open top: the light ring carrier and the halo cap close it
+  hollow = shell(open: head.end, wall: wall)
+
+  // Face opening for the dark visor that carries the camera and the screen
+  sketch face_plan on xz(dp / 2 + 1) { face = rect(50, 50.4, center: [0, face_z], corner: 10) }
+  face = cut(face_plan, depth: 4.4)
+  // The tilt servo's spline passes through the right wall into the horn in the right arm
+  sketch servo_port_plan on yz(w / 2 + 1) { port = circle(d: 12.4, center: [0, pivot_z]) }
+  servo_port = cut(servo_port_plan, depth: 4)
+  // Plain pivot on the left: M3 x 16 screw, wave washer, lock nut inside
+  sketch pivot_plan on yz(-(w / 2 - 3)) { pivot = circle(d: 3.4, center: [0, pivot_z]) }
+  pivot = cut(pivot_plan, depth: 4)
+  // The ribbon and head wires leave through the chin, under the tilt axis
+  sketch neck_plan on xy(z0 + 7) { neck = rect(30, 11, center: [-1.5, -2]) }
+  neck_slot = cut(neck_plan, depth: 10)
+
+  // why: the tilt servo screws to a separate holder on the bench; the holder then drops in from the open top and 2 M3 x 8 go straight down into nuts in these bosses
+  let saddle_points = [[27, -13], [27, 23]]
+  sketch saddle_boss_plan on xy(z0 + wall) { bosses = repeat(circle(d: 9), at: saddle_points) }
+  saddle_bosses = extrude(saddle_boss_plan, 6)
+  sketch saddle_nut_plan on saddle_bosses.end { nuts = repeat(ngon(6, across: 5.76), at: saddle_points) }
+  saddle_nut_pockets = cut(saddle_nut_plan, depth: 2.8)
+  saddle_holes = hole(saddle_bosses.end, at: saddle_points, d: 3.4, depth: 6)
+
+  // Two columns in opposite corners for the M2 x 16 screws that clamp the halo cap and light ring carrier; they stand on the floor so they print without supports
+  sketch column_plan on xy(z0 + h - 2) { columns = repeat(circle(d: 8), at: cap_points) }
+  cap_columns = extrude(column_plan, h - 4.2, down: true)
+  sketch column_hole_plan on xy(z0 + h - 2) { holes = repeat(circle(d: 2.2), at: cap_points) }
+  cap_screw_holes = cut(column_hole_plan, depth: 11)
+  // why: 8 mm columns leave about 1 mm of wall beside each nut slot (7 mm left 0.2 mm)
+  // why: an M2 nut slides into a side slot in each column, 5 mm below the top; the slots face the side walls, where tweezers reach from the open top
+  sketch column_nut_plan on xy(142.2) { slots = rect(7.04, 4.32, center: [28.364 + 1.018, -22.364]) + rect(7.04, 4.32, center: [-28.364 - 1.018, 22.364]) }
+  column_nut_slots = cut(column_nut_plan, depth: 2.2)
+
+  frame print_bed = place(head.start, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame tilt = place(origin: [0, 0, pivot_z], z: [-1, 0, 0], x: [0, 1, 0])
+}

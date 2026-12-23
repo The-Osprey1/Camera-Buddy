@@ -1,0 +1,17 @@
+partdown 2
+part "USB-C power and data splitter" {
+  material "PA12"
+  color "#2f6b3a"
+  bought
+  designation "Geekworm USB-C power and data splitter (geekworm.com; not sold on Amazon)"
+  mass 5 g
+  // rough: 25 x 30 mm board; the maker publishes only two 2.75 mm holes 23 mm apart, so measure it when it arrives
+  // Sits on 1 mm foam tape between the deck's rails; the PC and power sockets face the rear window
+  sketch plan on xy(26.94) { board = rect(25, 30, center: [-14, 27]) }
+  board = extrude(plan, 1.6)
+  sketch port_plan on xy(28.54) { ports = rect(8.94, 7.35, center: [-21.5, 39.325]) + rect(8.94, 7.35, center: [-6.5, 39.325]) + rect(8.94, 7.35, center: [-14, 14.675]) }
+  ports = extrude(port_plan, 3.26)
+  color ports.end "#b9bcc0"
+  color ports.sides "#b9bcc0"
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}
