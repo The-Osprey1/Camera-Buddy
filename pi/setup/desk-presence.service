@@ -2,18 +2,66 @@
 Description=Desk presence: lock the PC when you walk away
 After=desk-presence-gadget.service
 Wants=desk-presence-gadget.service
+# Never give up: the camera sometimes isn't ready at boot, and nobody is there to start
+# it by hand. RestartSec below keeps a repeated failure slow.
+StartLimitIntervalSec=0
 
 [Service]
+# Future follow-up: switch to Type=notify (and WatchdogSec=) once app.py emits READY=1 / WATCHDOG=1.
+Type=simple
 User=__USER__
 WorkingDirectory=/opt/desk-presence
 RuntimeDirectory=desk-presence
+SyslogIdentifier=desk-presence
 Environment=PYTHONUNBUFFERED=1
 Environment=OPENCV_LOG_LEVEL=ERROR
 Environment=OMP_NUM_THREADS=4
+# Keep Matplotlib/XDG caches in private /tmp since ProtectHome=read-only.
+# Leave HOME unchanged so defaults like ~/desk-presence/ continue to resolve.
+Environment=MPLCONFIGDIR=/tmp/matplotlib
+Environment=XDG_CACHE_HOME=/tmp/desk-presence-cache
 Nice=-5
+# As root, outside the sandbox (that's the +): wake the camera's helper chip if it missed
+# its turn at power-on, which otherwise leaves the camera missing until a restart.
+ExecStartPre=+/opt/desk-presence/setup/wake-camera.sh
 ExecStart=/usr/bin/python3 -m desk_presence --config __HOME__/desk-presence/config.toml run
+
+# Restart and graceful shutdown (app/main handle SIGTERM to clear OLED and stop hand worker).
 Restart=on-failure
-RestartSec=5
+RestartSec=10
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Resource bounds sized for Pi 4B 8 GB + OpenCV face models + MediaPipe hand worker.
+MemoryHigh=1536M
+MemoryMax=2G
+
+# Kernel-level offline policy: allow only local IPC and netlink (libudev/libcamera).
+# Blocks IPv4/IPv6 (AF_INET/AF_INET6), Bluetooth, packet sockets, etc.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+# Sandboxing and privilege hardening.
+# Deliberately omitted to avoid breaking IMX500/libcamera/MediaPipe/GPIO on Bookworm/Trixie:
+# - PrivateDevices=yes (needs /dev/video*, /dev/media*, /dev/v4l-subdev*, /dev/dma_heap/*, /dev/hidg0, /dev/ttyGS0, /dev/i2c-1, /dev/gpio*)
+# - DeviceAllow=/DevicePolicy= (V4L2/media/DMA-heap device nodes vary across kernels and OS releases)
+# - MemoryDenyWriteExecute=yes (Python/OpenCV/MediaPipe/TFLite/libEGL may need W+X/JIT mappings)
+# - SystemCallFilter= (risks SIGSYS kills as MediaPipe/libcamera/OpenCV syscalls evolve)
+# - ProtectKernelTunables=yes (risks breaking gpiozero sysfs fallback)
+# - ProtectKernelModules=yes / ProtectControlGroups=yes (verify on real Pi hardware before enabling)
+# - PrivateUsers=yes (remaps UIDs/GIDs and breaks plugdev/dialout/video/i2c device permissions)
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# Update if event_log in config.toml points outside __HOME__/desk-presence.
+ReadWritePaths=__HOME__/desk-presence
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

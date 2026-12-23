@@ -31,12 +31,19 @@ rotate = 180 # Camera Buddy's screen sits upside down; set 0 if yours reads upsi
 style = "eyes"
 # Set true if the eyes look away from you instead of at you.
 eyes_mirror = false
+# Pictures a second for the eyes (5 to 60). Setup puts the I2C bus at 400 kHz so 30 is smooth.
+fps = 30
+# A small mouth under the eyes that changes with the mood.
+mouth = true
 
 [presence]
 # Your body must be out of view this long before the PC locks.
 away_seconds = 5.0
 # A body must be seen this long to count as "back".
 return_confirm_seconds = 0.5
+# Buddy's face, desk time and face unlock ignore you dropping out of view for less than
+# this. It never delays a lock. 0 turns it off.
+flicker_seconds = 1.0
 # How sure the model must be of a body point (0 to 1).
 min_keypoint_score = 0.3
 # Head and shoulder points needed for a body to count.
@@ -82,6 +89,31 @@ max_hours = 4.0
 real_face_threshold = 0.0
 # A matching face that looks fake this many times turns auto-unlock off until you unlock by hand.
 fake_frames = 3
+# Face recognition model: "auto" uses the optional stronger model (w600k_mbf.onnx from
+# setup/get-face-models.sh) when installed and matching your enrolled face, otherwise SFace.
+# Set "sface" or "w600k_mbf" to pick one explicitly.
+face_model = "auto"
+# Match against the best match_top_k enrolled looks (1 = closest single look; 3 blends the
+# closest look with the top 3 so evening light or a slight head angle still matches well).
+match_top_k = 3
+# Maximum number of diverse enrolled looks kept in face.npz (numbers only, never pictures).
+max_enrolled_looks = 200
+# Ignore faces turned away from the screen, so glancing sideways doesn't cause false
+# failures or pollute enrollment.
+facing_check = true
+# How far sideways your head may turn (0 to 1, nose shift compared with eye spacing).
+max_yaw_ratio = 0.35
+# How far your head may tilt sideways, in degrees (0 to 90).
+max_roll_degrees = 25.0
+# Vertical head angle range (0 to 1; around 0.5 is straight ahead, lower = looking up,
+# higher = looking down).
+min_pitch_ratio = 0.22
+max_pitch_ratio = 0.78
+# Stronger offline fake-face check: check both a close face crop and a wider view around
+# the face, plus the optional multi-scale SilentFAS models when installed.
+anti_spoof_multicrop = true
+# Skip motion-blurred faces while enrolling (higher is stricter; 0 turns the check off).
+min_enroll_sharpness = 15.0
 
 [gestures]
 # Whole-arm gestures the camera can see. Each has to be held a moment.
@@ -107,7 +139,7 @@ motion_wave = true
 # which works where the camera can't see your wrists. Install it once with
 #   sudo /opt/desk-presence/setup/get-hands.sh
 # (desk-check and updates do it for you). Hand signs, each held a moment:
-#   Thumbs up, 1 second: Buddy is pleased. Does nothing else.
+#   Thumbs up, 1 second: Buddy is pleased, and shows your day so far.
 #   Open palm held still, 1.5 seconds (a "stop" sign): pause or resume.
 #   Index finger pointing up, still, 2 seconds: lock the PC now (like the raised arm).
 #   Peace sign, 1 second: music Play/Pause (like the hand at your ear).
@@ -138,7 +170,9 @@ min_sign_score = 0.6
 palm_hold_seconds = 1.5
 # Switch single gestures off (waving can't be: it does nothing but say hello).
 lock = true
-phone = true
+# A hand at your ear (Play/Pause). Off, because resting your head on your hand sets it off.
+# A peace sign does the same.
+phone = false
 hands_up = true
 thumbs_up = true
 palm = true
@@ -176,3 +210,232 @@ two_fingers = ""
 three_fingers = "mic_mute"
 four_fingers = "media_next"
 five_fingers = ""
+
+[media]
+# Native USB media keys (/dev/hidg1, Consumer Control) created by setup/usb-gadget.sh.
+# Works directly over USB-C without needing the PC helper, once the USB-C splitter is fitted.
+enabled = true
+device = "/dev/hidg1"
+# Use /dev/hidg1 instead of the PC helper for Play/Pause hand gestures (falls back to the
+# PC helper automatically if /dev/hidg1 is missing or unavailable).
+use_for_gestures = false
+# Automatically pause media when you walk away (on the same leave trigger as auto-lock;
+# never while typing, paused, or already locked).
+pause_on_leave = true
+# Practice mode for native media actions: writes down what it would do and sends no media keys.
+# Real auto-pause only fires once BOTH practice_mode above and media.practice_mode are false.
+practice_mode = true
+# At least this long between two auto-pause actions.
+min_seconds_between_pauses = 15.0
+# Keep false so sitting back down never unexpectedly blasts audio.
+resume_on_return = false
+
+[games]
+# Rock, paper, scissors: hold up a fist for a moment to start. Buddy counts
+# "ROCK... PAPER... SCISSORS... SHOOT!"; on SHOOT throw a fist (rock), an open palm
+# (paper) or a peace sign (scissors). First to `first_to` wins. While a game is on,
+# those signs don't pause Buddy, play music or lock the PC. Needs hand tracking.
+enabled = true
+start_hold_seconds = 1.5
+first_to = 3
+
+[expressions]
+# Look straight at Buddy and it smiles at you. While you look: wink and it winks back,
+# smile and it grins with a heart, thumbs up and it thanks you. It reads a small picture
+# of your head a few times a second, only while you sit facing it; the picture stays in
+# memory and only a few numbers come back (how shut each eye is, how much you smile,
+# which way your head faces). Needs sudo /opt/desk-presence/setup/get-hands.sh.
+enabled = true
+fps = 6.0
+input_size = 192
+# How straight on you must face Buddy (0 = straight, 0.5 = side on), and the
+# up and down range of your head (about 0.5 is level).
+max_turn = 0.14
+min_nod = 0.35
+max_nod = 0.68
+look_seconds = 0.5
+wink_seconds = 0.2
+smile_seconds = 0.6
+cooldown_seconds = 2.5
+wink = true
+smile = true
+look_back = true
+
+[habits]
+# Memory and habits: Buddy keeps a running history of your desk time, breaks and posture
+# (numbers only, one small file a day; never a picture) and shows daily summaries:
+# yesterday's when you first sit down each day, today's so far when you come back from a
+# break or give a thumbs up. See it all with
+#   cd /opt/desk-presence && python3 -m desk_presence --config ~/desk-presence/config.toml habits
+# The date comes from the PC helper (the Pi has no clock battery).
+enabled = true
+folder = "~/desk-presence/habits"
+keep_days = 90
+# The day starts at 4 AM, so a late night counts with the evening before.
+day_starts_hour = 4
+# Away at least this many minutes is a break; a quicker trip doesn't end your stretch.
+break_minutes = 3.0
+# After this long at the desk without a break, Buddy says it's time for one (0 = never),
+# then again every remind_again_minutes.
+remind_after_minutes = 50.0
+remind_again_minutes = 15.0
+# Posture while you sit, against your own upright (learned as you sit).
+posture = true
+# Slouched: head this share lower above your shoulders than your upright (0.2 = 20%).
+slouch_drop = 0.2
+# Leaning: shoulders tilted this many degrees or more.
+lean_degrees = 12.0
+# Slouched or leaning this many seconds: a nudge to sit up (0 = never), at most every
+# posture_nudge_again_minutes.
+posture_nudge_seconds = 120.0
+posture_nudge_again_minutes = 10.0
+# Seconds a daily summary stays on the screen.
+summary_seconds = 8.0
+
+[objects]
+# Desk object finder on the Pi's own processor (NanoDet-Plus via OpenCV DNN).
+# Spots a cell phone, cup, bottle or book at a low frame rate while you are at
+# the desk or face unlock is checking. Pictures stay in memory; nothing is saved.
+# Install the offline model once with:
+#   sudo /opt/desk-presence/setup/get-objects.sh
+# Without the model, desk object detection turns off cleanly on its own.
+enabled = true
+# Practice mode for desk object actions: writes down what it would do
+# (would_block_unlock_phone, would_remind_drink) without blocking face unlock
+# or triggering live actions. Both practice_mode above and this must be false
+# before a phone in view actually blocks face unlock.
+practice_mode = true
+model = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
+# Pictures a second (keep low, e.g. 1-2, so pose and hand tracking stay fast).
+fps = 1.5
+# Between face checks it only looks in a short burst this often, for the drink reminder.
+# 0 keeps it looking all the time (about half a processor core more).
+idle_seconds = 30.0
+# CPU threads for OpenCV DNN inside the object worker process (1 to 8).
+threads = 2
+# How sure the detector must be for each object class (0 to 1).
+phone_threshold = 0.45
+cup_threshold = 0.40
+bottle_threshold = 0.40
+book_threshold = 0.40
+# Overlap threshold (0 to 1) for merging duplicate boxes.
+nms_threshold = 0.55
+# An object must be seen this many consecutive worker frames before it counts.
+confirm_frames = 2
+# Keep a confirmed object active for this many seconds after a brief dropout.
+hold_seconds = 2.0
+# Anti-spoof guard: spot a phone held up during a face unlock check.
+block_unlock_on_phone = true
+# Minimum seconds between repeated phone-block log entries.
+phone_log_cooldown_seconds = 15.0
+# Drink reminder: seated minutes without seeing a cup or bottle before logging a
+# reminder (never presses keys). 0 turns the drink reminder off.
+drink_reminder_minutes = 60.0
+# Minimum minutes between repeated drink reminders.
+drink_cooldown_minutes = 30.0
+
+[wellness]
+# Eye health (blink rate and 20-20-20 rest reminders), yawn/drowsiness alerts, and
+# optional active blink liveness for face unlock. Reuses the face numbers already read
+# by [expressions] with zero extra model work; pictures stay in memory and are never saved.
+enabled = true
+# Practice mode for wellness actions: writes down what it would do
+# (would_remind_eyes, low_blink_rate, yawn_detected, would_nudge_drowsy,
+# would_block_unlock_no_blink) without blocking face unlock or triggering live alerts.
+# Both practice_mode above and this must be false before live actions run.
+practice_mode = true
+# Two-eye blink detection with hysteresis (0 to 1 eyelid closure scores). Both eyes
+# must shut to blink_close_threshold and reopen to blink_open_threshold within the
+# natural blink time window, filtering out 1-eye winks and sustained closures.
+blink_close_threshold = 0.55
+blink_open_threshold = 0.25
+blink_min_seconds = 0.08
+blink_max_seconds = 0.70
+blink_max_asymmetry = 0.35
+# Roughly facing the screen (wider than [expressions], since your monitor sits near Buddy).
+screen_max_turn = 0.32
+screen_min_nod = 0.20
+screen_max_nod = 0.82
+screen_max_gaze_away = 0.85
+# Rolling blink-rate window and low-blink warning (0 turns the low-blink check off).
+blink_rate_window_seconds = 60.0
+low_blink_rate_per_min = 6.0
+low_blink_min_looking_seconds = 60.0
+low_blink_cooldown_minutes = 10.0
+# 20-20-20 eye-rest coach: every 20 minutes of continuous screen staring, suggest
+# looking away for 20 seconds (resets automatically if you look away or leave for 20 s).
+# 0 turns 20-20-20 reminders off.
+eye_rest_interval_minutes = 20.0
+eye_rest_break_seconds = 20.0
+eye_rest_cooldown_minutes = 5.0
+# Yawn detection: sustained wide jaw opening (filters out talking and big smiles).
+yawn_jaw_threshold = 0.55
+yawn_min_seconds = 1.2
+yawn_max_smile = 0.70
+yawn_cooldown_seconds = 15.0
+# Drowsiness detection: prolonged eyelid droop (share of time droopy), slow closures,
+# or repeated yawns within a rolling window. 0 turns an individual trigger off.
+drowsy_eye_threshold = 0.60
+drowsy_perclos_window_seconds = 60.0
+drowsy_perclos_threshold = 0.25
+drowsy_slow_closure_seconds = 2.0
+drowsy_yawns_count = 3
+drowsy_yawns_window_minutes = 15.0
+drowsy_cooldown_minutes = 15.0
+# Optional active blink liveness for face unlock: requires a real two-eye blink during
+# the unlock window so a static photo or screen cannot unlock the PC. Off by default;
+# when turned on, starts in practice mode until both practice_mode settings are false.
+require_blink_liveness = false
+liveness_window_seconds = 8.0
+liveness_grace_seconds = 1.5
+liveness_log_cooldown_seconds = 10.0
+
+# ---------------------------------------------------------------------------------------
+# Version 3 body. Every part is off until you build it. First run
+#   sudo /opt/desk-presence/setup/enable-v3-hardware.sh   (then restart the Pi)
+#   desk-body                                             (tries each part)
+# then switch on the parts that worked, and sudo systemctl restart desk-presence.
+
+[motors]
+# Pan and tilt servos on GPIO12 (pin 32) and GPIO13 (pin 33).
+enabled = false
+# Turn left and right so you stay in the middle of the picture.
+follow = true
+# Also tilt up and down to follow you. Off: Buddy tells sitting from standing by how high
+# your head is in the picture, and following that would hide it.
+follow_tilt = false
+# 1 or -1, if desk-body showed a servo turning the wrong way.
+pan_direction = 1
+tilt_direction = 1
+# Limits in degrees from straight ahead (the body's model clears these), and the rest position.
+pan_min = -80.0
+pan_max = 80.0
+tilt_min = -10.0
+tilt_max = 35.0
+pan_home = 0.0
+tilt_home = 10.0
+# Back to rest this long after you leave.
+home_after_seconds = 20.0
+# Degrees a second.
+max_speed = 60.0
+
+[light_ring]
+# 16-light NeoPixel ring on GPIO10 (pin 19), through the level shifter.
+# Teal while you sit, amber when you stand, red filling up as a lock gets close,
+# purple for a practice lock, green when it knows you, blue while paused, dark when away.
+enabled = false
+count = 16
+# 0 to 1. It runs from the Pi's 5 V, so keep it low.
+brightness = 0.15
+off_when_away = true
+
+[touch]
+# Touch pad on GPIO17 (pin 11). A tap says hello and shows today's summary; a hold pauses.
+enabled = false
+pin = 17
+hold_seconds = 1.5
+
+[speaker]
+# Speaker on the MAX98357A amplifier. Buddy plays its own chirps.
+enabled = false
+volume = 0.4

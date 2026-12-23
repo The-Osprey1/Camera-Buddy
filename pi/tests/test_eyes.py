@@ -83,7 +83,7 @@ def test_blinks_every_few_seconds():
 def test_display_shows_eyes_while_watching_and_status_otherwise():
     device = FakeBackend(None)
     d = Display(config.DisplaySettings(), backend=lambda s: device)
-    assert d.refresh == 0.1
+    assert d.refresh == pytest.approx(1 / 30)
     d.publish(seen())
     d._tick(10.0)
     assert device.shown[-1].tobytes() != render(seen(), 10.0).tobytes()
@@ -155,13 +155,13 @@ def test_moods_blend_instead_of_jumping():
     sizes = [eyes.render(seen(second_person=True), 10.0 + i * 0.05) and eyes.parts["h"].value for i in range(1, 30)]
     steps = [b - a for a, b in zip(sizes, sizes[1:])]
     assert max(abs(x) for x in steps) < 4  # no snap
-    assert max(sizes) > 34 + 7  # overshoots the surprised size a touch: stretch
+    assert max(sizes) > SHAPES["surprised"].h  # overshoots the surprised size a touch: stretch
 
 
 def test_buddy_breathes_while_you_sit():
     eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
     eyes.next_blink = eyes.next_glance = 1e9  # no blinks or glances
-    heights = [eyes.render(seen(), 10 + i * 0.25).getbbox() for i in range(17)]
+    heights = [eyes.render(seen(), 10 + i * 0.25).crop((0, 0, 128, 40)).getbbox() for i in range(17)]
     assert len({b[3] - b[1] for b in heights}) > 1
 
 
@@ -190,3 +190,61 @@ def test_sometimes_blinks_twice():
     starts = [i for i, (a, b) in enumerate(zip(shut, shut[1:])) if b < 0.5 * full <= a]
     gaps = [b - a for a, b in zip(starts, starts[1:])]
     assert any(g * 0.04 < 0.5 for g in gaps)  # two blinks close together
+
+
+def mouth_pixels(image):
+    return lit(image.crop((30, 38, 98, 54)))
+
+
+def test_the_mouth_follows_the_mood():
+    calm = draw(Look("calm"), 0, 0)
+    happy = draw(Look("happy"), 0, 0)
+    surprised = draw(Look("surprised"), 0, 0)
+    assert 0 < mouth_pixels(calm) < mouth_pixels(happy)  # a line, then an open grin
+    assert mouth_pixels(surprised) > mouth_pixels(calm)  # an "o"
+    sad, smile = draw(Look("sad"), 0, 0).crop((30, 38, 98, 54)), calm.crop((30, 38, 98, 54))
+    # A frown's middle is higher than its corners; a smile's is lower.
+    assert sad.getbbox()[1] < smile.getbbox()[1] or sad.getbbox()[3] < smile.getbbox()[3] + 3
+
+
+def test_the_mouth_can_be_turned_off():
+    on, off = (EyeAnimator(rng=random.Random(1), clock=NOON, mouth=m) for m in (True, False))
+    assert mouth_pixels(off.render(seen(), 10)) < mouth_pixels(on.render(seen(), 10))
+
+
+def test_the_mouth_chatters_while_saying_hi():
+    eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
+    hi = seen(action="HELLO", action_until=20.0)
+    sizes = {mouth_pixels(eyes.render(hi, 9.5 + i / 30)) for i in range(30)}
+    assert len(sizes) > 3
+
+
+def test_frame_rate_setting():
+    assert Display(config.DisplaySettings(fps=20), backend=lambda s: FakeBackend(None)).refresh == pytest.approx(0.05)
+    assert Display(config.DisplaySettings(style="status"), backend=lambda s: FakeBackend(None)).refresh == 0.25
+
+
+def test_steady_beat_even_when_drawing_is_slow():
+    device = FakeBackend(None)
+    d = Display(config.DisplaySettings(), backend=lambda s: device)
+    d.publish(seen())
+    t = 10.0
+    for _ in range(90):  # three seconds at 30 a second, each frame landing a little late
+        d._tick(t)
+        t = d._next_tick + 0.004
+    assert d._next_tick - 10.0 == pytest.approx(91 / 30, abs=0.2)
+
+
+def test_game_fist_pump_uses_beat_progress_not_wall_clock():
+    from desk_presence.games import GameView
+
+    def render_fist(beat_progress: float, now: float):
+        v = GameView("count", "ROCK...", beat=0, beat_progress=beat_progress)
+        look = choose(seen(game=v), now)
+        image = draw(look, look.x, look.y, now=now)
+        return image.crop((100, 10, 128, 40)).tobytes()
+
+    # Different beat_progress at the same wall-clock `now` moves the fist.
+    assert render_fist(0.0, now=1.0) != render_fist(0.5, now=1.0)
+    # Same beat_progress at different wall-clock `now` produces identical fist pixels.
+    assert render_fist(0.25, now=0.0) == render_fist(0.25, now=0.3)
