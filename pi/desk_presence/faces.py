@@ -143,6 +143,9 @@ class FaceCheck:
 
     found: bool  # a face sits where the pose model put your head
     fits_body: bool = False
+    fit_reason: str = ""  # why it doesn't sit on your body (see body_fit)
+    shoulder_ratio: float | None = None  # face width / shoulder width
+    usual_ratio: float | None = None  # face width / your enrolled face width
     too_dark: bool = False
     similarity: float | None = None  # 0 to 1, how alike it is to your enrolled face
     real_score: float | None = None  # above the threshold: a real face; below: a photo or screen
@@ -831,21 +834,55 @@ def on_head(box: tuple[float, float, float, float], point: tuple[float, float], 
     )
 
 
-def fits_body(box: tuple[float, float, float, float], body: Person, min_score: float, usual_width: float | None) -> bool:
-    """The face has to sit on a seated body at your normal distance from the camera.
+# A shoulder this close to the picture's edge, or past it, may simply be out of view.
+EDGE_MARGIN = 0.04
+
+
+def body_fit(
+    box: tuple[float, float, float, float], body: Person, min_score: float, usual_width: float | None
+) -> tuple[str, float | None, float | None]:
+    """Why the face doesn't sit on a seated body at your normal distance ("" if it does),
+    with the face's width as a share of the shoulders' and of your enrolled face's.
     A photo held up close is too big for the shoulders, and one held away is too small."""
     point = head_point(body, min_score)
-    if point is None or not on_head(box, point):
-        return False
-    if not (body.visible(LEFT_SHOULDER, min_score) and body.visible(RIGHT_SHOULDER, min_score)):
-        return False
-    shoulders = abs(body.keypoints[LEFT_SHOULDER][0] - body.keypoints[RIGHT_SHOULDER][0])
+    if point is None:
+        return "no_head", None, None
+    if not on_head(box, point):
+        return "off_head", None, None
     width = box[2]
-    if shoulders <= 0 or not FACE_TO_SHOULDERS[0] <= width / shoulders <= FACE_TO_SHOULDERS[1]:
-        return False
-    if usual_width:
-        return FACE_TO_USUAL[0] <= width / usual_width <= FACE_TO_USUAL[1]
-    return True
+    usual_ratio = width / usual_width if usual_width else None
+    left = body.visible(LEFT_SHOULDER, min_score)
+    right = body.visible(RIGHT_SHOULDER, min_score)
+    shoulder_ratio = None
+    if left and right:
+        (lx, ly), (rx, ry) = body.keypoints[LEFT_SHOULDER][:2], body.keypoints[RIGHT_SHOULDER][:2]
+        # Straight-line distance, so leaning to one side doesn't make the shoulders look narrow.
+        shoulders = math.hypot(lx - rx, ly - ry)
+        shoulder_ratio = width / shoulders if shoulders > 0 else None
+        if shoulder_ratio is None or shoulder_ratio > FACE_TO_SHOULDERS[1]:
+            return "big_for_shoulders", shoulder_ratio, usual_ratio
+        if shoulder_ratio < FACE_TO_SHOULDERS[0]:
+            return "small_for_shoulders", shoulder_ratio, usual_ratio
+    elif left or right:
+        # Sitting near the side of the picture: the other shoulder can be out of view.
+        # Only then, and only once your face size is known, that size has to do alone.
+        seen = body.keypoints[LEFT_SHOULDER if left else RIGHT_SHOULDER][0]
+        hidden = 2 * point[0] - seen  # mirrored about your head
+        if usual_ratio is None or EDGE_MARGIN <= hidden <= 1 - EDGE_MARGIN:
+            return "no_shoulders", None, usual_ratio
+    else:
+        return "no_shoulders", None, usual_ratio
+    if usual_ratio is not None:
+        if usual_ratio > FACE_TO_USUAL[1]:
+            return "bigger_than_usual", shoulder_ratio, usual_ratio
+        if usual_ratio < FACE_TO_USUAL[0]:
+            return "smaller_than_usual", shoulder_ratio, usual_ratio
+    return "", shoulder_ratio, usual_ratio
+
+
+def fits_body(box: tuple[float, float, float, float], body: Person, min_score: float, usual_width: float | None) -> bool:
+    """The face has to sit on a seated body at your normal distance from the camera."""
+    return body_fit(box, body, min_score, usual_width)[0] == ""
 
 
 def square_crop(image: np.ndarray, box: tuple[float, float, float, float], scale: float) -> np.ndarray:
@@ -1347,7 +1384,11 @@ def look(
         return FaceCheck(found=False), None
     _, face, box = max(candidates, key=lambda c: c[0])
     usual = faceprint.usual_width if faceprint is not None else None
-    check = FaceCheck(found=True, fits_body=fits_body(box, body, min_score, usual), width=box[2])
+    fit_reason, shoulder_ratio, usual_ratio = body_fit(box, body, min_score, usual)
+    check = FaceCheck(
+        found=True, fits_body=fit_reason == "", width=box[2], fit_reason=fit_reason,
+        shoulder_ratio=shoulder_ratio, usual_ratio=usual_ratio,
+    )
     check.face_score = float(face.score)
     check.brightness = engine.brightness(image, face)
     check.too_dark = check.brightness < MIN_FACE_BRIGHTNESS

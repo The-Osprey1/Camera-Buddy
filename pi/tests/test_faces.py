@@ -125,6 +125,41 @@ def test_face_needs_both_shoulders():
     assert not faces.fits_body(face_box(), body, 0.3, None)
 
 
+def test_each_off_body_look_says_why():
+    body = person()
+    assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == ""
+    assert faces.body_fit(face_box(x=0.8), body, 0.3, None)[0] == "off_head"
+    why, to_shoulders, _ = faces.body_fit(face_box(width=0.35), body, 0.3, None)
+    assert why == "big_for_shoulders" and to_shoulders == pytest.approx(0.35 / 0.3)
+    assert faces.body_fit(face_box(width=0.04), body, 0.3, None)[0] == "small_for_shoulders"
+    why, _, to_usual = faces.body_fit(face_box(width=0.2), body, 0.3, 0.1)
+    assert why == "bigger_than_usual" and to_usual == pytest.approx(2.0)
+
+
+def test_leaning_shoulders_are_measured_straight_across():
+    body = person()
+    # Leaning: the left shoulder drops, so side to side they're only 0.2 apart, 0.3 in a line.
+    body.keypoints[5] = (0.4, 0.82, 0.9)
+    body.keypoints[6] = (0.6, 0.6, 0.9)
+    assert faces.fits_body(face_box(width=0.2), body, 0.3, None)
+
+
+def test_a_shoulder_out_of_view_at_the_edge_is_allowed_once_your_size_is_known():
+    body = person(x=0.12)  # at the picture's left edge: the left shoulder is out of view
+    body.keypoints[5] = (0.0, 0.0, 0.0)
+    box = face_box(x=0.12)
+    assert faces.fits_body(box, body, 0.3, usual_width=0.12)
+    # Not without your enrolled size, and a photo held up close is still too big.
+    assert faces.body_fit(box, body, 0.3, None)[0] == "no_shoulders"
+    assert faces.body_fit(face_box(x=0.12, width=0.25), body, 0.3, 0.12)[0] == "bigger_than_usual"
+
+
+def test_a_missing_shoulder_in_the_middle_of_the_picture_still_refuses():
+    body = person()
+    body.keypoints[5] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == "no_shoulders"
+
+
 def test_look_finds_you():
     engine = FakeEngine()
     check, vector = faces.look(engine, IMAGE, person(), 0.3, faceprint())
