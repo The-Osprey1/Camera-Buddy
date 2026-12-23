@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -124,6 +125,22 @@ class GestureSettings:
 
 
 @dataclass
+class CardSettings:
+    # Offline printable desk action cards (see docs/make_desk_cards.py and cards.py).
+    # Scans only while you are seated or standing; pictures stay in memory and are never saved.
+    enabled: bool = False
+    # Practice mode: log `would_card_action` without taking actions. Both this setting and
+    # top-level practice_mode must be false before cards perform local actions.
+    practice_mode: bool = True
+    # Maximum scans per second (keeps Pi processor load tiny).
+    scan_fps: float = 1.0
+    # Number of matching scans in a row required before a card triggers.
+    confirm_frames: int = 2
+    # Ignore the same card for this many seconds after it triggers.
+    cooldown_seconds: float = 10.0
+
+
+@dataclass
 class Settings:
     # Practice mode: write down what it would do, press no keys. Leave on for the first week.
     practice_mode: bool = True
@@ -143,6 +160,7 @@ class Settings:
     unlock: UnlockSettings = field(default_factory=UnlockSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)
     gestures: GestureSettings = field(default_factory=GestureSettings)
+    cards: CardSettings = field(default_factory=CardSettings)
 
 
 def _apply(target, values: dict, where: str) -> None:
@@ -184,4 +202,20 @@ def load(path: str | Path | None) -> Settings:
         raise ValueError("gestures.hand_fps must be more than 0")
     if settings.display.rotate not in (0, 180):
         raise ValueError("display.rotate must be 0 or 180 degrees")
+    c = settings.cards
+    if not isinstance(c.enabled, bool):
+        raise ValueError("cards.enabled must be bool")
+    if not isinstance(c.practice_mode, bool):
+        raise ValueError("cards.practice_mode must be bool")
+    if isinstance(c.scan_fps, bool) or not math.isfinite(c.scan_fps) or c.scan_fps <= 0 or c.scan_fps > 30.0:
+        raise ValueError("cards.scan_fps must be finite, more than 0, and at most 30")
+    if isinstance(c.confirm_frames, bool) or not isinstance(c.confirm_frames, int) or c.confirm_frames < 1 or c.confirm_frames > 20:
+        raise ValueError("cards.confirm_frames must be an integer between 1 and 20")
+    if (
+        isinstance(c.cooldown_seconds, bool)
+        or not math.isfinite(c.cooldown_seconds)
+        or c.cooldown_seconds < 0
+        or c.cooldown_seconds > 3600.0
+    ):
+        raise ValueError("cards.cooldown_seconds must be finite and between 0 and 3600")
     return settings

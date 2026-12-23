@@ -126,3 +126,19 @@ thumbs_up = true
 palm = true
 point = true
 victory = true
+
+[cards]
+# Offline printable desk action cards (generate a sheet with `python docs/make_desk_cards.py`).
+# Hold up a card for ~2 seconds while seated or standing to pause, resume, or start a
+# focus/on-call note. Only exact allowlisted BUDDY:<ACTION> cards are accepted; arbitrary QR
+# codes, links and unknown markers are ignored. Pictures stay in memory and are never saved.
+enabled = false
+# Practice mode writes `would_card_action` to the log without running any action.
+# Both this setting and top-level practice_mode must be false to run real local card actions.
+practice_mode = true
+# How often to scan for a card (pictures per second). 1.0 uses almost no processor time.
+scan_fps = 1.0
+# How many matching scans in a row are needed before a card triggers.
+confirm_frames = 2
+# Ignore the same card for this many seconds after it triggers (holding it up fires once).
+cooldown_seconds = 10.0

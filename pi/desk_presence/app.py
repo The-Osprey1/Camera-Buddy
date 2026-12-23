@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Iterable
 
 from . import faces, protocol
+from .cards import CARDS_BY_TOKEN, CardScanner
 from .config import Settings
 from .display import RESULT_SECONDS, Snapshot, observed
 from .events import EventLog
@@ -51,6 +52,7 @@ class DeskPresence:
         async_faces: bool = False,
         display=None,
         hands=None,
+        card_scanner=None,
     ):
         self.settings = settings
         self.keyboard = keyboard
@@ -88,6 +90,9 @@ class DeskPresence:
         self.hands = hands  # a hands.HandTracker, or None without hand tracking
         self._hand_note = ""
         self.last_had_body = False
+        self.cards = card_scanner if card_scanner is not None else CardScanner(settings.cards)
+        self.active_mode: str | None = None
+        self.active_mode_until: float | None = None
 
     @property
     def wants_images(self) -> bool:
@@ -100,6 +105,8 @@ class DeskPresence:
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
             return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
+        if self.settings.cards.enabled and obs.state in (State.SEATED, State.STOOD_UP):
+            return True
         return self.unlock.wants_faces(obs, self.helper.status)
 
     def receive_pin(self, pin: str) -> None:
@@ -146,6 +153,12 @@ class DeskPresence:
         if was_paused and not paused:
             self.events.write("resumed", reason="pause ran out")
             self.helper.send(protocol.RESUMED)
+        if self.active_mode_until is not None and frame.time >= self.active_mode_until:
+            self.active_mode = None
+            self.active_mode_until = None
+        if self.active_mode == "on_call" and not paused:
+            self.active_mode = None
+            self.active_mode_until = None
 
         pc_locked = self.helper.pc_locked
         self.report_camera(obs, pc_locked)
@@ -167,6 +180,8 @@ class DeskPresence:
                 self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
 
         self.handle_gesture(frame, obs, paused, pc_locked)
+        self.handle_cards(frame, obs)
+        paused = self.pause.is_paused(frame.time)
 
         # Publish before a PIN attempt, which can take several seconds. There is
         # no camera image or credential in this snapshot.
@@ -263,6 +278,91 @@ class DeskPresence:
                 self.events.write("hand_tracking_off", reason=note)
             else:
                 self.events.write("hand_tracking_on")
+
+    def _set_pause_for(self, duration: float, now: float, reason: str = "card") -> None:
+        """Pause auto-lock for ``duration`` seconds (never presses keys or touches PIN)."""
+        until = max(self.clock(), now) + duration
+        self.pause.until = until
+        self._face_generation += 1
+        self.events.write("paused", minutes=round(duration / 60), reason=reason)
+        self.helper.send(protocol.PAUSED)
+        with self._display_lock:
+            if self._display_snapshot is not None:
+                self._publish_display_locked(replace(self._display_snapshot, pause_until=until))
+
+    def handle_cards(self, frame: Frame, obs: Observation) -> None:
+        """Rate-limited offline desk action card scan while seated or standing."""
+        if not self.settings.cards.enabled:
+            return
+        if obs.state not in (State.SEATED, State.STOOD_UP):
+            self.cards.reset()
+            return
+        if frame.image is None:
+            return
+        detection = self.cards.scan(frame.image, frame.time)
+        if detection is None:
+            return
+        spec = CARDS_BY_TOKEN.get(detection.token)
+        if spec is None:
+            return  # defense in depth: never act on an unallowlisted token
+
+        now = frame.time
+        if self.settings.practice_mode or self.settings.cards.practice_mode:
+            self.events.write(
+                "would_card_action",
+                token=spec.token,
+                action=spec.action,
+                source=detection.source,
+            )
+            self._display_action = (f"WOULD {spec.oled_label}", now + RESULT_SECONDS)
+            return
+
+        self.events.write(
+            "card_action",
+            token=spec.token,
+            action=spec.action,
+            source=detection.source,
+        )
+        if spec.token == "BUDDY:PAUSE":
+            self.toggle_pause()
+            if self.pause.until is None and self.active_mode == "on_call":
+                self.active_mode = None
+                self.active_mode_until = None
+            self._display_action = ("PAUSED" if self.pause.until is not None else "RESUMED", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:PAUSE_2H":
+            self._set_pause_for(7200.0, now, reason="card_pause_2h")
+            self._display_action = ("PAUSED 2H", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:RESUME":
+            was_paused = self.pause.until is not None
+            self.pause.until = None
+            self.active_mode = None
+            self.active_mode_until = None
+            if was_paused:
+                self.events.write("resumed", reason="card")
+                self.helper.send(protocol.RESUMED)
+                with self._display_lock:
+                    if self._display_snapshot is not None:
+                        self._publish_display_locked(replace(self._display_snapshot, pause_until=None))
+            self._display_action = ("RESUMED", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:FOCUS_25":
+            self.active_mode = "focus_25"
+            self.active_mode_until = now + 1500.0
+            self._display_action = ("FOCUS 25M", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:FOCUS_45":
+            self.active_mode = "focus_45"
+            self.active_mode_until = now + 2700.0
+            self._display_action = ("FOCUS 45M", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:ON_CALL":
+            self._set_pause_for(self.settings.pause_seconds, now, reason="card_on_call")
+            self.active_mode = "on_call"
+            self.active_mode_until = self.pause.until
+            self._display_action = ("ON CALL", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:BEDTIME":
+            self.active_mode = "bedtime"
+            self.active_mode_until = None
+            self._display_action = ("BEDTIME", now + RESULT_SECONDS)
+        elif spec.token == "BUDDY:SUMMARY":
+            self._display_action = ("SUMMARY", now + RESULT_SECONDS)
 
     def handle_unlock(self, frame: Frame, obs: Observation, paused: bool) -> None:
         status = self.helper.status
