@@ -1119,6 +1119,8 @@ def align_face_crop(cv2, image: np.ndarray, face: Face, size: int = 112) -> np.n
 class FaceEngine:
     """The offline face models. Pictures are BGR (OpenCV's usual colour order)."""
 
+    supports_crop = True
+
     def __init__(self, models_dir: str, unlock=None, preferred_model: str | None = None):
         try:
             import cv2
@@ -1356,6 +1358,36 @@ def benchmark_engine(engine, runs: int = 10, image_size: tuple[int, int] = (640,
     }
 
 
+def _offset_face(face: Face, dx: int, dy: int) -> Face:
+    """Shift a face detected inside a cropped region back into full-frame pixel space."""
+    x, y, fw, fh = face.box
+    row = np.array(face.row, copy=True)
+    if row.size >= 2:
+        row[0] += dx
+        row[1] += dy
+    if row.size >= 14:
+        row[4:14:2] += dx
+        row[5:14:2] += dy
+    return Face((x + dx, y + dy, fw, fh), face.score, row)
+
+
+def _head_crop_bounds(
+    point: tuple[float, float], w: int, h: int, fraction: float = 0.55, max_area_ratio: float = 0.7
+) -> tuple[int, int, int, int] | None:
+    """Return a generous (x1, y1, x2, y2) crop centered on the head point, or None."""
+    if w < 320 or h < 240:
+        return None
+    crop_w = int(round(w * fraction))
+    crop_h = int(round(h * fraction))
+    if crop_w <= 0 or crop_h <= 0 or (crop_w * crop_h) >= max_area_ratio * (w * h):
+        return None
+    cx = int(round(point[0] * w))
+    cy = int(round(point[1] * h))
+    x1 = max(0, min(w - crop_w, cx - crop_w // 2))
+    y1 = max(0, min(h - crop_h, cy - crop_h // 2))
+    return x1, y1, x1 + crop_w, y1 + crop_h
+
+
 def look(
     engine: FaceEngine,
     image: np.ndarray,
@@ -1367,6 +1399,7 @@ def look(
     temporal_spoof: TemporalAntiSpoof | None = None,
     now: float | None = None,
     spoof_generation: int | None = None,
+    check_real_on_mismatch: bool = False,
 ) -> tuple[FaceCheck, np.ndarray | None]:
     """Finds the face on the main body, checks orientation/light, matches and runs anti-spoof.
     Also returns its embedding vector, for enrolling."""
@@ -1375,11 +1408,26 @@ def look(
     if point is None:
         return FaceCheck(found=False), None
     candidates = []
-    for face in engine.find(image):
-        x, y, fw, fh = face.box
-        box = (x / w, y / h, fw / w, fh / h)
-        if on_head(box, point):
-            candidates.append((fw * fh, face, box))
+    crop_bounds = (
+        _head_crop_bounds(point, w, h)
+        if getattr(engine, "supports_crop", True)
+        else None
+    )
+    if crop_bounds is not None:
+        x1, y1, x2, y2 = crop_bounds
+        crop = np.ascontiguousarray(image[y1:y2, x1:x2])
+        for raw_face in engine.find(crop):
+            face = _offset_face(raw_face, x1, y1)
+            x, y, fw, fh = face.box
+            box = (x / w, y / h, fw / w, fh / h)
+            if on_head(box, point):
+                candidates.append((fw * fh, face, box))
+    if not candidates:
+        for face in engine.find(image):
+            x, y, fw, fh = face.box
+            box = (x / w, y / h, fw / w, fh / h)
+            if on_head(box, point):
+                candidates.append((fw * fh, face, box))
     if not candidates:
         return FaceCheck(found=False), None
     _, face, box = max(candidates, key=lambda c: c[0])
@@ -1431,6 +1479,16 @@ def look(
             return check, None
         check.similarity = sim
         check.best_similarity = best_sim
+
+    if (
+        faceprint is not None
+        and unlock is not None
+        and check.similarity is not None
+        and check.similarity < unlock.match_threshold
+        and not check_real_on_mismatch
+    ):
+        check.real_score = None
+        return check, vector
 
     raw_real = engine.real_score(image, face)
     check.real_parts = getattr(engine, "last_real_parts", None)
