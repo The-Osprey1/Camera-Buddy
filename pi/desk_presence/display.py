@@ -53,6 +53,8 @@ class Snapshot:
     wave_hint: bool = False
     # You're sitting and looking straight at Buddy (from expressions.py).
     looking: bool = False
+    # Rock, paper, scissors in progress (games.GameView: labels and numbers only).
+    game: object = None
     # A daily summary (habits.Card: numbers only) to show until card_until.
     card: object = None
     card_until: float = 0.0
