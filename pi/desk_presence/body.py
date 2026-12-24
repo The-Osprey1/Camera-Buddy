@@ -728,17 +728,69 @@ def build(settings: Settings, on_tap: Callable[[], None], on_hold: Callable[[], 
 # --- desk-body: try each part -------------------------------------------------------------
 
 
+FLICKER_TIPS = (
+    "flicker or random colours with the ring wired straight to pin 19 usually mean the 3.3 V "
+    "data is too weak for the ring: keep the data wire short (under 10 cm), share ground "
+    "between the ring supply and the Pi, add a 330 ohm resistor in the data wire, and if it "
+    "still flickers add a 74AHCT125 level shifter (or one 1N4001 diode in the ring's 5 V, "
+    "so the ring runs at about 4.3 V)"
+)
+
+
+def try_ring(r: LightRingSettings, say=print, ask=input, sleep=time.sleep, ring_opener=None,
+             i2c_device=None) -> tuple[str, str]:
+    """Lights the ring on its own so flicker or wrong colours show up before the robot is
+    closed: red, green, blue, white at the brightest Buddy ever uses, then a running light."""
+    try:
+        ring = make_ring(r, opener=ring_opener, i2c_device=i2c_device, sleep=sleep)
+    except OSError as e:
+        where = "the NeoDriver (0x%02x)" % r.i2c_address if r.driver == "neodriver" else "SPI"
+        return "Light ring", f"NOT FOUND ({e}): check {where}, run enable-v3-hardware.sh and restart"
+    n = r.count
+    try:
+        say(f"Lighting the ring ({n} lights): red, green, blue, then white for 5 seconds, "
+            "then a light running round. Watch for flicker or wrong colours.")
+        for color in (RED, GREEN, BLUE):
+            ring.show([color] * n)
+            sleep(1.0)
+        full = LightRingSettings(**{**r.__dict__, "brightness": MAX_RING_BRIGHTNESS})
+        ring.s = full  # white at the brightest Buddy allows: the hardest test for the power
+        ring.show([WHITE] * n)
+        sleep(5.0)
+        ring.s = r
+        for i in range(n * 3):
+            ring.show([WHITE if j == i % n else OFF for j in range(n)])
+            sleep(0.05)
+    finally:
+        ring.close()
+    colours = ask("Did the ring show red, green, then blue, in that order? [y/n] ").strip().lower()
+    steady = ask("Was every light steady, with no flicker or stray colours? [y/n] ").strip().lower()
+    if colours.startswith("y") and steady.startswith("y"):
+        return "Light ring", "OK: set enabled = true under [light_ring]"
+    if not colours.startswith("y"):
+        return "Light ring", ("CHECK: red and green swapped means an RGB ring rather than WS2812B "
+                              "(green, red, blue); nothing lit means check 5 V, ground shared with "
+                              "the Pi, and the data wire on pin 19 into the ring's DIN (not DOUT)")
+    return "Light ring", "CHECK: " + FLICKER_TIPS
+
+
 def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_root: str = PWM_ROOT,
               ring_opener=None, runner=subprocess.run, button_factory=None, i2c_opener=None,
-              input_factory=None) -> int:
+              input_factory=None, only: str | None = None) -> int:
     """Tries every version 3 part, whether or not it's switched on yet, and says what to
     set. Uses no camera and changes no settings."""
-    say("DESK BODY: tries the version 3 motors, light ring, speaker, touch pad and radar.\n")
-    results: list[tuple[str, str]] = []
     m, r = settings.motors, settings.light_ring
 
     def i2c(bus, address):
         return I2CDevice(bus, address, opener=i2c_opener) if i2c_opener else None
+
+    if only == "ring":
+        say("DESK BODY: tries the light ring on its own.\n")
+        name, text = try_ring(r, say, ask, sleep, ring_opener, i2c(r.i2c_bus, r.i2c_address))
+        say(f"\n  {name:11} {text}")
+        return 0
+    say("DESK BODY: tries the version 3 motors, light ring, speaker, touch pad and radar.\n")
+    results: list[tuple[str, str]] = []
 
     try:
         pan, tilt = make_servos(m, pwm_root, i2c_device=i2c(m.i2c_bus, m.i2c_address), sleep=sleep)
@@ -768,29 +820,7 @@ def try_parts(settings: Settings, say=print, ask=input, sleep=time.sleep, pwm_ro
         except OSError as e:
             results.append(("Motors", f"PROBLEM: {e}"))
 
-    try:
-        ring = make_ring(r, opener=ring_opener, i2c_device=i2c(r.i2c_bus, r.i2c_address), sleep=sleep)
-        n = r.count
-        say("Lighting the ring: red, green, blue, then a light running round.")
-        for color in (RED, GREEN, BLUE):
-            ring.show([color] * n)
-            sleep(0.7)
-        for i in range(n * 2):
-            ring.show([WHITE if j == i % n else OFF for j in range(n)])
-            sleep(0.05)
-        ring.close()
-        answer = ask("Did the ring show red, green, then blue? [y/n] ").strip().lower()
-        if answer.startswith("y"):
-            results.append(("Light ring", "OK: set enabled = true under [light_ring]"))
-        elif r.driver == "spi":
-            results.append(("Light ring", "CHECK: wrong colours mean a different LED type; nothing lit means "
-                                          "check the level shifter, 5 V and the data wire on pin 19"))
-        else:
-            results.append(("Light ring", "CHECK: wrong colours mean a different LED type; nothing lit means "
-                                          "check the ring's wires on the NeoDriver's output and the 5 V supply"))
-    except OSError as e:
-        where = "the NeoDriver (0x%02x)" % r.i2c_address if r.driver == "neodriver" else "SPI"
-        results.append(("Light ring", f"NOT FOUND ({e}): check {where}, run enable-v3-hardware.sh and restart"))
+    results.append(try_ring(r, say, ask, sleep, ring_opener, i2c(r.i2c_bus, r.i2c_address)))
 
     speaker = Speaker(settings.speaker, runner=runner)
     say("Playing a chirp.")

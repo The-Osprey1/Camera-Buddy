@@ -366,25 +366,26 @@ These came in with the V1 release candidate. Anything that acts (presses a key, 
 
 > The body itself is in [hardware/v3](../hardware/v3/README.md).
 
-The version 3 body adds pan and tilt servos, a 20-light ring, a touch pad, a speaker and a radar presence sensor. The software for them is ready and **off by default**, so a Buddy without them is unchanged. How they connect in the final build:
+The version 3 body adds pan and tilt servos, a 16-light ring, a touch pad, a speaker and a radar presence sensor. The software for them is ready and **off by default**, so a Buddy without them is unchanged. How they connect in the final build:
 
 | Part | Connection |
 |---|---|
 | PCA9685 servo board | two-wire bus (Qwiic SHIM on pins 1 to 6), address 0x40. Pan servo on channel 0, tilt on channel 1 |
-| Adafruit NeoDriver | same bus, address 0x60. Drives the 20-light Grove RGB LED Ring (WS2813), always at half brightness or less |
+| Light ring | 16-light WS2812B ring. Data wire straight on GPIO10 (pin 19), power from the 5 V motor supply, ground joined to the Pi's. Always at half brightness or less |
 | Screen (SSD1306) | same bus, address 0x3C, through the servo board's pass-through header |
 | Touch pad (TTP223) | signal GPIO17 (pin 11), 3.3 V pin 17, ground pin 9 |
 | Radar (LD2410C) | presence output GPIO27 (pin 13), 5 V pin 4, ground pin 14 |
 | Speaker and microphones | Waveshare USB sound card on the lower USB 2 port |
 
-The servos, NeoDriver and ring share their own 5 V 3 A supply; the Pi has its own supply through the USB-C splitter. Once the body is built:
+The servos and ring share their own 5 V supply; the Pi has its own supply through the USB-C splitter. Once the body is built:
 
-1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It makes sure the two-wire bus is on and turns off the Pi's own headphone audio, so the USB sound card is the only one. It keeps a copy of the old `config.txt`. No PWM, SPI or I2S overlay is needed.
-2. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch, asks you to sit and then step away for the radar) and says what to switch on.
-3. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, `[radar]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
-4. The camera now sits flush with the face, so check the picture is still the right way up (`camera_rotate`) once it's built.
+1. `sudo /opt/desk-presence/setup/enable-v3-hardware.sh`, then `sudo reboot`. It makes sure the two-wire bus and SPI (for the ring) are on, fixes the core clock so the ring's timing holds, and turns off the Pi's own headphone audio, so the USB sound card is the only one. It keeps a copy of the old `config.txt`. No PWM or I2S overlay is needed.
+2. `desk-body ring` lights only the ring (red, green, blue, then white for 5 seconds at the brightest Buddy uses) and asks whether it was steady. Do this before closing the robot: with no level shifter, the Pi's 3.3 V data can be too weak for a 5 V ring. If it flickers, keep the data wire short, join the grounds, add a 330 ohm resistor in the data wire, and if needed a 74AHCT125 level shifter or one 1N4001 diode in the ring's 5 V (so the ring runs at about 4.3 V).
+3. `desk-body` tries each part in turn (turns the head left and right, lights the ring red, green and blue, plays a chirp, waits for a touch, asks you to sit and then step away for the radar) and says what to switch on.
+4. Switch on the parts that worked in `~/desk-presence/config.toml` (`[motors]`, `[light_ring]`, `[touch]`, `[speaker]`, `[radar]`, see `config.example.toml`) and `sudo systemctl restart desk-presence`.
+5. The camera now sits flush with the face, so check the picture is still the right way up (`camera_rotate`) once it's built.
 
-The earlier wiring (servos on GPIO12 and 13, ring over SPI on GPIO10) still works with `driver = "pwm"` under `[motors]` and `driver = "spi"` under `[light_ring]`.
+Other wiring still works: servos on GPIO12 and 13 with `driver = "pwm"` under `[motors]`, and a ring on an Adafruit NeoDriver with `driver = "neodriver"` under `[light_ring]`.
 
 What they do:
 

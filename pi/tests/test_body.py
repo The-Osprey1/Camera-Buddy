@@ -483,7 +483,8 @@ class FakeRadarPin:
 def test_the_final_build_is_the_default_wiring():
     s = Settings()
     assert (s.motors.driver, s.motors.i2c_address, s.motors.pan_channel, s.motors.tilt_channel) == ("pca9685", 0x40, 0, 1)
-    assert (s.light_ring.driver, s.light_ring.i2c_address, s.light_ring.count) == ("neodriver", 0x60, 20)
+    # First build: a 16-light WS2812B ring with its data wire straight on pin 19 (GPIO10).
+    assert (s.light_ring.driver, s.light_ring.device, s.light_ring.count) == ("spi", "/dev/spidev0.0", 16)
     assert (s.radar.enabled, s.radar.pin) == (False, 27)
     assert not (s.motors.enabled or s.light_ring.enabled or s.radar.enabled)
 
@@ -512,7 +513,7 @@ def test_servo_board_runs_at_50_hz_and_maps_degrees_to_pulses(monkeypatch):
 def test_neodriver_ring_sends_green_red_blue_in_chunks_at_most_half_bright(monkeypatch):
     bus = FakeBus()
     bus.install(monkeypatch)
-    r = LightRingSettings(brightness=1.0)  # asks for full: gets half
+    r = LightRingSettings(driver="neodriver", count=20, brightness=1.0)  # asks for full: gets half
     ring = body.NeoDriverRing(r, device=body.I2CDevice(1, 0x60, opener=bus.opener), sleep=lambda s: None)
     setup = bus.writes[0x60]
     assert setup[0] == bytes([0x00, 0x7F, 0xFF])
@@ -535,6 +536,7 @@ def test_a_missing_board_leaves_that_part_off_and_the_radar_on(monkeypatch):
     bus.install(monkeypatch)
     s = Settings()
     s.motors.enabled = s.light_ring.enabled = s.radar.enabled = True
+    s.light_ring.driver = "neodriver"
     pin = FakeRadarPin([True])
     built = body.build(s, lambda: None, lambda: None, i2c_opener=bus.opener, input_factory=lambda p: pin)
     assert built.motors is None and built.ring is None
@@ -566,3 +568,33 @@ def test_the_radar_only_watches_each_lock_and_never_stops_one(tmp_path, monkeypa
     desk.leave(8)  # the camera sees nobody; the radar still senses someone
     locks = [e for e in desk.events() if e["event"] == "would_lock"]
     assert locks and locks[0]["radar_present"] is True
+
+
+def test_desk_body_ring_tries_only_the_ring_including_white_at_half_brightness(tmp_path):
+    import os
+
+    spi = tmp_path / "spi"
+    spi.write_bytes(b"")
+    said, asked = [], []
+    code = body.try_parts(
+        Settings(), say=said.append, ask=lambda q: asked.append(q) or "y", sleep=lambda s: None,
+        ring_opener=lambda d: os.open(spi, os.O_WRONLY | os.O_APPEND), only="ring",
+    )
+    text = "\n".join(said)
+    assert code == 0 and "Light ring  OK" in text
+    assert "Motors" not in text and "Speaker" not in text  # only the ring
+    sent = spi.read_bytes()
+    assert body.ws2812_bytes([(128, 110, 90)] * 16) in sent  # white at the 0.5 cap
+    assert sent.endswith(body.ws2812_bytes([body.OFF] * 16))  # dark afterwards
+    assert len(asked) == 2  # colours, then steadiness
+
+
+def test_a_flickering_ring_gets_the_wiring_tips(tmp_path):
+    import os
+
+    spi = tmp_path / "spi"
+    spi.write_bytes(b"")
+    answers = iter(["y", "n"])  # right colours, but it flickered
+    name, text = body.try_ring(Settings().light_ring, say=lambda s: None, ask=lambda q: next(answers),
+                               sleep=lambda s: None, ring_opener=lambda d: os.open(spi, os.O_WRONLY | os.O_APPEND))
+    assert name == "Light ring" and "level shifter" in text and "330 ohm" in text

@@ -540,17 +540,18 @@ class MotorSettings:
 
 @dataclass
 class LightRingSettings:
-    # Version 3 body: a light ring that shows what Buddy is doing. Off until the body is built.
+    # Version 3 body: a light ring that shows what Buddy is doing. Off until the ring is fitted.
     enabled: bool = False
-    # "neodriver": the final build, a 20-light Grove RGB LED Ring (WS2813) driven by an
-    # Adafruit NeoDriver on the two-wire bus. "spi": a ring on GPIO10 (pin 19) through
-    # a level shifter, sent over SPI.
-    driver: str = "neodriver"
+    # "spi": the first build, a 16-light WS2812B ring with its data wire straight on Pi
+    # pin 19 (GPIO10, the SPI data pin) and its power from the 5 V motor supply (ground
+    # shared with the Pi). "neodriver": a ring on an Adafruit NeoDriver on the two-wire bus.
+    driver: str = "spi"
+    # driver "neodriver" only.
     i2c_bus: int = 1
     i2c_address: int = 0x60
     # driver "spi" only.
     device: str = "/dev/spidev0.0"
-    count: int = 20
+    count: int = 16
     # 0 to 1. Never brighter than 0.5 whatever this says: the ring's power supply is
     # sized for half brightness.
     brightness: float = 0.15

@@ -76,7 +76,8 @@ def main() -> None:
     ble.add_argument("--mac", help="phone Bluetooth MAC address (defaults to [ble] device_mac in config)")
     ble.add_argument("--once", action="store_true", help="run one Bluetooth check and exit")
     sub.add_parser("check", help="guided check of the power, keyboard mode and camera (desk-check runs this)")
-    sub.add_parser("body-test", help="try the version 3 motors, light ring, speaker and touch pad (desk-body runs this)")
+    body_test = sub.add_parser("body-test", help="try the version 3 motors, light ring, speaker and touch pad (desk-body runs this)")
+    body_test.add_argument("part", nargs="?", choices=["ring"], help="try only this part (desk-body ring)")
     sub.add_parser("ready", help="splitter-day check: the PC hears the Pi and gets its keys (desk-ready runs this)")
     face = sub.add_parser("face", help="enroll your face and test face unlock (desk-face runs this)")
     face.add_argument(
@@ -112,7 +113,7 @@ def main() -> None:
     if args.command == "body-test":
         from . import body
 
-        raise SystemExit(body.try_parts(settings))
+        raise SystemExit(body.try_parts(settings, only=args.part))
 
     if args.command == "ready":
         from . import ready
