@@ -38,6 +38,11 @@
    "count": 14
   },
   {
+   "name": "Male-to-female jumper wires, 20 cm (light ring)",
+   "note": "signal to the Pi, 5 V and ground to the servo board",
+   "count": 3
+  },
+  {
    "name": "Spare MG90S servos (copies vary in strength; swap in a spare for any that fails the bench check)",
    "count": 2
   },
@@ -96,8 +101,7 @@
   },
   {
    "name": "M2 hex nuts",
-   "note": "2 of them wait in the deck for a light driver, if you add a light ring later",
-   "count": 8
+   "count": 6
   },
   {
    "name": "M8 large flat washers for the foot (DIN 9021), 24 mm across and 2 mm thick, about 200 g",
@@ -108,7 +112,7 @@
    "count": 1
   },
   {
-   "name": "1 mm double-sided foam tape (splitter, power socket, sound card, radar, touch sensor, washers)"
+   "name": "1 mm double-sided foam tape (splitter, power socket, sound card, radar, touch sensor, washers, light ring and its connectors)"
   },
   {
    "name": "Superglue (visor, a drop for any loose nut)"
@@ -121,7 +125,7 @@
   "Hex keys: 1.3 or 1.5 mm (M2), 1.5 mm (M2.5) and 2 mm (M3 button heads); a long 2 mm key for the foot",
   "Needle-nose pliers or tweezers for placing nuts",
   "5.5 mm nut driver or socket (stud nuts)",
-  "Wire stripper for the 22 AWG wire",
+  "Wire stripper for the 22 AWG wire and the light ring's leads",
   "Small flat screwdriver for the screw terminals, small Phillips for the servo horn screws",
   "2.2, 2.7 and 3.4 mm drill bits, to clean holes by hand",
   "Multimeter",
@@ -130,7 +134,7 @@
  "before": [
   {
    "title": "Measure the bought parts",
-   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; servo power socket adapter about 25 x 15 x 15 mm; bearing plate 1.2 mm thick; servo horn arms 10.5 mm long. If one differs, change the model first."
+   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; light ring 48 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 25 x 15 x 15 mm; bearing plate 1.2 mm thick; servo horn arms 10.5 mm long. If one differs, change the model first."
   },
   {
    "title": "Print the fit tests first",
@@ -146,7 +150,7 @@
   },
   {
    "title": "Label the wires",
-   "note": "Tag each jumper end with masking tape: the Pi pin number, or SCREEN, RADAR, POWER. There is nothing to solder."
+   "note": "Tag each jumper end with masking tape: the Pi pin number, or SCREEN, RADAR, RING, POWER. There is nothing to solder."
   }
  ],
  "steps": [
@@ -253,7 +257,7 @@
   },
   {
    "title": "Press the deck's nuts in",
-   "note": "Turn the deck upside down and press four M2 nuts into its pockets: two in the slots beside the servo opening (flats against the slot's sides) and two in the hex pockets under the two empty bosses at the right. Those two are for a light driver later: fix them with a drop of superglue, because you can't reach them once the deck is on. Push an M2.5 nut into the side slot near the top of each Pi post, and drop an M3 nut into the slot in each of the three side blocks.",
+   "note": "Turn the deck upside down and press two M2 nuts into the slots beside the servo opening, flats against the slot's sides. The two small bosses at the right stay empty. Push an M2.5 nut into the side slot near the top of each Pi post, and drop an M3 nut into the slot in each of the three side blocks.",
    "show": [
     "deck"
    ]
@@ -589,19 +593,73 @@
    ]
   },
   {
-   "title": "Close the head",
-   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim (its round recess stays empty until you add a light ring) and the cap on top, and fit two M2 x 16 down the two pockets in the cap's top, through both, into the nuts, with the 1.3 or 1.5 mm hex key that fits your screws' heads.",
+   "title": "Prepare the light ring",
+   "note": "Find the ring's input lead: it is the one soldered at the pads marked DI or DIN on the ring's back. Go by the marks beside the pads (5V, GND, DI), not the wire colors, and label each wire. Cut the plug off that lead, leaving the wires as long as you can. Cut the other lead to about 1 cm, each wire a little shorter than the next, and cover the ends with tape so they can't touch. Then lay the ring in the carrier's cup, lights up, input lead through the opening on the left, on three short strips of 1 mm foam tape.",
+   "moves": [
+    {
+     "add": "light_ring",
+     "on": "ring_carrier",
+     "from": "+z"
+    }
+   ]
+  },
+  {
+   "title": "Join the ring's wires",
+   "note": "Three lever connectors, one each for 5 V, ground and signal. Strip 11 mm off each wire of the ring's input lead and twist the strands tight. Put one ring wire and the pin end of one male-to-female jumper into each connector, close both levers, and tug each wire. Label the jumpers RING 5V, RING GND and RING SIGNAL. Stack the three connectors with foam tape between them and stick them on the head's left wall, in front of the pivot, wire holes down. Leave the back wall empty: a small signal converter can go there later if the lights flicker.",
+   "moves": [
+    {
+     "add": "ring_levers",
+     "on": "head",
+     "from": "+z"
+    }
+   ],
+   "wires": [
+    {
+     "color": [
+      "red",
+      "green",
+      "black"
+     ],
+     "d": 1.5,
+     "ends": [
+      "attached",
+      "attached"
+     ],
+     "via": [
+      [
+       -24,
+       -4,
+       125
+      ],
+      [
+       -25,
+       -9,
+       114
+      ]
+     ],
+     "from": [
+      "light_ring",
+      -23,
+      0,
+      141.14
+     ],
+     "to": [
+      "ring_levers",
+      -25,
+      -14.7,
+      119.7
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Set the carrier in the head",
+   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and hold it with a piece of tape. The cap stays off until the lights have been tested.",
    "moves": [
     {
      "add": "ring_carrier",
      "on": "head",
      "from": "+z"
-    },
-    {
-     "add": "halo",
-     "on": "ring_carrier",
-     "from": "+z",
-     "by": "screw"
     }
    ]
   },
@@ -631,7 +689,7 @@
   },
   {
    "title": "Connect everything",
-   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen jumpers onto the servo board's right-hand 6-pin header: VCC, GND, SDA, SCL to the same names on the screen. Four jumpers from the Pi to the servo board's left-hand 6-pin header: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Touch: VCC to Pi pin 17, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Speaker plug into the 2-pin lead and join both leads with the lever connectors (red to the 4-pin lead's first two pins, see the sound card's wiki for which pair is left). Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back beside the right end of the servo board; its cable runs over the top of the Pi's USB sockets and down to its plug.",
+   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen jumpers onto the servo board's right-hand 6-pin header: VCC, GND, SDA, SCL to the same names on the screen. Four jumpers from the Pi to the servo board's left-hand 6-pin header: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Touch: VCC to Pi pin 17, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. Light ring: RING SIGNAL to Pi pin 19, RING 5V to the V+ pin and RING GND to the GND pin of servo board channel 15, leaving that channel's signal pin empty. The ring's 5 V must come from the servo board, never from the Pi. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Speaker plug into the 2-pin lead and join both leads with the other two lever connectors (red to the 4-pin lead's first two pins, see the sound card's wiki for which pair is left). Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back beside the right end of the servo board; its cable runs over the top of the Pi's USB sockets and down to its plug.",
    "wires": [
     {
      "color": [
@@ -1145,15 +1203,131 @@
       -7.5,
       58
      ]
+    },
+    {
+     "color": [
+      "yellow"
+     ],
+     "d": 1.5,
+     "ends": [
+      "attached",
+      "plug"
+     ],
+     "via": [
+      [
+       -18,
+       -10,
+       108
+      ],
+      [
+       -1.5,
+       -2,
+       103
+      ],
+      [
+       -1.5,
+       -2,
+       86.7
+      ],
+      [
+       -1.5,
+       -2,
+       76
+      ],
+      [
+       -1.5,
+       -3,
+       64
+      ],
+      [
+       -10,
+       28,
+       63
+      ]
+     ],
+     "from": [
+      "ring_levers",
+      -16,
+      -14.7,
+      119.7
+     ],
+     "to": [
+      "raspi",
+      -17.27,
+      34.73,
+      58.85
+     ]
+    },
+    {
+     "color": [
+      "red",
+      "black"
+     ],
+     "d": 1.5,
+     "ends": [
+      "attached",
+      "attached"
+     ],
+     "via": [
+      [
+       -20,
+       -10,
+       108
+      ],
+      [
+       -1.5,
+       -2,
+       103
+      ],
+      [
+       -1.5,
+       -2,
+       86.7
+      ],
+      [
+       -1.5,
+       -2,
+       76
+      ],
+      [
+       -3,
+       -6,
+       62
+      ]
+     ],
+     "from": [
+      "ring_levers",
+      -30,
+      -14.7,
+      119.7
+     ],
+     "to": [
+      "servo_board",
+      -3.67,
+      4.7,
+      69.44
+     ]
     }
    ]
   },
   {
    "title": "Test before closing",
-   "note": "Plug in both supplies and the PC. Check the screen, camera, both servos, speaker, microphones, radar and touch. Then swing both servos end to end at once with sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
+   "note": "Plug in the servo supply first, then the Pi's supply and the PC, so the ring has power before it gets a signal. Check the screen, camera, both servos, speaker, microphones, radar and touch. With the cap still off, run desk-body ring on the Pi to test the light ring, at no more than half brightness: all 16 lights should show the same steady color. If none light, check that you used the input lead. If they flicker or show wrong colors, the Pi's 3.3 V signal is too weak for this ring, and a small converter chip on the head's back wall fixes it. Then swing both servos end to end at once with sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
    "show": [
     "deck",
     "body"
+   ]
+  },
+  {
+   "title": "Fit the cap",
+   "note": "Take the tape off the carrier. Lower the cap on, tucking the touch sensor's jumpers down through the middle of the ring, and fit two M2 x 16 down the two pockets in the cap's top, through the carrier, into the nuts, with the 1.3 or 1.5 mm hex key that fits your screws' heads.",
+   "moves": [
+    {
+     "add": "halo",
+     "on": "ring_carrier",
+     "from": "+z",
+     "by": "screw"
+    }
    ]
   },
   {

@@ -1,6 +1,6 @@
 # Camera Buddy version 3: the turning, nodding body
 
-Version 3 turns Buddy from a camera on a stand into a small desk robot. The body turns left and right on a bearing (pan), the head nods (tilt), a translucent cap tops the head (with room for a light ring later), a touch pad on top reacts to a pat, a speaker and two microphones give it sound, and a radar sensor can tell you're still sitting when the camera can't see you. Every module plugs in: there's no soldering.
+Version 3 turns Buddy from a camera on a stand into a small desk robot. The body turns left and right on a bearing (pan), the head nods (tilt), a 16-light ring glows under a translucent cap, a touch pad on top reacts to a pat, a speaker and two microphones give it sound, and a radar sensor can tell you're still sitting when the camera can't see you. Every module plugs in: there's no soldering.
 
 ![Version 3, front three-quarter view](images/front-three-quarter.png)
 
@@ -23,7 +23,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 | Path | What it is |
 |---|---|
-| [`BUILD.md`](BUILD.md) | Step-by-step build guide: extra supplies, tools, what to do before you start, and 37 assembly steps |
+| [`BUILD.md`](BUILD.md) | Step-by-step build guide: extra supplies, tools, what to do before you start, and 40 assembly steps |
 | [`parts-list.md`](parts-list.md) | The final parts list: what each module does, why it was picked, prices and where to buy |
 | [`fit-tests/`](fit-tests/README.md) | Six small test prints (about 2 hours) that check every fit a big print depends on. Print these first |
 | `stl/` | One STL per printed part, already laid in its print orientation |
@@ -45,7 +45,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 | `tilt_saddle.stl` | Tilt servo holder | PLA | 4 / 40% | Plate's outer face down |
 | `visor.stl` | Visor that holds the camera and screen (dark PLA) | PLA | 3 / 100% | Front face down |
 | `keeper.stl` | Camera keeper (dark PLA) | PLA | 3 / 100% | Flat |
-| `ring_carrier.stl` | Light ring carrier (its recess stays empty until a ring is added) | PLA | 3 / 30% | Top face down |
+| `ring_carrier.stl` | Light ring carrier (holds the 48 mm ring and its wire connectors) | PLA | 3 / 30% | Top face down |
 | `halo.stl` | Halo cap, 11 mm tall (translucent PLA or PETG) | PLA | 2 / 15% | Top face down |
 
 All at 0.2 mm layers with a 0.4 mm nozzle, no supports.
@@ -55,7 +55,8 @@ All at 0.2 mm layers with a 0.4 mm nozzle, no supports.
 - **One two-wire (I2C) bus:** four female-to-female jumpers from the Pi's pins 1, 3, 5 and 6 to the PCA9685 servo board (address 0x40: pan on channel 0, tilt on channel 1), then on to the screen (0x3C) from the board's pass-through pins.
 - **Touch pad:** a TTP223 touch board on GPIO17 (pin 11). **Radar presence output:** GPIO27 (pin 13).
 - **Sound:** a Waveshare USB sound card (two microphones and an amplifier) in the Pi's lower USB 2 port, driving a CQRobot enclosed speaker (70 x 31 x 16 mm).
-- **Left out for now:** the light ring, the NeoDriver that drives it and the Qwiic SHIM. Their mounts stay in the model (the ring carrier's recess and two glued M2 nuts in the deck), so they can be added later.
+- **Light ring:** a 16-light WS2812B ring, 48 mm across, with its signal straight from Pi pin 19 (GPIO10). Its 5 V and ground come from servo board channel 15, never from the Pi. Three lever connectors inside the head join its wires, so nothing is soldered. The head's back wall stays free for a signal converter in case the lights flicker.
+- **Left out:** the NeoDriver and the Qwiic SHIM. Two glued M2 nuts in the deck stay for a light driver later.
 - **Power:** the servo board takes the separate 5 V 3 A adapter through a barrel socket on the deck (with 22 AWG wire, not thin jumpers). The camera ribbon is the 200 mm one that comes with the camera, with one 90 degree twist through the neck.
 - No wire crosses the turntable: the pan servo hangs from the deck and pushes against its horn, which sits in a pocket in the foot.
 
@@ -66,7 +67,7 @@ The full pin list and cable lengths are in the [build guide](BUILD.md) and [part
 | Check | Result |
 |---|---|
 | Collisions over the whole pan and tilt range | None. Smallest moving gaps: head to tilt horn 0.9 mm, head to body 1.37 mm, head to arms 1.5 mm |
-| Every build step | All 37 steps fit with no collisions |
+| Every build step | All 40 steps fit with no collisions |
 | Printing | All 12 printed parts support-free; thin walls and floating features fixed |
 | Servo strength and power | MG90S servos strong enough, with conditions: smooth moves (at least 0.75 s per 90 degrees), the left pivot nut snug not tight, slack cables, 22 AWG power wires. The servo supply's worst case is 2.6 A against 3 A ([servo check](../../docs/reviews/v3-servo-check.md)) |
 | Tipping | A 2.5 N nudge at the top of the head doesn't tip it (about 3 N by calculation) |
@@ -92,13 +93,14 @@ The [fit tests](fit-tests/README.md) check most of these in about 2 hours of pri
 
 - Leave about 1 cm of slack in the neck cables for full tilt.
 - The upper speaker nuts sit about 1 mm under the sound card and radar: hold them by their side flats.
-- The light cap is 11 mm tall. If you add the light ring later, its top sits about 7 mm above the LEDs, so they should blend into one soft glow (the first, 5 mm cap left only about 1 mm). Print it in translucent natural PLA or PETG.
+- The light cap is 11 mm tall, so the lights glow through it rather than showing as sharp dots. Print it in translucent natural PLA or PETG. Fit the cap only after the lights pass `desk-body ring`.
+- The ring's signal comes straight from the Pi's 3.3 V pin into a 5 V ring. Most rings accept it; if the lights flicker, add a signal converter on the head's back wall.
 - The splitter's bay may still change if a different splitter board is chosen. That would change the body and deck.
 - The servo board's hole spacing comes from Adafruit's 815 board. Copies can differ.
 
 ## Software
 
-The software for these parts is in `main` (added in pull requests [#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43), [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) and [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55)). It drives the motors on the PCA9685 servo board, the ring on the NeoDriver (for when a ring is added), adds the radar, and makes every servo move ease in and out. Every part stays **off** by default until you build it and turn it on; see the [software guide](../../docs/software-guide.md#version-3-body-motors-light-ring-touch-pad-speaker-and-radar).
+The software for these parts is in `main` (added in pull requests [#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43), [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) and [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55)). It drives the motors on the PCA9685 servo board, the light ring, adds the radar, and makes every servo move ease in and out. Every part stays **off** by default until you build it and turn it on; see the [software guide](../../docs/software-guide.md#version-3-body-motors-light-ring-touch-pad-speaker-and-radar). Driving this 16-light ring straight from pin 19, and the `desk-body ring` test, come in pull request [#58](https://github.com/The-Osprey1/Camera-Buddy/pull/58), which isn't merged yet.
 
 ## How the design got here
 
@@ -110,7 +112,7 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - The camera was moved forward until only its lens shows through the face, the front was made symmetrical, and the arms and openings were restyled to match the body's rounded design.
 - The light cap grew from 5 mm to 11 mm tall so the ring's 20 LEDs blend into one glow. The same two M2 x 16 screws hold it: their heads now sit down pockets in the cap's top. The touch pad on top moved up 6 mm with it.
 - The servo board moved 10 mm left and now takes three screws, and the sound card moved 3 mm left, so the real right-angle USB adapter and extension fit. The cap's screw pockets got small bridge steps so they print cleanly upside down.
-- For a first build with parts that ship free, the light ring, NeoDriver and Qwiic SHIM were left out (their mounts stay), the servo board wires straight to the Pi's pins, the speaker became CQRobot's 70 x 31 x 16 mm one, and the touch pad a TTP223 board.
+- For a first build with parts that ship free, the NeoDriver and Qwiic SHIM were left out, the servo board wires straight to the Pi's pins, the speaker became CQRobot's 70 x 31 x 16 mm one, and the touch pad a TTP223 board. The light ring became a 16-light, 48 mm WS2812B ring wired straight from Pi pin 19, with a new carrier.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)
 ![Arms and openings, before and after](images/arms-and-openings-before-after.png)

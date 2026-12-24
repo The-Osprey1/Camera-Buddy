@@ -1,0 +1,23 @@
+partdown 2
+part "Light ring" {
+  material "PA12"
+  color "#1a1a1a"
+  bought
+  designation "DIYmall 16-light WS2812B ring, 48 mm across, leads attached"
+  mass 6 g
+  // 48 mm across with a 31 mm hole, from the listing
+  // rough: thickness (1.6 mm board, 1.6 mm lights) and where the leads leave, read off the listing's photo
+  sketch plan on xy(147.14) { pcb = circle(d: 48) - circle(d: 31) }
+  pcb = extrude(plan, 1.6)
+  sketch led_plan on xy(148.74) { leds = spin(rect(5, 5, center: [19.75, 0]), count: 16) }
+  leds = extrude(led_plan, 1.6)
+  // The input lead, on the left, with its first bend; the output lead is cut short at the back
+  sketch lead_plan on xy(141.14) { lead = rect(2, 6, center: [-23, 0]) }
+  lead = extrude(lead_plan, 6)
+  sketch stub_plan on xy(144.64) { stub = polygon([[6.36, 21.1], [11.75, 18.47], [13.07, 21.17], [7.68, 23.8]]) }
+  stub = extrude(stub_plan, 2.5)
+  color leds.end "#f2f2f2"
+  color leds.sides "#f2f2f2"
+  color lead.sides "#c23b2e"
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

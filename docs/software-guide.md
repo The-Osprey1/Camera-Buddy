@@ -370,8 +370,8 @@ The version 3 body adds pan and tilt servos, a 20-light ring, a touch pad, a spe
 
 | Part | Connection |
 |---|---|
-| PCA9685 servo board | two-wire bus (jumpers from pins 1, 3, 5 and 6, or a Qwiic SHIM), address 0x40. Pan servo on channel 0, tilt on channel 1 |
-| Adafruit NeoDriver (left out of the first build; add it with the ring later) | same bus, address 0x60. Drives the 20-light Grove RGB LED Ring (WS2813), always at half brightness or less |
+| PCA9685 servo board | two-wire bus (Qwiic SHIM on pins 1 to 6), address 0x40. Pan servo on channel 0, tilt on channel 1 |
+| Adafruit NeoDriver | same bus, address 0x60. Drives the 20-light Grove RGB LED Ring (WS2813), always at half brightness or less |
 | Screen (SSD1306) | same bus, address 0x3C, through the servo board's pass-through header |
 | Touch pad (TTP223) | signal GPIO17 (pin 11), 3.3 V pin 17, ground pin 9 |
 | Radar (LD2410C) | presence output GPIO27 (pin 13), 5 V pin 4, ground pin 14 |

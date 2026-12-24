@@ -1,0 +1,13 @@
+partdown 2
+part "Ring lever connectors" {
+  material "PA12"
+  color "#e07a1f"
+  bought
+  designation "Three 2-way lever wire connectors for the light ring's leads"
+  mass 6 g
+  // Stacked with 1 mm foam tape between them, on the head's left wall in front of the pivot, wire holes down; each 13.1 x 18.6 x 8.3 mm (Wago 221-412 size)
+  // why: in front of the pivot, so no wire rubs on its nut as the head tilts; the head's back wall stays free for a signal converter on a 47 x 35 mm mini breadboard, in case the lights flicker
+  sketch plan on yz(-38.3) { stack = rect(13.1, 18.6, center: [-14.7, 129]) }
+  stack = extrude(plan, 26.9)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

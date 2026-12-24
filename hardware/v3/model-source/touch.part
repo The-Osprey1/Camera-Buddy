@@ -5,7 +5,7 @@ part "Touch sensor" {
   bought
   designation "TTP223 capacitive touch board with its pins already soldered, 24 x 24 mm (a 15 x 11 mm one also fits)"
   mass 2 g
-  // On 1 mm foam tape under the cap's top, below the round dish, inside the hole of a light ring added later
+  // On 1 mm foam tape under the cap's top, below the round dish, above the middle of the light ring
   // why: the touch pad must lie flat toward the cap, so the pins have to be on the other side
   sketch plan on xy(157.74) { board = rect(24, 24, corner: 1) }
   board = extrude(plan, 1.6)

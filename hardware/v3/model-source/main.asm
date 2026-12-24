@@ -32,6 +32,8 @@ assembly "Camera Buddy V3" {
   use keeper = part("keeper.part")
   use screen = part("oled.part")
   use ring_carrier = part("ring_carrier.part")
+  use light_ring = part("light_ring.part")
+  use ring_levers = part("ring_levers.part")
   use halo = part("halo.part")
   use touch = part("touch.part")
 
@@ -68,6 +70,8 @@ assembly "Camera Buddy V3" {
   joint keeper_seat = fixed(head.origin, keeper.origin, same_way: true)
   joint screen_seat = fixed(head.origin, screen.origin, same_way: true)
   joint carrier_seat = fixed(head.origin, ring_carrier.origin, same_way: true)
+  joint ring_seat = fixed(head.origin, light_ring.origin, same_way: true)
+  joint ring_levers_seat = fixed(head.origin, ring_levers.origin, same_way: true)
   joint halo_seat = fixed(head.origin, halo.origin, same_way: true)
   joint touch_seat = fixed(head.origin, touch.origin, same_way: true)
 

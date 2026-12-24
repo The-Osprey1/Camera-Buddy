@@ -7,7 +7,7 @@ part "Halo cap" {
   // why: print in translucent natural PLA or PETG so the light ring glows through it
   let z0 = 150.94
   let cap_points = [[28.364, -22.364], [-28.364, 22.364]]
-  // why: 11 mm tall, so the cap's top sits about 7 mm above the lights and they blend into one soft glow instead of 20 bright dots (the 5 mm cap left about 1 mm)
+  // why: 11 mm tall, so the cap's top sits about 10 mm above the lights and they blend into one soft glow instead of 16 bright dots
   param cap_h: length = 11 in 5..14 "Cap height"
   sketch plan on xy(z0) { outline = rect(84, 72, corner: 20) }
   cap = extrude(plan, cap_h)
