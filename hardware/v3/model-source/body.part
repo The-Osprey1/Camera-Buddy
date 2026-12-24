@@ -67,6 +67,9 @@ part "Body" {
   network_opening = cut(network_plan, depth: 11)
   port_bevel = chamfer(edges(port_openings.walls, body.sides), 0.8)
   network_bevel = chamfer(edges(network_opening.walls, body.sides), 0.4)
+  // why: where the opening's back side meets the curved corner it left a knife edge 0.3 mm thick; a 45 degree facet squares it off, stopping 0.6 mm above the opening's floor so the bridge there needs no support
+  sketch network_edge_plan on xy(66.5) { facet = polygon([[53, 38.5], [50.2, 38.5], [53, 41.3]]) }
+  network_edge_facet = cut(network_edge_plan, depth: 16.96)
 
   // why: three M3 x 10 through the side walls into nuts in the deck's blocks; screws from underneath couldn't be reached once the deck sits on the turntable
   sketch left_screw_plan on yz(-(w / 2 - 3)) { hole_outline = circle(d: 3.4, center: [8, side_screw_z]) }
