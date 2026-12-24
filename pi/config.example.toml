@@ -559,14 +559,14 @@ max_speed = 60.0
 max_accel = 120.0
 
 [light_ring]
-# 20-light Grove RGB LED Ring (WS2813) on the Adafruit NeoDriver (two-wire bus, address 0x60).
-# For a ring on GPIO10 through a level shifter instead, set driver = "spi".
+# 16-light WS2812B ring. Data wire straight on Pi pin 19 (GPIO10), power from the 5 V
+# motor supply with its ground joined to the Pi's. Try it alone first with: desk-body ring
+# For a ring on an Adafruit NeoDriver instead, set driver = "neodriver" and count.
 # Teal while you sit, amber when you stand, red filling up as a lock gets close,
 # purple for a practice lock, green when it knows you, blue while paused, dark when away.
 enabled = false
-driver = "neodriver"
-i2c_address = 0x60
-count = 20
+driver = "spi"
+count = 16
 # 0 to 1, and never more than 0.5 whatever this says (the ring's supply is sized for half).
 brightness = 0.15
 off_when_away = true

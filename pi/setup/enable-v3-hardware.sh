@@ -5,15 +5,17 @@
 # ~/desk-presence/config.toml ([motors], [light_ring], [touch], [speaker]).
 #
 # What it changes (each line only once, so running it again is harmless):
-#   - the two-wire bus on (pins 3 and 5), for the PCA9685 servo board at 0x40 and the
-#     NeoDriver light ring at 0x60 (the screen at 0x3C already uses it)
+#   - the two-wire bus on (pins 3 and 5), for the PCA9685 servo board at 0x40
+#     (the screen at 0x3C already uses it)
+#   - SPI on, for the light ring's data wire on pin 19 (GPIO10), with a steady core
+#     clock so the ring's timing holds
 #   - the built-in headphone audio off, so the USB sound card is the only sound card
 #     and aplay's "default" reaches the speaker
-#   - your user in the gpio, i2c and audio groups (touch pad GPIO17, radar GPIO27)
+#   - your user in the gpio, i2c, spi and audio groups (touch pad GPIO17, radar GPIO27)
 #   - for the older wiring only (driver = "pwm" under [motors]): udev permissions for PWM
 #     sysfs files and a systemd drop-in for /sys/class/pwm. These do nothing on their own;
 #     that wiring also needs dtoverlay=pwm-2chan,pin=12,func=4,pin2=13,func2=4 added by hand.
-# The final build needs no PWM, SPI or I2S overlay.
+# The build needs no PWM or I2S overlay.
 # Today's Buddy (no version 3 parts) doesn't need any of this.
 set -euo pipefail
 
@@ -48,16 +50,18 @@ if ! grep -q '^# Camera Buddy version 3' "$BOOT_CONFIG"; then
     printf '\n[all]\n# Camera Buddy version 3 body\n' >> "$BOOT_CONFIG"
 fi
 add_line '^dtparam=i2c_arm=on' 'dtparam=i2c_arm=on'
+add_line '^dtparam=spi=on' 'dtparam=spi=on'
+add_line '^core_freq_min=' 'core_freq_min=500'
 if grep -q '^dtparam=audio=on' "$BOOT_CONFIG"; then
     sed -i 's/^dtparam=audio=on/dtparam=audio=off/' "$BOOT_CONFIG"
     echo "Changed: dtparam=audio=off"
 else
     add_line '^dtparam=audio=off' 'dtparam=audio=off'
 fi
-for group in gpio i2c audio; do
+for group in gpio i2c spi audio; do
     getent group "$group" >/dev/null || groupadd --system "$group"
 done
-usermod -aG gpio,i2c,audio "$USER_NAME"
+usermod -aG gpio,i2c,spi,audio "$USER_NAME"
 
 mkdir -p "$UDEV_DIR"
 cp "$HERE/99-desk-presence-v3.rules" "$UDEV_DIR/99-desk-presence-v3.rules"

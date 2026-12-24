@@ -677,9 +677,10 @@ def test_enable_v3_hardware_installs_rules_dropin_and_is_idempotent(tmp_path):
     assert first.returncode == 0, first.stderr + first.stdout
 
     expected_boot = boot.read_text(encoding="utf-8")
-    # The final build: servo board and ring on the two-wire bus, sound on a USB card.
+    # Servo board on the two-wire bus, ring on SPI (pin 19), sound on a USB card.
     assert "dtparam=i2c_arm=on" in expected_boot
-    for not_needed in ("pwm-2chan", "dtparam=spi=on", "core_freq_min", "googlevoicehat-soundcard"):
+    assert "dtparam=spi=on" in expected_boot and "core_freq_min=500" in expected_boot
+    for not_needed in ("pwm-2chan", "googlevoicehat-soundcard"):
         assert not_needed not in expected_boot
     assert "dtparam=audio=off" in expected_boot
     assert "dtparam=audio=on" not in expected_boot
@@ -696,10 +697,12 @@ def test_enable_v3_hardware_installs_rules_dropin_and_is_idempotent(tmp_path):
     assert boot.read_text(encoding="utf-8") == expected_boot
     assert (boot.with_name("config.txt.before-v3")).read_text(encoding="utf-8") == "dtparam=audio=on\n"
     assert expected_boot.count("dtparam=i2c_arm=on") == 1
+    assert expected_boot.count("dtparam=spi=on") == 1
+    assert expected_boot.count("core_freq_min=500") == 1
     assert expected_boot.count("dtparam=audio=off") == 1
 
     calls = log_file.read_text(encoding="utf-8")
-    assert "usermod -aG gpio,i2c,audio alice" in calls
+    assert "usermod -aG gpio,i2c,spi,audio alice" in calls
     assert "udevadm" not in calls
     assert "systemctl" not in calls
 
