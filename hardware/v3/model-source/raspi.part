@@ -6,7 +6,7 @@ part "Raspberry Pi 4B" {
   designation "Raspberry Pi 4 Model B, 8 GB (you already have it)"
   mass 46 g
   // Sizes from the official Raspberry Pi 4 model; each port is drawn as its outside box, pins included
-  sketch board_plan on xy(48.95) { board = rect(85, 56, center: [-6, 11.5], corner: 3) }
+  sketch board_plan on xy(48.95) { board = rect(85, 56, center: [-6, 11.5], corner: 3) - repeat(circle(d: 2.7), at: [[-45, -13], [-45, 36], [13, -13], [13, 36]]) }
   board = extrude(board_plan, 1.6)
   sketch usb3_plan on xy(47.35) { usb3 = rect(17.46, 15.68, center: [31.37, 10.5]) }
   usb3_ports = extrude(usb3_plan, 19.4)

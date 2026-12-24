@@ -1,0 +1,17 @@
+partdown 2
+part "Horn screw" {
+  material "304 stainless"
+  color "#6f747b"
+  bought
+  // rough: the small screw from the servo's own bag, drawn plain
+  param d: length = 2 in 2..3 "Thread size"
+  param l: length = 4.5 in 4..20 "Length under the head"
+  param head_d: length = 4.4 in 3..6 "Head diameter"
+  param head_h: length = 1.4 in 1..2 "Head height"
+  designation "Tilt horn screw (comes with the servo)"
+  sketch shank_plan on xy { shank = circle(d: d) }
+  shank = extrude(shank_plan, l, down: true)
+  sketch head_plan on xy { head = circle(d: head_d) }
+  head = extrude(head_plan, head_h)
+  frame seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

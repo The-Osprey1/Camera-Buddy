@@ -9,13 +9,15 @@ part "Foot top" {
   param h: length = 16 in 14..24 "Foot height"
   // why: the foot is two pieces, so neither prints over a long bridge; this top piece is solid and prints flat side down
   param split_z: length = 8 in 7..10 "Height of the tray under it"
-  // why: 0.5 mm a side around the 76.2 mm bearing plate
-  param seat_w: length = 77.2 "Bearing seat width"
-  // why: passes through the bearing's 33.3 mm center hole with 0.3 mm a side
+  // MEASURE BEFORE PRINTING: the bearing's hole spacing is a placeholder read off a photo; set it in the bearing's own file
+  use turntable = part("turntable.part")
+  // why: 0.5 mm a side around the bearing plate
+  let seat_w = turntable.plate_w + 1
+  // why: passes through the bearing's 35.6 mm center hole with about 1.4 mm a side
   param pedestal_d: length = 32.7 "Horn pedestal diameter"
   // why: M3 nut is 5.5 across flats; 5.76 is the size that printed well in the earlier nut samples
   param m3_nut: length = 5.76 "M3 nut pocket across flats"
-  let hole_pitch = 65.1
+  let hole_pitch = turntable.pitch
   let pan_z = 21.94
   let tray_screws = [[16.97, 16.97], [-16.97, 16.97], [16.97, -16.97], [-16.97, -16.97]]
 

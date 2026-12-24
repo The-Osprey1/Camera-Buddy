@@ -72,7 +72,7 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 |---|---|
 | [Software guide](docs/software-guide.md) | Setting up and using every feature, all the settings, practice and going live |
 | [Hardware overview](hardware/README.md) | The three bodies and what they have in common |
-| [Version 3 build guide](hardware/v3/BUILD.md) | Supplies, tools and 40 assembly steps |
+| [Version 3 build guide](hardware/v3/BUILD.md) | Supplies, tools and 42 assembly steps |
 | [Wiring](docs/wiring.md) | The OLED's pins |
 | [USB-C splitter notes](docs/usb-c-power-data-splitter.md) | Why Buddy needs one and which to buy |
 | [The PC doesn't see the Pi](docs/pi-not-showing-up.md) | Step-by-step troubleshooting |

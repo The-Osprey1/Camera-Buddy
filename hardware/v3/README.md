@@ -23,7 +23,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 | Path | What it is |
 |---|---|
-| [`BUILD.md`](BUILD.md) | Step-by-step build guide: extra supplies, tools, what to do before you start, and 40 assembly steps |
+| [`BUILD.md`](BUILD.md) | Step-by-step build guide: extra supplies, tools, what to do before you start, and 42 assembly steps |
 | [`parts-list.md`](parts-list.md) | The final parts list: what each module does, why it was picked, prices and where to buy |
 | [`fit-tests/`](fit-tests/README.md) | Six small test prints (about 2 hours) that check every fit a big print depends on. Print these first |
 | `stl/` | One STL per printed part, already laid in its print orientation |
@@ -33,6 +33,8 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 | `images/` | Renders, and before-and-after pictures from the design work |
 
 ## Printed parts
+
+> **Measure the bearing before printing `foot.stl`, `deck.stl`, or plates 1 and 3 (which hold them).** The bearing is now an HSTECH 3 inch bearing, and its 57 mm screw spacing is only a placeholder scaled from a photo. Measure your bearing and, if the spacing differs by more than 0.3 mm, change Bearing hole spacing in `model-source/turntable.part` and export again (see step 1 of [Before you start](BUILD.md#before-you-start)). Don't print a deck from an earlier version of these files (model version 1798074648-9368 or before): two of its bearing screws would hit the speaker.
 
 | File | Part | Material | Walls / infill | Lies on the bed |
 |---|---|---|---|---|
@@ -67,7 +69,7 @@ The full pin list and cable lengths are in the [build guide](BUILD.md) and [part
 | Check | Result |
 |---|---|
 | Collisions over the whole pan and tilt range | None. Smallest moving gaps: head to tilt horn 0.9 mm, head to body 1.37 mm, head to arms 1.5 mm |
-| Every build step | All 40 steps fit with no collisions |
+| Every build step | All 42 steps fit with no collisions, with every screw, nut and washer drawn |
 | Printing | All 12 printed parts support-free; thin walls and floating features fixed |
 | Servo strength and power | MG90S servos strong enough, with conditions: smooth moves (at least 0.75 s per 90 degrees), the left pivot nut snug not tight, slack cables, 22 AWG power wires. The servo supply's worst case is 2.6 A against 3 A ([servo check](../../docs/reviews/v3-servo-check.md)) |
 | Tipping | A 2.5 N nudge at the top of the head doesn't tip it (about 3 N by calculation) |
@@ -83,7 +85,7 @@ Before printing the big parts, measure with calipers and compare with the model:
 - The radar's pin header: which edge it's on, and whether pins are fitted at all
 - The speaker's ear hole spacing (the model uses 63 mm; one drawing says 64)
 - The servo shaft height, horn arm length (10.5 mm) and tab hole spacing (27.6 to 29.7 mm; the holes are slotted to take either)
-- The bearing plate thickness (1.2 mm) and its 33.3 mm center hole
+- The bearing: plate size (71.1 mm in the model), height (8 mm) and above all the screw spacing (57 mm placeholder)
 - The speaker's size and mounting holes (the model uses CQRobot's 70 x 31 x 16 mm speaker)
 - The splitter, the USB extension's end lengths, and the screen glass position
 
@@ -113,6 +115,7 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - The light cap grew from 5 mm to 11 mm tall so the ring's 20 LEDs blend into one glow. The same two M2 x 16 screws hold it: their heads now sit down pockets in the cap's top. The touch pad on top moved up 6 mm with it.
 - The servo board moved 10 mm left and now takes three screws, and the sound card moved 3 mm left, so the real right-angle USB adapter and extension fit. The cap's screw pockets got small bridge steps so they print cleanly upside down.
 - For a first build with parts that ship free, the NeoDriver and Qwiic SHIM were left out, the servo board wires straight to the Pi's pins, the speaker became CQRobot's 70 x 31 x 16 mm one, and the touch pad a TTP223 board. The light ring became a 16-light, 48 mm WS2812B ring wired straight from Pi pin 19, with a new carrier.
+- The bearing became an HSTECH 3 inch bearing, the lever connectors DIANN SPL-2, and every screw, nut and washer was drawn in the model and given its own build step.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)
 ![Arms and openings, before and after](images/arms-and-openings-before-after.png)

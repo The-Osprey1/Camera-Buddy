@@ -13,10 +13,9 @@ part "Deck" {
   param m25_nut: length = 5.2 "M2.5 nut slot width"
   param m3_nut: length = 5.76 "M3 nut slot width"
   let z0 = 21.94
-  let hole_pitch = 65.1
+  use turntable = part("turntable.part")
+  let hole_pitch = turntable.pitch
   let pi_holes = [[-45, -13], [-45, 36], [13, -13], [13, 36]]
-  // why: two diagonal mounting holes of the NeoDriver light driver; Adafruit's own model puts its four holes 20.32 x 12.7 mm apart, nearer the socket edge than the terminal edge
-  let board_bosses = [[21.84, -13.16], [42.16, -0.46]]
   let servo_screws = [[0, 9.7], [0, -20]]
 
   // Fits inside the body shell; the body and everything above turn with it
@@ -33,10 +32,11 @@ part "Deck" {
   sketch servo_nut_plan on xy(z0 + 2.5) { nuts = rect(m2_nut, 6.15, center: [0, 9.125]) + rect(m2_nut, 6.15, center: [0, -19.425]) }
   servo_nut_pockets = cut(servo_nut_plan, depth: 2.5)
 
-  // why: four M3 x 10 studs come up from the bearing's top plate; the nut already on each stud drops into a pocket underneath, then a large washer and nut go on top
-  // why: the pockets are round, not hex, because each stud nut is already tightened at whatever angle it stopped
-  stud_holes = hole(deck.end, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 3.4)
-  nut_pockets = hole(deck.start, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 7, depth: 2.7)
+  // MEASURE BEFORE PRINTING: the bearing's hole spacing is a placeholder read off a photo; set it in the bearing's own file
+  // why: four M3 x 6 come up through the bearing's top plate into nuts sunk in the deck, so nothing stands up under the speaker or the splitter
+  bearing_holes = hole(deck.end, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 3.4)
+  // why: with the deck turned 45 degrees either way, a screw and a hex key pass down through these two holes to the four screws that hold the bearing to the foot
+  access_holes = hole(deck.end, at: [[-hole_pitch * 0.7071, 0], [hole_pitch * 0.7071, 0]], d: 7.5)
 
   // Pi 4 posts on its 58 x 49 mm hole pattern, for 4 M2.5 x 6 into nuts slid into slots near the top
   // why: the post under the Pi's pin header is trimmed flat where the header's solder tails come through
@@ -61,22 +61,19 @@ part "Deck" {
   block_nut_slots = cut(block_nut_plan, depth: 6.7)
 
   // Rails and a stop hold the USB-C splitter on 1 mm foam tape, its PC and power sockets at the rear window
-  // why: the rail is cut back round the rear-left stud so a 9 mm washer and an 8 mm socket fit
-  sketch rail_plan on deck.end { rails = rect(1.2, 24, center: [-27.5, 27]) + rect(1.2, 24, center: [-0.5, 27]) + rect(4, 1.5, center: [-24.5, 10.85]) - circle(d: 10, center: [-32.55, 32.55]) }
+  // why: the rail is cut back round the rear-left bearing nut
+  sketch rail_plan on deck.end { rails = rect(1.2, 24, center: [-27.5, 27]) + rect(1.2, 24, center: [-0.5, 27]) + rect(4, 1.5, center: [-24.5, 10.85]) - circle(d: 7.6, center: [-hole_pitch / 2, hole_pitch / 2]) }
   splitter_rails = extrude(rail_plan, 3)
 
-  // Bosses for a NeoDriver light driver, M2 x 8 each into nuts underneath; spare: only a ring driven through that board needs them
-  sketch boss_plan on deck.end { bosses = repeat(circle(d: 5), at: board_bosses) }
-  board_bosses_3 = extrude(boss_plan, 3)
-  sketch boss_hole_plan on xy(z0 + t + 3) { holes = repeat(circle(d: 2.2), at: board_bosses) }
-  board_boss_holes = cut(boss_hole_plan, depth: t + 3)
-  sketch board_nut_plan on xy(z0 + 2.5) { nuts = repeat(ngon(6, across: m2_nut), at: board_bosses) }
-  board_nut_pockets = cut(board_nut_plan, depth: 2.5)
-
   // Pad for the servo power socket: the barrel-to-screw-terminal adapter sits on foam tape, its socket at the body's left-wall window
-  // why: 5 mm tall so it clears the rear-left stud's washer and nut; cut back round them like the splitter rail
-  sketch barrel_pad_plan on deck.end { pad = rect(25, 15, center: [-42.3, 20.5]) - circle(d: 10, center: [-32.55, 32.55]) }
+  // why: cut back round the rear-left bearing nut, like the splitter rail
+  sketch barrel_pad_plan on deck.end { pad = rect(25, 15, center: [-42.3, 20.5]) - circle(d: 7.6, center: [-hole_pitch / 2, hole_pitch / 2]) }
   barrel_pad = extrude(barrel_pad_plan, 5)
+
+  // Hex pockets for the bearing's four M3 nuts, dropped in from above
+  // why: 1.9 mm deep, so the nut stands only 0.5 mm proud and stays under the splitter, with 2.1 mm of deck below it
+  sketch bearing_nut_plan on deck.end { nuts = repeat(ngon(6, across: m3_nut), at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch])) }
+  bearing_nut_pockets = cut(bearing_nut_plan, depth: 1.9)
 
   frame print_bed = place(deck.start, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
