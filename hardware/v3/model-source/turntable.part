@@ -3,14 +3,17 @@ part "Turntable bearing 3 inch" {
   material "1018 steel"
   color "#a9adb3"
   bought
-  designation "Triangle Mfg 3C lazy susan bearing, 3 inch square, 5/16 inch tall, 1.31 inch center hole"
-  mass 60 g
-  // Published: 3 inch square plates, 1.31 inch (33.3 mm) center hole, screw holes on a 2.563 inch (65.1 mm) square
+  designation "HSTECH 3 inch lazy susan bearing, plates 2.8 inch (71 mm) square, 8 mm tall (sold as a 2-pack, 1 used)"
+  mass 50 g
+  // From the listing's drawing: 71.1 mm square plates, 35.6 mm center hole, 8 mm tall
+  // why: the listing doesn't give the screw spacing; 57 mm is scaled off its photo. The foot top and the deck both read this number, so change it here once the bearing is measured
+  param pitch: length = 57 in 52..62 "Bearing hole spacing: MEASURE BEFORE PRINTING"
+  param plate_w: length = 71.1 in 68..78 "Bearing plate width"
   // rough: plate thickness (1.2 mm) and the ball race are estimates; measure the plates when it arrives
   // This is the bottom plate and the ball race, screwed to the foot; the top plate is its own part because it turns with the deck
-  sketch bottom_plan on xy(14) { plate = rect(76.2, 76.2) - circle(d: 33.3) - repeat(circle(d: 4.2), at: grid(center: [0, 0], count: [2, 2], step: [65.1, 65.1])) }
+  sketch bottom_plan on xy(14) { plate = rect(plate_w, plate_w) - circle(d: 35.6) - repeat(circle(d: 4.2), at: grid(center: [0, 0], count: [2, 2], step: [pitch, pitch])) }
   bottom_plate = extrude(bottom_plan, 1.2)
-  sketch race_plan on xy(15.2) { race = circle(d: 59.3) - circle(d: 43.3) }
+  sketch race_plan on xy(15.2) { race = circle(d: 62) - circle(d: 43.3) }
   race = extrude(race_plan, 5.54)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

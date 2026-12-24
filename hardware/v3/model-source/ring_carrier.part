@@ -10,14 +10,22 @@ part "Light ring carrier" {
   let z0 = 148.94
   let cap_points = [[28.364, -22.364], [-28.364, 22.364]]
 
-  // The centre opening lets the ring's wires and light down into the head
-  // why: the notch lets the ring's Grove socket and plug hang below the plate
-  sketch plan on xy(z0) { outline = rect(w, dp, corner: 20) - circle(d: 56) - rect(17, 12, center: [29, 0]) }
+  // The ring drops through the plate into a shallow cup, with 0.5 mm clearance all round
+  // why: 49 mm for the 48 mm ring with 16 lights; its lights sit 3 mm lower than flush, so the glow spreads wider across the cap
+  sketch plan on xy(z0) { outline = rect(w, dp, corner: 20) - circle(d: 49) }
   plate = extrude(plan, 2)
-  // The ring drops into this recess with 0.5 mm clearance and the cap clamps it
-  // why: 61 mm, because Seeed's board files give the ring as 60 mm across, not the 59 mm first measured off a photo
-  sketch recess_plan on plate.end { recess = circle(d: 61) }
-  recess = cut(recess_plan, depth: 0.8)
+  // why: the ring rests on this 2.5 mm ledge, on 1 mm foam tape that also takes up the solder joints on its back
+  sketch cup_plan on xy(z0 - 4) { cup = circle(d: 52.6) - circle(d: 44) }
+  cup = extrude(cup_plan, 4)
+  sketch seat_plan on xy(z0) { seat = circle(d: 49) }
+  cup_seat = cut(seat_plan, depth: 2.8)
+  // Openings for the leads soldered to the ring's back
+  // why: the two leads leave the ring about 115 degrees apart, and which one is the input isn't printed on the listing, so with three openings either lead can go to the left, where the connectors are
+  // why: the front opening runs past the middle so the cup clears the camera keeper's pull tab
+  sketch lead_plan on plate.end { openings = rect(18, 18, center: [-20, 0]) + polygon([[-1.33, 21.3], [14.85, 13.41], [19.67, 23.3], [3.49, 31.19]]) + polygon([[-1.33, -21.3], [3.49, -31.19], [19.67, -23.3], [14.85, -13.41]]) }
+  lead_openings = cut(lead_plan, depth: 6)
+  sketch tab_plan on plate.end { tab_opening = rect(19, 17, center: [0, -23.5]) }
+  tab_opening = cut(tab_plan, depth: 6)
   // Lip drops inside the head's rim so the plate can't slide
   sketch lip_plan on xy(z0 - 2) { lip = rect(w - 5.2, dp - 5.2, corner: 17.4) - rect(w - 8.4, dp - 8.4, corner: 15.8) }
   lip = extrude(lip_plan, 2)
@@ -27,7 +35,7 @@ part "Light ring carrier" {
   sketch screw_plan on xy(z0 + 2) { screws = repeat(circle(d: 2.4), at: cap_points) }
   screw_holes = cut(screw_plan, depth: 4)
 
-  // Prints top-down: the ledge round the recess is under 2 mm wide, so no supports
+  // Prints top-down: the cup's wall grows straight up and the ledge reaches in only 2.5 mm, so no supports
   frame print_bed = place(plate.end, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

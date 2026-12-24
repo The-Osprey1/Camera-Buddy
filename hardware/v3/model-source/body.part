@@ -13,7 +13,7 @@ part "Body" {
   let top = z0 + h
   // why: 21 mm out from the middle, so a hex key clears the arm's upright and the screw tips stay clear of the plugs in the Pi's top USB ports
   let arm_points = [[46.5, -21], [46.5, 21], [-46.5, -21], [-46.5, 21]]
-  let speaker_points = [[32, 55.94], [32, 31.94], [-32, 55.94], [-32, 31.94]]
+  let speaker_points = [[31.5, 55.94], [31.5, 31.94], [-31.5, 55.94], [-31.5, 31.94]]
   let side_screw_z = 29.94
 
   sketch plan on xy(z0) { outline = rect(w, dp, corner: 20) }
@@ -30,12 +30,13 @@ part "Body" {
   sketch grille_plan on xz(dp / 2 - 0.6) { slots = slot(from: [-18.4, 43.94 - 4.0], to: [-18.4, 43.94 + 4.0], width: 2.6) + slot(from: [-13.8, 43.94 - 6.0], to: [-13.8, 43.94 + 6.0], width: 2.6) + slot(from: [-9.2, 43.94 - 7.75], to: [-9.2, 43.94 + 7.75], width: 2.6) + slot(from: [-4.6, 43.94 - 8.75], to: [-4.6, 43.94 + 8.75], width: 2.6) + slot(from: [0.0, 43.94 - 9.0], to: [0.0, 43.94 + 9.0], width: 2.6) + slot(from: [4.6, 43.94 - 8.75], to: [4.6, 43.94 + 8.75], width: 2.6) + slot(from: [9.2, 43.94 - 7.75], to: [9.2, 43.94 + 7.75], width: 2.6) + slot(from: [13.8, 43.94 - 6.0], to: [13.8, 43.94 + 6.0], width: 2.6) + slot(from: [18.4, 43.94 - 4.0], to: [18.4, 43.94 + 4.0], width: 2.6) }
   grille = cut(grille_plan, depth: 3)
   // Four posts hold the enclosed speaker's ears behind the grille
-  sketch speaker_post_plan on xz(dp / 2 - wall) { posts = repeat(circle(d: 6), at: speaker_points) }
+  sketch speaker_post_plan on xz(dp / 2 - wall) { posts = repeat(circle(d: 6.6), at: speaker_points) }
   speaker_posts = extrude(speaker_post_plan, 3, down: true)
   // why: four M2.5 x 10 go in from the front face, through the posts and the speaker's ears, into nuts behind the ears, so a straight screwdriver reaches every one
-  sketch speaker_head_plan on xz(dp / 2) { heads = repeat(circle(d: 5.2), at: speaker_points) }
+  sketch speaker_head_plan on xz(dp / 2) { heads = repeat(circle(d: 5.6), at: speaker_points) }
   speaker_head_seats = cut(speaker_head_plan, depth: 1.2)
-  sketch speaker_screw_plan on xz(dp / 2) { holes = repeat(circle(d: 2.7), at: speaker_points) }
+  // why: posts at the makers' published 24 x 63 mm; the holes are 0.6 mm longer sideways, so ears that measure 62.4 to 63.6 mm still line up
+  sketch speaker_screw_plan on xz(dp / 2) { holes = repeat(slot(from: [-0.3, 0], to: [0.3, 0], width: 2.7), at: speaker_points) }
   speaker_screw_holes = cut(speaker_screw_plan, depth: 5.4)
 
   // Passive cooling: warm air leaves through the back, no fan noise near the microphone
@@ -67,6 +68,9 @@ part "Body" {
   network_opening = cut(network_plan, depth: 11)
   port_bevel = chamfer(edges(port_openings.walls, body.sides), 0.8)
   network_bevel = chamfer(edges(network_opening.walls, body.sides), 0.4)
+  // why: where the opening's back side meets the curved corner it left a knife edge 0.3 mm thick; a 45 degree facet squares it off, stopping 0.6 mm above the opening's floor so the bridge there needs no support
+  sketch network_edge_plan on xy(66.5) { facet = polygon([[53, 38.5], [50.2, 38.5], [53, 41.3]]) }
+  network_edge_facet = cut(network_edge_plan, depth: 16.96)
 
   // why: three M3 x 10 through the side walls into nuts in the deck's blocks; screws from underneath couldn't be reached once the deck sits on the turntable
   sketch left_screw_plan on yz(-(w / 2 - 3)) { hole_outline = circle(d: 3.4, center: [8, side_screw_z]) }
@@ -94,11 +98,14 @@ part "Body" {
 
   // Sound card: the Waveshare USB stick stands on its long edge against the front wall above the speaker, its microphone end to the left
   // why: these holes sit over the microphone end so the two microphones hear through the front; a matching set on the right, in front of the radar, keeps the face symmetrical (the radar sees through plastic or holes alike)
-  sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.45], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.45], count: [3, 3], step: [3, 3])) }
+  sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.95], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.95], count: [3, 3], step: [3, 3])) }
   mic_holes = cut(mic_hole_plan, depth: 3.4)
   // why: two ribs hanging from the roof keep the stick on 1.5 mm of foam tape on the front wall, clear of the roof's chamfer
-  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-30, -23.6]) + rect(6, 2, center: [5, -23.6]) }
+  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-33, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
   card_ribs = extrude(card_rib_plan, 12, down: true)
+  // why: the card is pushed up against these two pads, which sets its height: it clears the speaker by about 0.8 mm and its microphones meet their holes
+  sketch card_stop_plan on xy(top - wall) { stops = rect(6, 6, center: [-33, -33]) + rect(6, 6, center: [-8, -33]) }
+  card_stops = extrude(card_stop_plan, 1.7, down: true)
 
   // why: the thinned patch stops 1.5 mm under the roof bevel, so it leaves no paper-thin edge where it meets the bevel inside
   // Radar: the LD2410C stands behind the front-right of the wall above the speaker; the flat part of the wall in front of it is thinned to 1.6 mm
@@ -110,15 +117,17 @@ part "Body" {
   radar_ribs = extrude(radar_rib_plan, 22, down: true)
 
   // Servo board: hangs under the roof over the back half of the Pi, servo plugs pointing down
-  // why: 6 mm bosses, so the plugs and their wires clear the Pi; M2.5 x 6 go up through the board into nuts slid into side slots, with the body upside down on the bench
-  let servo_board_holes = [[-37.69, 3.78], [18.19, 3.78], [-37.69, 22.83], [18.19, 22.83]]
+  // why: 6 mm bosses, so the plugs and their wires clear the Pi; M2 x 6 go up through the board into nuts slid into side slots, with the body upside down on the bench
+  // why: 10 mm further left than before, so the USB extension's socket end has room to run back beside it; the back-left corner hole would land on the left arm's boss, so the board takes three screws
+  // why: M2, not M2.5: a wider screw head would sit on the plastic of the board's 6-pin headers
+  let servo_board_holes = [[-47.69, 3.78], [8.19, 3.78], [8.19, 22.83]]
   sketch servo_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 8), at: servo_board_holes) }
   servo_bosses = extrude(servo_boss_plan, 6, down: true)
-  sketch servo_boss_hole_plan on xy(top - wall) { holes = repeat(circle(d: 2.7), at: servo_board_holes) }
+  sketch servo_boss_hole_plan on xy(top - wall) { holes = repeat(circle(d: 2.2), at: servo_board_holes) }
   servo_boss_holes = cut(servo_boss_hole_plan, depth: 6)
   // why: each slot ends in the nut's hex shape, so the boss keeps about 1 mm of wall behind the nut (a square end left 0.07 mm)
   sketch servo_nut_plan on xy(top - wall - 6 + 3.94) {
-    slots = polygon([[-40.29, -0.72], [-35.09, -0.72], [-35.09, 5.281], [-37.69, 6.782], [-40.29, 5.281]]) + polygon([[15.59, -0.72], [20.79, -0.72], [20.79, 5.281], [18.19, 6.782], [15.59, 5.281]]) + polygon([[-40.29, 27.33], [-35.09, 27.33], [-35.09, 21.329], [-37.69, 19.828], [-40.29, 21.329]]) + polygon([[15.59, 27.33], [20.79, 27.33], [20.79, 21.329], [18.19, 19.828], [15.59, 21.329]])
+    slots = polygon([[-49.85, -0.72], [-45.53, -0.72], [-45.53, 5.027], [-47.69, 6.274], [-49.85, 5.027]]) + polygon([[6.03, -0.72], [10.35, -0.72], [10.35, 5.027], [8.19, 6.274], [6.03, 5.027]]) + polygon([[6.03, 27.33], [6.03, 21.583], [8.19, 20.336], [10.35, 21.583], [10.35, 27.33]])
   }
   servo_nut_slots = cut(servo_nut_plan, depth: 2.2)
 

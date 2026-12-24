@@ -2,7 +2,9 @@
 
 _Dec 23, 2026 · written while designing version 3; nothing has been bought yet_
 
-This replaces every earlier parts suggestion. It was chosen from Buddy’s goals: lock and unlock the PC reliably by recognizing you, a face that turns toward you, reactions to touch with light and sound, and parts you can buy and fit with little or no soldering. The fit was checked against the version 3 body model: it fits with the body about 14 mm taller (Buddy about 171 mm tall).
+> **Update, Dec 23 (later):** the model now uses a free-shipping parts set for the first build. The NeoDriver and Qwiic SHIM (rows 11 and 15, and the bus cables in row 12) are left out. The Grove ring (row 16) is replaced by a 16-light WS2812B ring, 48 mm across, with its signal straight from Pi pin 19 and its power from servo board channel 15, joined with three lever connectors. The servo board connects straight to the Pi's pins 1, 3, 5 and 6 with female-to-female jumpers. The speaker is CQRobot's 70 x 31 x 16 mm enclosed speaker in place of the Adafruit 3351, and the touch sensor is a TTP223 board. The bearing (row 6) is now an HSTECH 3 inch bearing: measure its screw spacing before printing, because the model's 57 mm is a placeholder. The lever connectors are DIANN SPL-2. The [build guide](BUILD.md) has the current supplies and jumper counts. The rest of this list is as first written.
+
+This replaces every earlier parts suggestion. It was chosen from Buddy’s goals: lock and unlock the PC reliably by recognizing you, a face that turns toward you, reactions to touch with light and sound, and parts you can buy and fit with little or no soldering. The fit was checked against the version 3 body model: it fits with the body about 14 mm taller (Buddy about 177 mm tall with the 11 mm light cap).
 
 ## Already owned
 
@@ -23,7 +25,7 @@ Prices marked \~ are typical Amazon prices that couldn’t be checked when this 
 | 7 | Waveshare USB TO AUDIO sound card (53 x 23.5 x 14.6 mm stick, fixed USB-A plug) | Microphones and speaker driver | One board: two mics plus a 2.6 W amplifier, no driver needed | $7.99 | Waveshare, Amazon | No | Essential |
 | 8 | Adafruit 3351 Mono Enclosed Speaker, 3 W 4 ohm (70 x 30 x 17 mm, JST PH 2-pin plug) | Beeps and sounds | Matches the card’s 4 ohm design load, and has a plug | $3.95 | Adafruit | No | Essential |
 | 9 | Pre-crimped 4-pin JST PH 2.0 lead, 2-pin JST PH socket lead, two lever wire connectors | Joins the speaker’s 2-pin plug to one channel of the card’s 4-pin socket | No soldering or crimping | \~$6 | Amazon | No | Essential |
-| 10 | Right-angle USB-A adapter + short USB-A extension with a right-angle end (socket end 25 mm or shorter; the right-angle Pi plug must stand no more than 15 mm out of the port) | Connects the sound card inside the body | Only 15 mm of room beside the Pi’s ports | \~$8 | Amazon | No | Essential |
+| 10 | Right-angle USB-A adapter + short USB-A extension with a right-angle end (the adapter about 29 mm long, no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across; its right-angle Pi plug no more than 15 mm out of the port) | Connects the sound card inside the body | Only 15 mm of room beside the Pi’s ports | \~$8 | Amazon | No | Essential |
 | 11 | SparkFun Qwiic SHIM | Plug-in socket for the shared two-wire bus | Clips onto the Pi’s pins, no soldering | $1.95 | SparkFun, Pi Hut | No | Essential |
 | 12 | Plug-in bus cables: 200 mm STEMMA QT cable (Adafruit 4401) from the SHIM to the NeoDriver, and STEMMA QT to female sockets (Adafruit 4397, 150 mm) on to the servo board | Wiring | Plug-in everywhere | \~$5 | Adafruit, SparkFun | No | Essential |
 | 13 | Seeed Grove touch sensor (TTP223-B) + Grove-to-female-jumper cable | Head pat | Works through thin plastic, Grove plug | \~$5 | Seeed, Amazon | No | Essential |

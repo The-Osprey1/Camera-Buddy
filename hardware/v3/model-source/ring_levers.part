@@ -1,0 +1,14 @@
+partdown 2
+part "Ring lever connectors" {
+  material "PA12"
+  color "#e07a1f"
+  bought
+  designation "2-wire inline lever connectors (DIANN SPL-2), 2 for the light ring"
+  mass 12 g
+  // Two connectors, each 39.4 x 13.4 x 14.7 mm from the listing's drawing, joining two wires straight through; stacked with 1 mm foam tape between them
+  // Upright on the head's left wall, in front of the pivot: ring wires in at the top, jumpers out at the bottom
+  // why: in front of the pivot, so no wire rubs on its nut as the head tilts; the head's back wall stays free for a signal converter on a 47 x 35 mm mini breadboard, in case the lights flicker
+  sketch plan on yz(-38.3) { stack = rect(14.7, 39.4, center: [-13.95, 119.7]) }
+  stack = extrude(plan, 27.8)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

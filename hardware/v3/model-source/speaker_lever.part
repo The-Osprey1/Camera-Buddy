@@ -1,0 +1,12 @@
+partdown 2
+part "Speaker lever connector" {
+  material "PA12"
+  color "#e07a1f"
+  bought
+  designation "2-wire inline lever connector (DIANN SPL-2), 1 for the speaker"
+  mass 6 g
+  // 39.4 x 13.4 x 14.7 mm, joining two wires straight through; on 1 mm foam tape under the body's roof, levers down, behind the sound card
+  sketch plan on xy(69.84) { block = rect(39.4, 13.4, center: [-21.5, -14.5]) }
+  block = extrude(plan, 14.7)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

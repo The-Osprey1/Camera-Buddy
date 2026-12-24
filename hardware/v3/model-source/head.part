@@ -40,7 +40,7 @@ part "Head" {
   saddle_bosses = extrude(saddle_boss_plan, 6)
   sketch saddle_nut_plan on saddle_bosses.end { nuts = repeat(ngon(6, across: 5.76), at: saddle_points) }
   saddle_nut_pockets = cut(saddle_nut_plan, depth: 2.8)
-  saddle_holes = hole(saddle_bosses.end, at: saddle_points, d: 3.4, depth: 6)
+  saddle_holes = hole(saddle_bosses.end, at: saddle_points, d: 3.4, depth: 7)
 
   // Two columns in opposite corners for the M2 x 16 screws that clamp the halo cap and light ring carrier; they stand on the floor so they print without supports
   sketch column_plan on xy(z0 + h - 2) { columns = repeat(circle(d: 8), at: cap_points) }

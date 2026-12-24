@@ -3,14 +3,16 @@ part "Right-angle USB-A adapter and extension" {
   material "PA12"
   color "#2b2b2b"
   bought
-  designation "Right-angle USB-A adapter (plug turns back) + short USB-A extension (socket end no longer than 25 mm) with a right-angle plug end"
+  designation "Right-angle USB-A adapter, up or down angle (whichever turns the plug toward the back), 29 mm along its plug + USB-A extension with a 31 mm socket end and a right-angle plug end"
   mass 15 g
-  // rough: outer boxes of the adapter on the sound card's plug and the extension's socket end on the adapter; measure yours
-  sketch adapter_plan on yz(13.1) { adapter = rect(13.7, 16, center: [-32.2, 71.45]) }
-  adapter = extrude(adapter_plan, 16)
-  sketch plug_pocket_plan on yz(24.7) { pocket = rect(4.6, 12.2, center: [-32.2, 71.45]) }
-  plug_pocket = cut(plug_pocket_plan, depth: 11.6)
-  sketch socket_end_plan on xz(25.4) { socket_end = rect(15, 9, center: [21.1, 71.45]) }
-  socket_end = extrude(socket_end_plan, 25, down: true)
+  // From the listings: the adapter is 29 mm along its own plug, 12 mm of that the plug; the extension's socket end is 31 mm long
+  // rough: the adapter's block 15 mm along the card's plug and 18 mm tall, the socket end 9 x 16 mm across; measure yours
+  // why: an up or down adapter keeps the plug's wide side upright, so the socket end stands on edge, 16 mm tall
+  sketch adapter_plan on yz(10.1) { adapter = rect(17, 18, center: [-27.45, 71.95]) }
+  adapter = extrude(adapter_plan, 15)
+  sketch plug_pocket_plan on yz(22.2) { pocket = rect(4.6, 12.2, center: [-32.2, 71.95]) }
+  plug_pocket = cut(plug_pocket_plan, depth: 12.1)
+  sketch socket_end_plan on xz(18.95) { socket_end = rect(9, 16, center: [17.6, 71.95]) }
+  socket_end = extrude(socket_end_plan, 31, down: true)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

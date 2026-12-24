@@ -6,26 +6,27 @@ part "Servo board" {
   designation "PCA9685 16-channel servo board, sold assembled with headers and power terminal (Adafruit 815 layout)"
   mass 9 g
   // Published 62.5 x 25.4 mm. Hangs upside down under the roof: parts face down toward the Pi
+  // Three screws hold it; the back-left corner hole stays empty (the left arm's boss is above it)
   // Hole spacing 55.88 x 19.05 mm, d 2.5, 3.18 mm in from each edge: checked against Adafruit's own 815 model
-  sketch board_plan on xy(77.94) { board = rect(62.5, 25.4, center: [-9.75, 13.305], corner: 2) - repeat(circle(d: 2.6), at: [[-37.69, 3.78], [18.19, 3.78], [-37.69, 22.83], [18.19, 22.83]]) }
+  sketch board_plan on xy(77.94) { board = rect(62.5, 25.4, center: [-19.75, 13.305], corner: 2) - repeat(circle(d: 2.6), at: [[-47.69, 3.78], [8.19, 3.78], [-47.69, 22.83], [8.19, 22.83]]) }
   board = extrude(board_plan, 1.6)
   // 16 servo headers, 3 pins each, along the front edge
-  sketch servo_header_plan on xy(69.44) { header = rect(46, 7.6, center: [-9.75, 4.7]) }
+  sketch servo_header_plan on xy(69.44) { header = rect(46, 7.6, center: [-19.75, 4.7]) }
   servo_headers = extrude(servo_header_plan, 8.5)
   // Bus headers, 6 pins, at both ends
-  sketch bus_header_plan on xy(69.44) { headers = rect(2.54, 15.24, center: [-39.5, 13.305]) + rect(2.54, 15.24, center: [20, 13.305]) }
+  sketch bus_header_plan on xy(69.44) { headers = rect(2.54, 15.24, center: [-49.5, 13.305]) + rect(2.54, 15.24, center: [10, 13.305]) }
   bus_headers = extrude(bus_header_plan, 8.5)
   // Power terminal for the servos' own 5 V, middle of the back edge
-  sketch terminal_plan on xy(69.94) { terminal = rect(10, 7.5, center: [-9.75, 22]) }
+  sketch terminal_plan on xy(69.94) { terminal = rect(10, 7.5, center: [-19.75, 22]) }
   power_terminal = extrude(terminal_plan, 8)
   // rough: the capacitor most assembled boards carry beside the terminal
-  sketch cap_plan on xy(65.94) { cap_outline = circle(d: 8, center: [-23, 19.6]) }
+  sketch cap_plan on xy(65.94) { cap_outline = circle(d: 8, center: [-33, 19.6]) }
   capacitor = extrude(cap_plan, 12)
   // The pan and tilt servo plugs on channels 0 and 1, with the first bend of their wires
-  sketch plug_plan on xy(56.94) { plugs = rect(5.08, 7.6, center: [-30.5, 4.7]) }
+  sketch plug_plan on xy(56.94) { plugs = rect(5.08, 7.6, center: [-40.5, 4.7]) }
   servo_plugs = extrude(plug_plan, 12.5)
   // The bus cable's sockets on the left header and the screen jumpers on the right one, with their first bend
-  sketch socket_plan on xy(60.94) { sockets = rect(2.54, 10.16, center: [-39.5, 12.035]) + rect(2.54, 10.16, center: [20, 12.035]) }
+  sketch socket_plan on xy(60.94) { sockets = rect(2.54, 10.16, center: [-49.5, 12.035]) + rect(2.54, 10.16, center: [10, 12.035]) }
   bus_sockets = extrude(socket_plan, 8.5)
   color servo_headers.sides "#1a1a1a"
   color bus_headers.sides "#1a1a1a"

@@ -1,0 +1,11 @@
+partdown 2
+part "Wave washer" {
+  material "304 stainless"
+  color "#6f747b"
+  bought
+  designation "M3 wave washer (left pivot)"
+  // rough: drawn as a flat ring, squeezed to 1.2 mm
+  sketch plan on xy { ring = circle(d: 7) - circle(d: 3.2) }
+  ring = extrude(plan, 1.2)
+  frame seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

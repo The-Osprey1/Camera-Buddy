@@ -8,7 +8,7 @@ part "Pan servo MG90S" {
   // Hangs upside down from the deck: tabs rest on the deck, the output spline points down into the horn in the foot
   sketch case_plan on xy(22.06) { case_outline = rect(12.2, 22.8, center: [0, -5.3]) }
   servo_case = extrude(case_plan, 24.68)
-  sketch tab_plan on xy(25.94) { tabs = rect(12, 31.3, center: [0, -5.15]) }
+  sketch tab_plan on xy(25.94) { tabs = rect(12, 31.3, center: [0, -5.15]) - repeat(circle(d: 2.2), at: [[0, 9.7], [0, -20]]) }
   tabs = extrude(tab_plan, 2.5)
   sketch dome_plan on xy(19.56) { dome = circle(d: 11.8) }
   dome = extrude(dome_plan, 2.5)
