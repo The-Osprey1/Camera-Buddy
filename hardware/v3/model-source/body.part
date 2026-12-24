@@ -97,7 +97,7 @@ part "Body" {
   sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.45], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.45], count: [3, 3], step: [3, 3])) }
   mic_holes = cut(mic_hole_plan, depth: 3.4)
   // why: two ribs hanging from the roof keep the stick on 1.5 mm of foam tape on the front wall, clear of the roof's chamfer
-  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-30, -23.6]) + rect(6, 2, center: [5, -23.6]) }
+  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-33, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
   card_ribs = extrude(card_rib_plan, 12, down: true)
 
   // why: the thinned patch stops 1.5 mm under the roof bevel, so it leaves no paper-thin edge where it meets the bevel inside
@@ -111,14 +111,15 @@ part "Body" {
 
   // Servo board: hangs under the roof over the back half of the Pi, servo plugs pointing down
   // why: 6 mm bosses, so the plugs and their wires clear the Pi; M2.5 x 6 go up through the board into nuts slid into side slots, with the body upside down on the bench
-  let servo_board_holes = [[-37.69, 3.78], [18.19, 3.78], [-37.69, 22.83], [18.19, 22.83]]
+  // why: 10 mm further left than before, so the USB extension's socket end has room to run back beside it; the back-left corner hole would land on the left arm's boss, so the board takes three screws
+  let servo_board_holes = [[-47.69, 3.78], [8.19, 3.78], [8.19, 22.83]]
   sketch servo_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 8), at: servo_board_holes) }
   servo_bosses = extrude(servo_boss_plan, 6, down: true)
   sketch servo_boss_hole_plan on xy(top - wall) { holes = repeat(circle(d: 2.7), at: servo_board_holes) }
   servo_boss_holes = cut(servo_boss_hole_plan, depth: 6)
   // why: each slot ends in the nut's hex shape, so the boss keeps about 1 mm of wall behind the nut (a square end left 0.07 mm)
   sketch servo_nut_plan on xy(top - wall - 6 + 3.94) {
-    slots = polygon([[-40.29, -0.72], [-35.09, -0.72], [-35.09, 5.281], [-37.69, 6.782], [-40.29, 5.281]]) + polygon([[15.59, -0.72], [20.79, -0.72], [20.79, 5.281], [18.19, 6.782], [15.59, 5.281]]) + polygon([[-40.29, 27.33], [-35.09, 27.33], [-35.09, 21.329], [-37.69, 19.828], [-40.29, 21.329]]) + polygon([[15.59, 27.33], [20.79, 27.33], [20.79, 21.329], [18.19, 19.828], [15.59, 21.329]])
+    slots = polygon([[-50.29, -0.72], [-45.09, -0.72], [-45.09, 5.281], [-47.69, 6.782], [-50.29, 5.281]]) + polygon([[5.59, -0.72], [10.79, -0.72], [10.79, 5.281], [8.19, 6.782], [5.59, 5.281]]) + polygon([[5.59, 27.33], [10.79, 27.33], [10.79, 21.329], [8.19, 19.828], [5.59, 21.329]])
   }
   servo_nut_slots = cut(servo_nut_plan, depth: 2.2)
 

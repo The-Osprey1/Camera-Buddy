@@ -108,6 +108,7 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - The parts were narrowed to one final set of plug-in modules, and the body grew about 15 mm taller to fit them.
 - The camera was moved forward until only its lens shows through the face, the front was made symmetrical, and the arms and openings were restyled to match the body's rounded design.
 - The light cap grew from 5 mm to 11 mm tall so the ring's 20 LEDs blend into one glow. The same two M2 x 16 screws hold it: their heads now sit down pockets in the cap's top. The touch pad on top moved up 6 mm with it.
+- The servo board moved 10 mm left and now takes three screws, and the sound card moved 3 mm left, so the real right-angle USB adapter and extension fit. The cap's screw pockets got small bridge steps so they print cleanly upside down.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)
 ![Arms and openings, before and after](images/arms-and-openings-before-after.png)

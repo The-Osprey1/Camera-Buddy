@@ -97,7 +97,7 @@
   },
   {
    "name": "M2.5 button-head hex screws, x 6 (Pi, servo board)",
-   "count": 8
+   "count": 7
   },
   {
    "name": "M2.5 button-head hex screws, x 10 (speaker)",
@@ -105,7 +105,7 @@
   },
   {
    "name": "M2.5 hex nuts",
-   "count": 12
+   "count": 11
   },
   {
    "name": "M2 button-head hex screws, x 6 (both servos' tabs)",
@@ -154,7 +154,7 @@
  "before": [
   {
    "title": "Measure the bought parts",
-   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter no longer than 16 mm along the card's plug; the extension's socket end no longer than 25 mm and its right-angle plug end no more than 15 mm out of the Pi's port; light ring about 59 mm across with a 42 mm hole; servo power socket adapter about 25 x 15 x 15 mm; bearing plate 1.2 mm thick; servo horn arms 10.5 mm long. If one differs, change the model first."
+   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; light ring about 59 mm across with a 42 mm hole; servo power socket adapter about 25 x 15 x 15 mm; bearing plate 1.2 mm thick; servo horn arms 10.5 mm long. If one differs, change the model first."
   },
   {
    "title": "Print the fit tests first",
@@ -459,14 +459,14 @@
   },
   {
    "title": "Press nuts into the body's roof",
-   "note": "Body upside down: press four M3 nuts into the hex pockets at the ends of the four arm bosses, and slide an M2.5 nut into the side slot of each of the four servo board bosses.",
+   "note": "Body upside down: press four M3 nuts into the hex pockets at the ends of the four arm bosses, and slide an M2.5 nut into the side slot of each of the three servo board bosses.",
    "show": [
     "body"
    ]
   },
   {
    "title": "Stick the sound card to the front wall",
-   "note": "Body upside down. Two layers of 1 mm foam tape on the card's label side, keeping clear of the microphone end. Plug the 4-pin speaker lead into its end socket first. Slide it in between the front wall and the two ribs, label side forward, microphone end to the left over the small holes, and press it onto the wall. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back.",
+   "note": "Body upside down. Two layers of 1 mm foam tape on the card's label side, keeping clear of the microphone end. Plug the 4-pin speaker lead into its end socket first. Slide it in between the front wall and the two ribs, label side forward, microphone end to the left over the small holes, and press it onto the wall. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back (use whichever of the up and down adapters does that), and push the extension's socket end onto it; the socket end stands on edge and runs back beside the servo board's place.",
    "moves": [
     {
      "add": "sound_card",
@@ -515,7 +515,7 @@
   },
   {
    "title": "Screw the servo board under the roof",
-   "note": "Still upside down. Parts side facing you, servo headers toward the front, power terminal toward the back. Four M2.5 x 6 through its corner holes into the nuts in the bosses.",
+   "note": "Still upside down. Parts side facing you, servo headers toward the front, power terminal toward the back. Three M2.5 x 6 through its corner holes into the nuts in the bosses; the back-left hole, under the left arm's boss, stays empty.",
    "moves": [
     {
      "add": "servo_board",
@@ -707,7 +707,7 @@
   },
   {
    "title": "Close the head",
-   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and the cap on top, and fit two M2 x 16 down the two pockets in the cap's top, through both, into the nuts, with a 1.3 or 1.5 mm hex key (whichever fits your M2 screws).",
+   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and the cap on top, and fit two M2 x 16 down the two pockets in the cap's top, through both, into the nuts, with the 1.3 or 1.5 mm hex key that fits your screws' heads.",
    "moves": [
     {
      "add": "ring_carrier",
@@ -791,7 +791,7 @@
      ],
      "to": [
       "servo_board",
-      -29.23,
+      -39.23,
       4.7,
       56.94
      ]
@@ -827,7 +827,7 @@
      ],
      "to": [
       "servo_board",
-      -31.77,
+      -41.77,
       4.7,
       56.94
      ]
@@ -866,12 +866,12 @@
        64
       ],
       [
-       24,
+       6,
        4,
        57
       ],
       [
-       20,
+       10,
        12.04,
        56
       ]
@@ -884,7 +884,7 @@
      ],
      "to": [
       "servo_board",
-      20,
+      10,
       12.04,
       60.94
      ]
@@ -913,17 +913,17 @@
        34
       ],
       [
-       -51,
+       -53,
        2,
        40
       ],
       [
-       -51,
+       -53,
        6,
        56
       ],
       [
-       -39.5,
+       -49.5,
        6,
        58
       ]
@@ -936,7 +936,7 @@
      ],
      "to": [
       "servo_board",
-      -39.5,
+      -49.5,
       12.04,
       60.94
      ]
@@ -953,7 +953,7 @@
      ],
      "via": [
       [
-       10,
+       0,
        2,
        64
       ],
@@ -966,13 +966,13 @@
      "from": [
       [
        "servo_board",
-       6.33,
+       -3.67,
        4.7,
        69.44
       ],
       [
        "servo_board",
-       6.33,
+       -3.67,
        2.16,
        69.44
       ]
@@ -1012,9 +1012,19 @@
        76
       ],
       [
-       30,
-       5,
-       70
+       8,
+       -2,
+       82
+      ],
+      [
+       24,
+       4,
+       82
+      ],
+      [
+       36,
+       8,
+       74
       ],
       [
        48,
@@ -1172,7 +1182,7 @@
        45
       ],
       [
-       -20,
+       -30,
        27,
        66
       ]
@@ -1185,7 +1195,7 @@
      ],
      "to": [
       "servo_board",
-      -9.75,
+      -19.75,
       22,
       69.94
      ]
@@ -1229,7 +1239,7 @@
      ],
      "to": [
       "sound_card",
-      -48.4,
+      -51.4,
       -32.2,
       71.45
      ]
@@ -1245,20 +1255,30 @@
      ],
      "via": [
       [
-       21.1,
-       5,
-       71.45
+       20,
+       16,
+       72
       ],
       [
-       44,
+       40,
+       16,
+       72
+      ],
+      [
+       46,
+       8,
+       67
+      ],
+      [
+       47,
        0,
-       64
+       62
       ]
      ],
      "from": [
       "usb_link",
-      21.1,
-      -0.4,
+      17.1,
+      12.05,
       71.45
      ],
      "to": [

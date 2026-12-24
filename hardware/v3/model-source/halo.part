@@ -25,6 +25,11 @@ part "Halo cap" {
   head_pockets = cut(head_pocket_plan, depth: cap_h - 5)
   sketch screw_plan on xy(z0 + cap_h) { screws = repeat(circle(d: 2.4), at: cap_points) }
   screw_holes = cut(screw_plan, depth: cap_h)
+  // why: the cap prints top down, so where each pocket narrows to the screw hole two 0.2 mm bridge layers step it down (first a slot, then a square), instead of the hole's edge starting in mid-air; the screw head still sits at the same height
+  sketch bridge_slot_plan on xy(z0 + 5) { slots = repeat(rect(2.4, 3.6), at: cap_points) }
+  bridge_slots = cut(bridge_slot_plan, depth: 0.2)
+  sketch bridge_square_plan on xy(z0 + 5) { squares = repeat(rect(2.4, 2.4), at: cap_points) }
+  bridge_squares = cut(bridge_square_plan, depth: 0.4)
   frame print_bed = place(cap.end, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }
