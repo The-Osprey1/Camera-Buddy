@@ -68,6 +68,7 @@ The ask: a version with a splitter, microphone and speaker, motors, a touch sens
 6. **Looks and fit.** The camera moved forward until only its lens shows, the front became symmetrical, the arms and openings were restyled, and the bought parts were checked against the makers' drawings and downloaded models.
 7. **Final check.** No collisions over the whole pan and tilt range, all 12 printed parts support-free, all 40 build steps clear.
 8. **Taller light cap.** The cap grew from 5 mm to 11 mm so the LEDs blend into one glow instead of 20 dots; the touch pad moved up with it, and Buddy is now about 177 mm tall.
+9. **First-build parts.** The inside was moved around so the real USB adapter fits. For a first build with parts that ship free, the light ring, NeoDriver and Qwiic SHIM were left out (their mounts stay), the speaker became CQRobot's, and the touch pad a TTP223 board.
 
 [#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43) and [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) added software for the version 3 parts, off by default; [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) moved it to the final parts list. Files: [`hardware/v3`](../hardware/v3/README.md).
 

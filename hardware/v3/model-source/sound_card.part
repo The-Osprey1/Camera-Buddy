@@ -8,14 +8,14 @@ part "USB sound card" {
   // Published size 53 x 23.5 x 14.6 mm without its USB-A plug; the microphones and the 4-pin 2.0 mm speaker socket are at the far end
   // Stands on its long edge against foam tape on the front wall, label side forward
   // why: 3.1 mm off the wall so it passes the speaker's left posts on its way in
-  // why: 3 mm left of centre over the microphone holes, so the USB extension's upright socket end clears the top of the Pi's USB sockets
-  sketch case_plan on xz(39.5) { case_outline = rect(53, 23.5, center: [-16.9, 71.45], corner: 2) }
+  // why: 2.5 mm left of centre over the microphone holes, so the USB extension's upright socket end clears the top of the Pi's USB sockets
+  sketch case_plan on xz(39.5) { case_outline = rect(53, 23.5, center: [-16.4, 71.95], corner: 2) }
   case_body = extrude(case_plan, 14.6, down: true)
   // rough: the USB-A plug, 12 mm long
-  sketch plug_plan on yz(9.6) { plug = rect(4.5, 12, center: [-32.2, 71.45]) }
+  sketch plug_plan on yz(10.1) { plug = rect(4.5, 12, center: [-32.2, 71.95]) }
   usb_plug = extrude(plug_plan, 12)
   // rough: the speaker lead's 4-pin plug and the first bend of its wires
-  sketch lead_plan on yz(-51.4) { lead_plug = rect(6.4, 8, center: [-32.2, 71.45]) }
+  sketch lead_plan on yz(-50.9) { lead_plug = rect(6.4, 8, center: [-32.2, 71.95]) }
   speaker_lead_plug = extrude(lead_plan, 8)
   color usb_plug.sides "#b9bcc0"
   color usb_plug.end "#b9bcc0"

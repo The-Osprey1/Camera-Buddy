@@ -65,7 +65,7 @@ part "Deck" {
   sketch rail_plan on deck.end { rails = rect(1.2, 24, center: [-27.5, 27]) + rect(1.2, 24, center: [-0.5, 27]) + rect(4, 1.5, center: [-24.5, 10.85]) - circle(d: 10, center: [-32.55, 32.55]) }
   splitter_rails = extrude(rail_plan, 3)
 
-  // Bosses for the NeoDriver light driver, M2 x 8 each into nuts underneath
+  // Bosses for a NeoDriver light driver, M2 x 8 each into nuts underneath; empty until a light ring is added
   sketch boss_plan on deck.end { bosses = repeat(circle(d: 5), at: board_bosses) }
   board_bosses_3 = extrude(boss_plan, 3)
   sketch boss_hole_plan on xy(z0 + t + 3) { holes = repeat(circle(d: 2.2), at: board_bosses) }

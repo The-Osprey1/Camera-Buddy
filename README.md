@@ -6,7 +6,7 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 
 > **Where it stands (December 23, 2026)**
 > - **Software:** runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard.
-> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and checked in the 3D model, but **not bought, printed or built yet**.
+> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, touch pad, sound, radar, room for a light ring) is designed and checked in the 3D model, but **not bought, printed or built yet**.
 >
 > The full story is in the [project history](docs/history.md).
 
@@ -50,7 +50,7 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 
 | Version | What it is | Status |
 |---|---|---|
-| [**3**](hardware/v3/README.md) | Turning, nodding robot: pan and tilt servos, light ring, touch pad, speaker and microphones, radar. 12 printed parts, no soldering. [Build guide](hardware/v3/BUILD.md) · [parts list](hardware/v3/parts-list.md) | Current design, checked in the model, not built |
+| [**3**](hardware/v3/README.md) | Turning, nodding robot: pan and tilt servos, touch pad, speaker and microphones, radar. 12 printed parts, no soldering. [Build guide](hardware/v3/BUILD.md) · [parts list](hardware/v3/parts-list.md) | Current design, checked in the model, not built |
 | [**2**](hardware/v2/README.md) | Seven-part body with a hand-tilted head | Nut fit test printed and passed; superseded |
 | [**1**](hardware/v1/README.md) | Two-part body with an upright head | Superseded |
 
@@ -72,7 +72,7 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 |---|---|
 | [Software guide](docs/software-guide.md) | Setting up and using every feature, all the settings, practice and going live |
 | [Hardware overview](hardware/README.md) | The three bodies and what they have in common |
-| [Version 3 build guide](hardware/v3/BUILD.md) | Supplies, tools and 40 assembly steps |
+| [Version 3 build guide](hardware/v3/BUILD.md) | Supplies, tools and 37 assembly steps |
 | [Wiring](docs/wiring.md) | The OLED's pins |
 | [USB-C splitter notes](docs/usb-c-power-data-splitter.md) | Why Buddy needs one and which to buy |
 | [The PC doesn't see the Pi](docs/pi-not-showing-up.md) | Step-by-step troubleshooting |

@@ -13,7 +13,7 @@ part "Body" {
   let top = z0 + h
   // why: 21 mm out from the middle, so a hex key clears the arm's upright and the screw tips stay clear of the plugs in the Pi's top USB ports
   let arm_points = [[46.5, -21], [46.5, 21], [-46.5, -21], [-46.5, 21]]
-  let speaker_points = [[32, 55.94], [32, 31.94], [-32, 55.94], [-32, 31.94]]
+  let speaker_points = [[31.5, 55.94], [31.5, 31.94], [-31.5, 55.94], [-31.5, 31.94]]
   let side_screw_z = 29.94
 
   sketch plan on xy(z0) { outline = rect(w, dp, corner: 20) }
@@ -30,12 +30,13 @@ part "Body" {
   sketch grille_plan on xz(dp / 2 - 0.6) { slots = slot(from: [-18.4, 43.94 - 4.0], to: [-18.4, 43.94 + 4.0], width: 2.6) + slot(from: [-13.8, 43.94 - 6.0], to: [-13.8, 43.94 + 6.0], width: 2.6) + slot(from: [-9.2, 43.94 - 7.75], to: [-9.2, 43.94 + 7.75], width: 2.6) + slot(from: [-4.6, 43.94 - 8.75], to: [-4.6, 43.94 + 8.75], width: 2.6) + slot(from: [0.0, 43.94 - 9.0], to: [0.0, 43.94 + 9.0], width: 2.6) + slot(from: [4.6, 43.94 - 8.75], to: [4.6, 43.94 + 8.75], width: 2.6) + slot(from: [9.2, 43.94 - 7.75], to: [9.2, 43.94 + 7.75], width: 2.6) + slot(from: [13.8, 43.94 - 6.0], to: [13.8, 43.94 + 6.0], width: 2.6) + slot(from: [18.4, 43.94 - 4.0], to: [18.4, 43.94 + 4.0], width: 2.6) }
   grille = cut(grille_plan, depth: 3)
   // Four posts hold the enclosed speaker's ears behind the grille
-  sketch speaker_post_plan on xz(dp / 2 - wall) { posts = repeat(circle(d: 6), at: speaker_points) }
+  sketch speaker_post_plan on xz(dp / 2 - wall) { posts = repeat(circle(d: 6.6), at: speaker_points) }
   speaker_posts = extrude(speaker_post_plan, 3, down: true)
   // why: four M2.5 x 10 go in from the front face, through the posts and the speaker's ears, into nuts behind the ears, so a straight screwdriver reaches every one
-  sketch speaker_head_plan on xz(dp / 2) { heads = repeat(circle(d: 5.2), at: speaker_points) }
+  sketch speaker_head_plan on xz(dp / 2) { heads = repeat(circle(d: 5.6), at: speaker_points) }
   speaker_head_seats = cut(speaker_head_plan, depth: 1.2)
-  sketch speaker_screw_plan on xz(dp / 2) { holes = repeat(circle(d: 2.7), at: speaker_points) }
+  // why: posts at the makers' published 24 x 63 mm; the holes are 0.6 mm longer sideways, so ears that measure 62.4 to 63.6 mm still line up
+  sketch speaker_screw_plan on xz(dp / 2) { holes = repeat(slot(from: [-0.3, 0], to: [0.3, 0], width: 2.7), at: speaker_points) }
   speaker_screw_holes = cut(speaker_screw_plan, depth: 5.4)
 
   // Passive cooling: warm air leaves through the back, no fan noise near the microphone
@@ -97,11 +98,14 @@ part "Body" {
 
   // Sound card: the Waveshare USB stick stands on its long edge against the front wall above the speaker, its microphone end to the left
   // why: these holes sit over the microphone end so the two microphones hear through the front; a matching set on the right, in front of the radar, keeps the face symmetrical (the radar sees through plastic or holes alike)
-  sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.45], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.45], count: [3, 3], step: [3, 3])) }
+  sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.95], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.95], count: [3, 3], step: [3, 3])) }
   mic_holes = cut(mic_hole_plan, depth: 3.4)
   // why: two ribs hanging from the roof keep the stick on 1.5 mm of foam tape on the front wall, clear of the roof's chamfer
   sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-33, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
   card_ribs = extrude(card_rib_plan, 12, down: true)
+  // why: the card is pushed up against these two pads, which sets its height: it clears the speaker by about 0.8 mm and its microphones meet their holes
+  sketch card_stop_plan on xy(top - wall) { stops = rect(6, 6, center: [-33, -33]) + rect(6, 6, center: [-8, -33]) }
+  card_stops = extrude(card_stop_plan, 1.7, down: true)
 
   // why: the thinned patch stops 1.5 mm under the roof bevel, so it leaves no paper-thin edge where it meets the bevel inside
   // Radar: the LD2410C stands behind the front-right of the wall above the speaker; the flat part of the wall in front of it is thinned to 1.6 mm

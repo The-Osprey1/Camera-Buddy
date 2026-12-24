@@ -4,7 +4,7 @@ Buddy's body has gone through three versions. Each folder has the print files, C
 
 | Version | What it is | Status | Folder |
 |---|---|---|---|
-| **3** | Turning, nodding desk robot: pan and tilt servos, light ring, touch pad, speaker and microphones, radar, weighted foot on a bearing. 12 printed parts | **Current design.** Checked in the 3D model only; not bought, printed or built yet | [`v3/`](v3/README.md) |
+| **3** | Turning, nodding desk robot: pan and tilt servos, touch pad, speaker and microphones, radar, weighted foot on a bearing. 12 printed parts | **Current design.** Checked in the 3D model only; not bought, printed or built yet | [`v3/`](v3/README.md) |
 | **2** | "Manual Bridge" body, revision R5: seven printed parts, separate arms, head tilts 0 to 40 degrees by hand on M3 screws, all screws into metal nuts | Nut fit test plate printed and passed; superseded by version 3 | [`v2/`](v2/README.md) |
 | **1** | Two-part body: a base holding the Pi flat, and an upright one-piece head with the camera above the screen, tilting 0 to 60 degrees by hand on M4 screws | Reviewed, superseded by version 2 | [`v1/`](v1/README.md) |
 

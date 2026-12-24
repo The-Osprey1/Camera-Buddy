@@ -2,6 +2,8 @@
 
 _Dec 23, 2026 · written while designing version 3; nothing has been bought yet_
 
+> **Update, Dec 23 (later):** the model now uses a free-shipping parts set for the first build. The light ring, NeoDriver and Qwiic SHIM (rows 11, 15 and 16, and the bus cables in row 12) are left out for now. Their mounts stay, so they can be added later. The servo board connects straight to the Pi's pins 1, 3, 5 and 6 with female-to-female jumpers. The speaker is CQRobot's 70 x 31 x 16 mm enclosed speaker in place of the Adafruit 3351, and the touch sensor is a TTP223 board. The [build guide](BUILD.md) has the current supplies and jumper counts. The rest of this list is as first written.
+
 This replaces every earlier parts suggestion. It was chosen from Buddy’s goals: lock and unlock the PC reliably by recognizing you, a face that turns toward you, reactions to touch with light and sound, and parts you can buy and fit with little or no soldering. The fit was checked against the version 3 body model: it fits with the body about 14 mm taller (Buddy about 177 mm tall with the 11 mm light cap).
 
 ## Already owned

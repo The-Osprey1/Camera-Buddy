@@ -9,7 +9,7 @@
    "count": 1
   },
   {
-   "name": "5 V 3 A wall adapter with a 5.5 x 2.1 mm barrel plug, for the servos and lights",
+   "name": "5 V 3 A wall adapter with a 5.5 x 2.1 mm barrel plug, for the servos",
    "count": 1
   },
   {
@@ -18,14 +18,6 @@
   },
   {
    "name": "USB-C data cable from the splitter to your PC",
-   "count": 1
-  },
-  {
-   "name": "STEMMA QT / Qwiic cable, 200 mm, Adafruit 4401 (Qwiic SHIM to the NeoDriver's right socket)",
-   "count": 1
-  },
-  {
-   "name": "STEMMA QT to female sockets cable, 150 mm, Adafruit 4397 (NeoDriver's left socket to the servo board)",
    "count": 1
   },
   {
@@ -41,22 +33,9 @@
    "count": 2
   },
   {
-   "name": "Grove to female jumper cable (touch sensor)",
-   "count": 1
-  },
-  {
-   "name": "Grove to male jumper cable (light ring to NeoDriver)",
-   "count": 1
-  },
-  {
    "name": "Female-to-female jumper wires, 30 cm",
-   "note": "4 for the screen, 3 for the radar",
-   "count": 7
-  },
-  {
-   "name": "Male-to-female jumper wires, 20 cm",
-   "note": "3 to lengthen the ring's cable, 3 to lengthen the touch cable, 2 for the NeoDriver's power",
-   "count": 8
+   "note": "4 for the bus from the Pi to the servo board, 4 for the screen, 3 for the radar, 3 for the touch sensor",
+   "count": 14
   },
   {
    "name": "Spare MG90S servos (copies vary in strength; swap in a spare for any that fails the bench check)",
@@ -112,19 +91,16 @@
    "count": 4
   },
   {
-   "name": "M2 button-head hex screws, x 8 (NeoDriver)",
-   "count": 2
-  },
-  {
    "name": "M2 button-head hex screws, x 16 (cap)",
    "count": 2
   },
   {
    "name": "M2 hex nuts",
+   "note": "2 of them wait in the deck for a light driver, if you add a light ring later",
    "count": 8
   },
   {
-   "name": "Steel washers for the foot, 24 mm across, about 250 g",
+   "name": "M8 large flat washers for the foot (DIN 9021), 24 mm across and 2 mm thick, about 200 g",
    "count": 33
   },
   {
@@ -154,11 +130,11 @@
  "before": [
   {
    "title": "Measure the bought parts",
-   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; light ring about 59 mm across with a 42 mm hole; servo power socket adapter about 25 x 15 x 15 mm; bearing plate 1.2 mm thick; servo horn arms 10.5 mm long. If one differs, change the model first."
+   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; servo power socket adapter about 25 x 15 x 15 mm; bearing plate 1.2 mm thick; servo horn arms 10.5 mm long. If one differs, change the model first."
   },
   {
    "title": "Print the fit tests first",
-   "note": "Print the visor, the light ring carrier and the tilt servo holder (about 2 hours). The screen and camera should slide into the visor by hand, with the camera's round lens barrel through the small round window, its front flush with the face, and only the lens showing. The ring should drop into its pocket with its plug in the notch, and M2 nuts should press into the holder's hex pockets with your thumb. If nuts fall out, add a drop of superglue to the pocket rim; if they won't go in, scale only that pocket, not the whole print."
+   "note": "Print the visor and the tilt servo holder first. The screen and camera should slide into the visor by hand, with the camera's round lens barrel through the small round window, its front flush with the face, and only the lens showing. M2 nuts should press into the holder's hex pockets with your thumb. If nuts fall out, add a drop of superglue to the pocket rim; if they won't go in, scale only that pocket, not the whole print."
   },
   {
    "title": "Print the other parts",
@@ -277,21 +253,9 @@
   },
   {
    "title": "Press the deck's nuts in",
-   "note": "Turn the deck upside down and press four M2 nuts into its pockets: two in the slots beside the servo opening (flats against the slot's sides) and two in the hex pockets under the NeoDriver's bosses. Push an M2.5 nut into the side slot near the top of each Pi post, and drop an M3 nut into the slot in each of the three side blocks.",
+   "note": "Turn the deck upside down and press four M2 nuts into its pockets: two in the slots beside the servo opening (flats against the slot's sides) and two in the hex pockets under the two empty bosses at the right. Those two are for a light driver later: fix them with a drop of superglue, because you can't reach them once the deck is on. Push an M2.5 nut into the side slot near the top of each Pi post, and drop an M3 nut into the slot in each of the three side blocks.",
    "show": [
     "deck"
-   ]
-  },
-  {
-   "title": "Screw the NeoDriver to the deck",
-   "note": "Sockets facing left and right, terminal block at the back. Two M2 x 8 through its corner holes into the nuts underneath.",
-   "moves": [
-    {
-     "add": "neodriver",
-     "on": "deck",
-     "from": "+z",
-     "by": "screw"
-    }
    ]
   },
   {
@@ -377,76 +341,6 @@
    ]
   },
   {
-   "title": "Press the Qwiic SHIM onto the Pi's pins",
-   "note": "Over pins 1 to 6 (the corner pins at the end away from the USB ports), pushed all the way down, its socket turned inward over the Pi. Plug the 200 mm Qwiic cable in and run it down past the Pi's left edge and under the Pi to the NeoDriver's right socket. The pins still stand above it, so jumpers can go on pin 4 later.",
-   "moves": [
-    {
-     "add": "qwiic_shim",
-     "on": "raspi",
-     "from": "+z"
-    }
-   ],
-   "wires": [
-    {
-     "color": [
-      "black",
-      "red",
-      "blue",
-      "yellow"
-     ],
-     "d": 1,
-     "ends": [
-      "attached",
-      "attached"
-     ],
-     "via": [
-      [
-       -28.5,
-       30,
-       56
-      ],
-      [
-       -28.5,
-       24,
-       56
-      ],
-      [
-       -51,
-       11.5,
-       50
-      ],
-      [
-       -51,
-       11.5,
-       34
-      ],
-      [
-       -20,
-       8,
-       34
-      ],
-      [
-       40,
-       8,
-       34
-      ]
-     ],
-     "from": [
-      "qwiic_shim",
-      -30.11,
-      30.08,
-      55.5
-     ],
-     "to": [
-      "neodriver",
-      48.6,
-      -6.85,
-      32.5
-     ]
-    }
-   ]
-  },
-  {
    "title": "Plug the USB extension into the Pi",
    "note": "Its right-angle plug into the lower port of the Pi's USB 2 pair (the pair nearest the front), cable pointing up. The socket end stays loose until the body is ready.",
    "moves": [
@@ -466,7 +360,7 @@
   },
   {
    "title": "Stick the sound card to the front wall",
-   "note": "Body upside down. Two layers of 1 mm foam tape on the card's label side, keeping clear of the microphone end. Plug the 4-pin speaker lead into its end socket first. Slide it in between the front wall and the two ribs, label side forward, microphone end to the left over the small holes, and press it onto the wall. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back (use whichever of the up and down adapters does that).",
+   "note": "Body upside down. Two layers of 1 mm foam tape on the card's label side, keeping clear of the microphone end. Plug the 4-pin speaker lead into its end socket first. Slide it in between the front wall and the two ribs, label side forward, microphone end to the left over the small holes, until its long edge rests on the two small pads under the roof, and press it onto the wall. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back (use whichever of the up and down adapters does that).",
    "moves": [
     {
      "add": "sound_card",
@@ -498,7 +392,7 @@
   },
   {
    "title": "Screw the speaker into the body",
-   "note": "Grille side forward, ears on the four posts behind the grille. Four M2.5 x 10 from the front face, through the posts and ears; hold an M2.5 nut behind each ear with needle-nose pliers and tighten from the front. Do the two upper ears first: their nuts sit only about 1 mm below the sound card and the radar, so grip each nut by its side flats, not its top and bottom.",
+   "note": "Grille side forward, ears on the four posts behind the grille. Four M2.5 x 10 from the front face, through the posts and ears; hold an M2.5 nut behind each ear with needle-nose pliers and tighten from the front. Do the two upper ears first: their nuts sit only 1 to 2 mm below the sound card and the radar, so grip each nut by its side flats, not its top and bottom.",
    "moves": [
     {
      "add": "speaker",
@@ -684,19 +578,8 @@
    ]
   },
   {
-   "title": "Drop the light ring into the carrier",
-   "note": "Plug the Grove-to-male-jumper cable into the socket on its underside first. Lights up, socket down through the notch in the carrier.",
-   "moves": [
-    {
-     "add": "light_ring",
-     "on": "ring_carrier",
-     "from": "+z"
-    }
-   ]
-  },
-  {
    "title": "Tape the touch sensor in the cap",
-   "note": "Plug the Grove-to-female-jumper cable in first. 1 mm foam tape, pad side up, under the round dish.",
+   "note": "Push three female-to-female jumpers onto its pins first. 1 mm foam tape on the side with the touch pad, pad against the cap under the round dish, pins pointing down into the head.",
    "moves": [
     {
      "add": "touch",
@@ -707,7 +590,7 @@
   },
   {
    "title": "Close the head",
-   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and the cap on top, and fit two M2 x 16 down the two pockets in the cap's top, through both, into the nuts, with the 1.3 or 1.5 mm hex key that fits your screws' heads.",
+   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim (its round recess stays empty until you add a light ring) and the cap on top, and fit two M2 x 16 down the two pockets in the cap's top, through both, into the nuts, with the 1.3 or 1.5 mm hex key that fits your screws' heads.",
    "moves": [
     {
      "add": "ring_carrier",
@@ -748,7 +631,7 @@
   },
   {
    "title": "Connect everything",
-   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen jumpers onto the servo board's right-hand 6-pin header: VCC, GND, SDA, SCL to the same names on the screen. The 4397 cable from the NeoDriver's left socket, round the front of the pan servo and up the left side, onto the left-hand header: black GND, red VCC, blue SDA, yellow SCL. Two male-to-female jumpers from channel 15's V+ and GND pins to the NeoDriver's 5 V and GND terminals. Lengthen the ring's cable with three male-to-female jumpers and screw them into the NeoDriver's terminal block, matching its labels; run it down the right side behind the Pi's USB ports. Touch: lengthen its cable with three male-to-female jumpers, then VCC to Pi pin 17, SIG to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Speaker plug into the 2-pin lead and join both leads with the lever connectors (red to the 4-pin lead's first two pins, see the sound card's wiki for which pair is left). Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back beside the right end of the servo board; its cable runs over the top of the Pi's USB sockets and down to its plug.",
+   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen jumpers onto the servo board's right-hand 6-pin header: VCC, GND, SDA, SCL to the same names on the screen. Four jumpers from the Pi to the servo board's left-hand 6-pin header: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Touch: VCC to Pi pin 17, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Speaker plug into the 2-pin lead and join both leads with the lever connectors (red to the 4-pin lead's first two pins, see the sound card's wiki for which pair is left). Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back beside the right end of the servo board; its cable runs over the top of the Pi's USB sockets and down to its plug.",
    "wires": [
     {
      "color": [
@@ -891,48 +774,98 @@
     },
     {
      "color": [
-      "black",
-      "red",
-      "blue",
-      "yellow"
+      "red"
      ],
-     "d": 1,
+     "d": 1.5,
      "ends": [
-      "attached",
+      "plug",
       "attached"
      ],
      "via": [
       [
-       8,
-       -16,
-       34
-      ],
-      [
-       -24,
-       -16,
-       34
-      ],
-      [
-       -53,
-       2,
-       40
-      ],
-      [
-       -53,
-       6,
-       56
+       -46,
+       30,
+       65
       ],
       [
        -49.5,
-       6,
+       20,
        58
       ]
      ],
      "from": [
-      "neodriver",
-      15.87,
-      -6.85,
-      32.5
+      "raspi",
+      -40.13,
+      34.73,
+      58.85
+     ],
+     "to": [
+      "servo_board",
+      -49.5,
+      17.12,
+      60.94
+     ]
+    },
+    {
+     "color": [
+      "blue"
+     ],
+     "d": 1.5,
+     "ends": [
+      "plug",
+      "attached"
+     ],
+     "via": [
+      [
+       -46,
+       30,
+       65
+      ],
+      [
+       -49.5,
+       20,
+       58
+      ]
+     ],
+     "from": [
+      "raspi",
+      -37.59,
+      34.73,
+      58.85
+     ],
+     "to": [
+      "servo_board",
+      -49.5,
+      14.58,
+      60.94
+     ]
+    },
+    {
+     "color": [
+      "yellow"
+     ],
+     "d": 1.5,
+     "ends": [
+      "plug",
+      "attached"
+     ],
+     "via": [
+      [
+       -46,
+       30,
+       65
+      ],
+      [
+       -49.5,
+       20,
+       58
+      ]
+     ],
+     "from": [
+      "raspi",
+      -35.05,
+      34.73,
+      58.85
      ],
      "to": [
       "servo_board",
@@ -943,111 +876,36 @@
     },
     {
      "color": [
-      "red",
       "black"
      ],
      "d": 1.5,
      "ends": [
       "plug",
-      "screw"
+      "attached"
      ],
      "via": [
       [
-       0,
-       2,
-       64
+       -46,
+       30,
+       65
       ],
       [
-       37,
-       14,
-       40
+       -49.5,
+       20,
+       58
       ]
      ],
      "from": [
-      [
-       "servo_board",
-       -3.67,
-       4.7,
-       69.44
-      ],
-      [
-       "servo_board",
-       -3.67,
-       2.16,
-       69.44
-      ]
+      "raspi",
+      -35.05,
+      37.27,
+      58.85
      ],
      "to": [
-      "neodriver",
-      37,
-      8.3,
-      35
-     ]
-    },
-    {
-     "color": [
-      "red",
-      "black",
-      "green"
-     ],
-     "d": 1.5,
-     "ends": [
-      "attached",
-      "screw"
-     ],
-     "via": [
-      [
-       -1.5,
-       -2,
-       103
-      ],
-      [
-       -1.5,
-       -2,
-       86.7
-      ],
-      [
-       -1.5,
-       -2,
-       76
-      ],
-      [
-       8,
-       -2,
-       82
-      ],
-      [
-       24,
-       4,
-       82
-      ],
-      [
-       36,
-       8,
-       74
-      ],
-      [
-       48,
-       10,
-       68
-      ],
-      [
-       48,
-       10,
-       40
-      ]
-     ],
-     "from": [
-      "light_ring",
-      36.75,
-      0,
-      145
-     ],
-     "to": [
-      "neodriver",
-      27,
-      8.3,
-      35
+      "servo_board",
+      -49.5,
+      6.96,
+      60.94
      ]
     },
     {
@@ -1090,9 +948,9 @@
      ],
      "from": [
       "touch",
-      16.5,
+      10,
       0,
-      156
+      137.74
      ],
      "to": [
       [
@@ -1213,7 +1071,7 @@
      "from": [
       "speaker",
       -20,
-      -19.9,
+      -23.6,
       43.94
      ],
      "to": [
@@ -1239,9 +1097,9 @@
      ],
      "to": [
       "sound_card",
-      -51.4,
+      -50.9,
       -32.2,
-      71.45
+      71.95
      ]
     },
     {
@@ -1277,9 +1135,9 @@
      ],
      "from": [
       "usb_link",
-      17.1,
+      17.6,
       12.05,
-      71.45
+      71.95
      ],
      "to": [
       "usb_plug_end",
@@ -1292,7 +1150,7 @@
   },
   {
    "title": "Test before closing",
-   "note": "Plug in both supplies and the PC. Check the screen, camera, both servos, ring, speaker, microphones, radar and touch. Then swing both servos end to end at once with the ring bright and sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
+   "note": "Plug in both supplies and the PC. Check the screen, camera, both servos, speaker, microphones, radar and touch. Then swing both servos end to end at once with sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
    "show": [
     "deck",
     "body"
