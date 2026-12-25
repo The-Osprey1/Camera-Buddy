@@ -46,6 +46,17 @@ class Snapshot:
     step_seconds: float | None = None
     # Where your head is in the picture (0 to 1), for the eyes to look at.
     look_x: float | None = None
+    look_y: float | None = None
+    # Primary person's bounding-box area, and second person's horizontal center (0 to 1).
+    person_area: float | None = None
+    second_person_x: float | None = None
+    # User head gaze offset (turn_offset, nod_offset) from face expressions.
+    user_gaze: tuple[float, float] | None = None
+    # Monotonic time when the user corrected posture after a nudge.
+    posture_fixed_at: float = 0.0
+    # Active air-macro hold caption and normalized progress (0 to 1).
+    macro_holding: str = ""
+    macro_progress: float = 0.0
     # A gesture pose being held ("hands_up", "phone", "lock"), and how far along (0 to 1).
     holding: str = ""
     hold: float = 0.0
@@ -70,22 +81,45 @@ class Snapshot:
     today_minutes: float | None = None
 
 
+def _unit_float(value) -> float | None:
+    """Return a finite number clamped to [0.0, 1.0], or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return max(0.0, min(1.0, float(value)))
+
+
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
     """Copy only display-safe measurements from an already interpreted frame."""
     bodies = tracker.bodies(frame)
     score = tracker.p.min_keypoint_score
     points = bodies[0].upper_body_points(score) if bodies else 0
     look_x = None
+    look_y = None
+    person_area = None
+    second_person_x = None
     if bodies:
         you = bodies[0]
         if you.visible(0, score):  # the nose
             look_x = you.keypoints[0][0]
+            look_y = _unit_float(you.keypoints[0][1])
         elif (middle := you.middle(score)) is not None:
             look_x = middle[0]
+            look_y = _unit_float(middle[1])
+        raw_area = you.area(score)
+        if (not isinstance(raw_area, bool) and isinstance(raw_area, (int, float))
+                and math.isfinite(raw_area) and raw_area >= 0.0):
+            person_area = float(raw_area)
+    if len(bodies) >= 2:
+        other = bodies[1]
+        if other.visible(0, score):
+            second_person_x = _unit_float(other.keypoints[0][0])
+        elif (other_middle := other.middle(score)) is not None:
+            second_person_x = _unit_float(other_middle[0])
     return Snapshot(
         practice=practice, phase="watching", frame_time=frame.time, state=obs.state,
         people=len(bodies), upper_points=points, lux=frame.lux,
-        second_person=obs.second_person, look_x=look_x, **status,
+        second_person=obs.second_person, look_x=look_x, look_y=look_y,
+        person_area=person_area, second_person_x=second_person_x, **status,
     )
 
 

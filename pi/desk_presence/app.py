@@ -13,7 +13,7 @@ import time
 from dataclasses import replace
 from typing import Iterable
 
-from . import faces, linux_runtime, mind, protocol
+from . import air_macros, faces, linux_runtime, mind, protocol
 from .air_macros import AirMacroDetector, AirMacroDispatcher, action_caption
 from .cards import CARDS_BY_TOKEN, CardScanner
 from .config import Settings
@@ -165,6 +165,7 @@ class DeskPresence:
         self.looking = False
         self._expression_note = ""
         self.habits = habits
+        self._posture_fixed_at: float = 0.0
         self._usual_arrival_date = ""
         self._usual_arrival_cache: float | None = None
         self.body = body
@@ -534,6 +535,7 @@ class DeskPresence:
         if _ctx is not None:
             has_body = bool(_ctx.bodies)
             person = _ctx.primary_person
+            shoulder_body = _ctx.body
         else:
             from .pose import merged, same_person
 
@@ -544,6 +546,7 @@ class DeskPresence:
                 score = self.settings.presence.min_keypoint_score
                 copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
                 person = merged(bodies[0], copies)
+            shoulder_body = bodies[0] if bodies else None
         self.last_had_body = has_body
         reading = None
         hands = None
@@ -574,6 +577,12 @@ class DeskPresence:
         if obs.state is State.TOO_DARK:
             self.air_macros.reset()
         else:
+            score = self.settings.presence.min_keypoint_score
+            person_shoulder_y = (
+                shoulder_body.shoulder_y(score)
+                if shoulder_body is not None and hasattr(shoulder_body, "shoulder_y")
+                else None
+            )
             self.handle_air_macros(
                 reading if person is not None else None,
                 frame.time,
@@ -582,6 +591,7 @@ class DeskPresence:
                 gesture_fired=gesture is not None,
                 gesture_in_progress=self.gestures.progress(frame.time) is not None,
                 wave_active=self.gestures.wave_started(frame.time),
+                person_shoulder_y=person_shoulder_y,
             )
         if gesture is None:
             return
@@ -658,6 +668,7 @@ class DeskPresence:
         gesture_fired: bool,
         gesture_in_progress: bool,
         wave_active: bool,
+        person_shoulder_y: float | None = None,
     ) -> None:
         trigger = self.air_macros.update(
             reading,
@@ -668,6 +679,7 @@ class DeskPresence:
             gesture_fired=gesture_fired,
             gesture_in_progress=gesture_in_progress,
             wave_active=wave_active,
+            person_shoulder_y=person_shoulder_y,
         )
         if trigger is None:
             return
@@ -828,6 +840,9 @@ class DeskPresence:
                 self.ui.set_action("SIT UP", now + RESULT_SECONDS)
                 self.events.write("posture_nudge", posture=self.habits.posture)
                 self.helper.send(protocol.SIT_UP)
+            elif noticed == "posture_fixed":
+                self._posture_fixed_at = now
+                self.events.write("posture_fixed")
         today = self.habits.today
         if pc_locked is not None and today is not None and now - self.day_sent_at >= DAY_EVERY:
             self.day_sent_at = now
@@ -1330,6 +1345,16 @@ class DeskPresence:
         game_hold = self.game.holding(obs.time)
         if game_hold is not None and holding is None and game_hold > 0.15:
             holding = ("game", game_hold)
+        macro_prog = (
+            self.air_macros.progress(obs.time)
+            if not paused and self.air_macros is not None and hasattr(self.air_macros, "progress")
+            else None
+        )
+        user_gaze = (
+            getattr(self.expression_detector, "last_gaze", None)
+            if obs.state is State.SEATED and not paused
+            else None
+        )
         with self._state_lock:
             pause_until = self.pause.until
         mind_fields = self._mind_snapshot_fields(obs.time)
@@ -1341,12 +1366,16 @@ class DeskPresence:
             face=self.face_status(obs, paused),
             face_result=ui_fields["face_result"], face_until=ui_fields["face_until"],
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
+            macro_holding=air_macros.hold_caption(macro_prog) if macro_prog is not None else "",
+            macro_progress=macro_prog.progress if macro_prog is not None else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
             webcam_live=bool(self.webcam is not None and self.webcam.is_live),
             on_call=focus_status.on_call,
             focus_label=focus_status.label,
             focus_progress=focus_status.progress,
             looking=self.looking and obs.state is State.SEATED,
+            user_gaze=user_gaze,
+            posture_fixed_at=self._posture_fixed_at,
             game=self.game.view(obs.time),
             card=ui_fields["card"], card_until=ui_fields["card_until"],
             **mind_fields,

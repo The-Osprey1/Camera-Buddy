@@ -854,6 +854,15 @@ def body_fit(
     left = body.visible(LEFT_SHOULDER, min_score)
     right = body.visible(RIGHT_SHOULDER, min_score)
     shoulder_ratio = None
+    def _bottom_cropped_ok() -> bool:
+        if usual_ratio is None:
+            return False
+        head_points = sum(
+            1 for i in (NOSE, LEFT_EYE, RIGHT_EYE, LEFT_EAR, RIGHT_EAR) if body.visible(i, min_score)
+        )
+        pred_shoulder_y = box[1] + box[3] + 0.9 * box[3]
+        return head_points >= 3 and pred_shoulder_y >= 1.0 - EDGE_MARGIN
+
     if left and right:
         (lx, ly), (rx, ry) = body.keypoints[LEFT_SHOULDER][:2], body.keypoints[RIGHT_SHOULDER][:2]
         # Straight-line distance, so leaning to one side doesn't make the shoulders look narrow.
@@ -868,10 +877,11 @@ def body_fit(
         # Only then, and only once your face size is known, that size has to do alone.
         seen = body.keypoints[LEFT_SHOULDER if left else RIGHT_SHOULDER][0]
         hidden = 2 * point[0] - seen  # mirrored about your head
-        if usual_ratio is None or EDGE_MARGIN <= hidden <= 1 - EDGE_MARGIN:
+        if usual_ratio is None or (EDGE_MARGIN <= hidden <= 1 - EDGE_MARGIN and not _bottom_cropped_ok()):
             return "no_shoulders", None, usual_ratio
     else:
-        return "no_shoulders", None, usual_ratio
+        if not _bottom_cropped_ok():
+            return "no_shoulders", None, usual_ratio
     if usual_ratio is not None:
         if usual_ratio > FACE_TO_USUAL[1]:
             return "bigger_than_usual", shoulder_ratio, usual_ratio

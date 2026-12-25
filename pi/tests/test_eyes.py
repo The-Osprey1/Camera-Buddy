@@ -1,5 +1,6 @@
 """The OLED eyes: moods from what the Pi knows, blinking, and fitting the screen."""
 
+import math
 import random
 from dataclasses import replace
 
@@ -331,3 +332,123 @@ def test_eyes_and_mind_ast_and_import_hygiene():
         cwd=pi_dir, capture_output=True, text=True,
     )
     assert check.returncode == 0, check.stderr
+
+
+def test_toward_y_and_2d_gaze_choose():
+    from desk_presence.eyes import toward_y
+
+    assert toward_y(0.5, State.STOOD_UP) == -0.9
+    assert toward_y(None, State.STOOD_UP) == -0.9
+    assert toward_y(None, State.SEATED) == 0.1
+    assert toward_y(float("nan"), State.SEATED) == 0.1
+    assert toward_y(float("inf"), State.SEATED) == 0.1
+    assert toward_y(0.45, State.SEATED) == pytest.approx(0.0)
+    assert toward_y(0.1, State.SEATED) == pytest.approx(-0.49)
+    assert toward_y(0.9, State.SEATED) == pytest.approx(0.55)
+    assert toward_y(-0.5, State.SEATED) == pytest.approx(-0.55)
+
+    # choose() maps look_y cleanly while preserving resting 0.1 for None
+    assert choose(seen(look_y=None), 10.0).y == 0.1
+    assert choose(seen(look_y=0.1), 10.0).y < -0.3
+    assert choose(seen(look_y=0.9), 10.0).y > 0.3
+    assert choose(seen(state=State.STOOD_UP, look_y=0.9), 10.0).y == -0.9
+
+
+def test_proximity_lean_in_boosts_eyes_safely():
+    e = EyeAnimator(rng=random.Random(1), clock=NOON)
+    e.next_blink = e.next_glance = 1e9
+    # Establish normal seated baseline
+    base_img = e.render(seen(person_area=0.16), 10.0)
+    base_w, base_h = e.parts["w"].value, e.parts["h"].value
+    assert e._area_baseline == pytest.approx(0.16)
+
+    # Lean in close (0.38 >= max(0.28, 0.16 * 1.35))
+    t = 10.0
+    for _ in range(12):
+        t += 0.1
+        close_img = e.render(seen(person_area=0.38), t)
+    assert e.parts["w"].value > base_w + 1.2
+    assert e.parts["h"].value > base_h + 1.2
+    assert close_img.size == (128, 64) and close_img.mode == "1"
+    assert lit(close_img) > lit(base_img)
+
+    # Non-finite and negative person_area are ignored safely
+    assert e.render(seen(person_area=float("nan")), t + 0.1).size == (128, 64)
+    assert e.render(seen(person_area=-1.0), t + 0.2).size == (128, 64)
+
+
+def test_activity_aware_late_night_wakefulness_and_decay():
+    day = EyeAnimator(rng=random.Random(1), clock=NOON)
+    idle_night = EyeAnimator(rng=random.Random(1), clock=LATE)
+    active_night = EyeAnimator(rng=random.Random(1), clock=LATE)
+    for e in (day, idle_night, active_night):
+        e.next_blink = e.next_glance = 1e9
+
+    day_lit = lit(day.render(seen(), 10.0))
+    idle_lit = lit(idle_night.render(seen(), 10.0))
+    assert idle_night.activity_boost == 0.0
+    assert idle_lit < 0.8 * day_lit
+
+    # Boost via AWAY -> HERE return, verify wakefulness opens top lids widely
+    active_night.render(seen(state=State.AWAY, look_x=None), 10.0)
+    active_night.render(seen(), 10.1)
+    assert active_night.activity_boost == pytest.approx(1.0)
+    t = 10.1
+    for _ in range(30):  # 3.0s -> back in calm mood with high activity_boost
+        t += 0.1
+        awake_img = active_night.render(seen(), t)
+    assert active_night.mood == "calm"
+    assert active_night.activity_boost > 0.9
+    assert active_night.parts["top"].value < idle_night.parts["top"].value * 0.4
+    assert lit(awake_img) > idle_lit
+    # Neutral cheer with activity_boost near 1.0 produces dramatically more lit pixels than idle late-night
+    active_neutral = EyeAnimator(rng=random.Random(1), clock=LATE)
+    active_neutral.next_blink = active_neutral.next_glance = 1e9
+    active_neutral.activity_boost = 1.0
+    assert lit(active_neutral.render(seen(), 10.0)) > idle_lit * 1.20
+
+    # Exponential decay (~90s time constant) over stillness
+    before = active_night.activity_boost
+    for _ in range(180):  # 90 seconds in 0.5s steps
+        t += 0.5
+        active_night.render(seen(), t)
+    assert active_night.activity_boost == pytest.approx(before * math.exp(-1.0), rel=0.1)
+
+    # Gaze shift, action firing, and looking=True each boost wakefulness
+    g = EyeAnimator(rng=random.Random(1), clock=LATE)
+    g.next_blink = g.next_glance = 1e9
+    g.render(seen(look_x=0.5, look_y=0.45), 1.0)
+    assert g.activity_boost == 0.0
+    g.render(seen(look_x=0.75, look_y=0.45), 1.1)
+    assert g.activity_boost > 0.4
+    g.activity_boost = 0.0
+    g.render(seen(action="RESUMED", action_until=5.0), 1.2)
+    assert g.activity_boost > 0.5
+    g.activity_boost = 0.0
+    g.render(seen(looking=True), 1.3)
+    assert g.activity_boost >= 0.8
+
+
+def test_macro_holding_progress_bar_priority_and_safety():
+    from desk_presence.games import GameView
+
+    look = choose(seen(macro_holding="HOLD 2F: MUTE", macro_progress=0.6), 10.0)
+    assert (look.mood, look.caption, look.progress) == ("focused", "HOLD 2F: MUTE", pytest.approx(0.6))
+    img = draw(look, look.x, look.y, now=0.2)
+    assert img.size == (128, 64) and img.mode == "1"
+    assert img.crop((14, 49, 114, 55)).getbbox() is not None  # progress bar lit
+
+    # Suppressed when paused
+    paused_look = choose(seen(macro_holding="HOLD 2F: MUTE", macro_progress=0.6, pause_until=100.0), 10.0)
+    assert paused_look.caption.startswith("PAUSED")
+
+    # Yields to active gestures holding and games
+    gest_look = choose(seen(holding="phone", hold=0.4, macro_holding="HOLD 2F: MUTE", macro_progress=0.6), 10.0)
+    assert gest_look.caption == "HOLD FOR MUSIC"
+    game_look = choose(seen(game=GameView("count", "ROCK...", beat=0, beat_progress=0.2),
+                            macro_holding="HOLD 2F: MUTE", macro_progress=0.6), 10.0)
+    assert game_look.game is not None
+
+    # Non-finite macro_progress becomes None safely
+    nan_look = choose(seen(macro_holding="HOLD 3F: LOCK", macro_progress=float("nan")), 10.0)
+    assert nan_look.caption == "HOLD 3F: LOCK" and nan_look.progress is None

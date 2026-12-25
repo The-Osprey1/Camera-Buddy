@@ -102,16 +102,30 @@ HOLDING = {"hands_up": "HOLD FOR PAUSE", "phone": "HOLD FOR MUSIC", "lock": "HOL
            "game": "HOLD TO PLAY"}
 
 
+def _is_finite(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def toward(look_x: float | None, mirror: bool = False) -> float:
     """Where on the screen to look for a person at picture position look_x (0 to 1).
 
     The camera sees from Buddy's side, so someone on the left of the picture is on
     Buddy's left, which is the viewer's right. `mirror` flips this, for a camera
     that flips its picture."""
-    if look_x is None:
+    if look_x is None or not _is_finite(look_x):
         return 0.0
-    x = (0.5 - look_x) * 2.5
+    x = (0.5 - float(look_x)) * 2.5
     return max(-1.0, min(1.0, -x if mirror else x))
+
+
+def toward_y(look_y: float | None, state) -> float:
+    """Vertical gaze toward a person at picture position look_y (0 to 1)."""
+    if state is State.STOOD_UP:
+        return -0.9
+    if look_y is None or not _is_finite(look_y):
+        return 0.1
+    y = max(0.0, min(1.0, float(look_y)))
+    return max(-0.55, min(0.55, (y - 0.45) * 1.4))
 
 
 def _with_on_air(look: Look, s) -> Look:
@@ -150,6 +164,11 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     if s.holding == "hands_up" or (s.holding in HOLDING and not paused):
         caption = "HOLD TO RESUME" if s.holding == "hands_up" and paused else HOLDING[s.holding]
         return Look("focused", you, caption=caption, progress=s.hold)
+    macro_holding = getattr(s, "macro_holding", "")
+    if macro_holding and not paused:
+        raw_macro = getattr(s, "macro_progress", None)
+        macro_prog = float(raw_macro) if _is_finite(raw_macro) else None
+        return Look("focused", you, caption=macro_holding, progress=macro_prog)
     if action == "HELLO" and now - (s.action_until - HELLO_SECONDS) < HELLO_WAVE:
         return Look("happy", you, caption="HI THERE!", extra="hand", bounce=True)
     if paused:
@@ -214,7 +233,7 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
         return Look("curious", you, 0.0)
     wander = s.state is State.AWAY
     gx = 0.0 if wander else you
-    gy = 0.0 if wander else (-0.9 if s.state is State.STOOD_UP else 0.1)
+    gy = 0.0 if wander else toward_y(getattr(s, "look_y", None), s.state)
     if s.on_call:
         caption = f"ON CALL / {s.focus_label}" if s.focus_label else "ON CALL"
         return Look("calm", gx, gy, caption=caption, wander=wander, progress=progress if s.focus_label else None)
@@ -228,8 +247,8 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     if s.state is State.AWAY:
         return Look("calm", wander=True)
     if getattr(s, "looking", False):
-        return Look("pleased", you, 0.1)  # you're looking right at Buddy: it smiles at you
-    return Look("calm", you, 0.1)
+        return Look("pleased", you, gy)  # you're looking right at Buddy: it smiles at you
+    return Look("calm", you, gy)
 
 
 def _game_look(g, you: float) -> Look:
@@ -306,22 +325,68 @@ class EyeAnimator:
         self.glance = (0.0, 0.0)
         self.glance_until = 0.0
         self.cheer = 0.5  # drifts back to 0.5; up when you come back or wave
+        self.activity_boost = 0.0  # 0..1; decays ~90s during stillness, boosts late-night wakefulness
+        self._area_baseline: float | None = None
+        self._near_engaged = 0.0
+        self._last_look_xy: tuple[float, float] | None = None
+        self._last_looking = False
         self.last_state = None
         self.last_action = ""
         self.greet_until = 0.0
 
     def feel(self, snapshot, look: Look, now: float, dt: float) -> None:
-        """Mood drift: cheer rises when you come back or wave, falls on face problems."""
+        """Mood drift: cheer rises when you come back or wave, falls on face problems.
+        Also tracks activity-aware wakefulness and seated proximity lean-in."""
         self.cheer += (0.5 - self.cheer) * min(1.0, dt / 120.0)
+        if dt > 0.0:
+            self.activity_boost *= math.exp(-dt / 90.0)
         state = snapshot.state
         if self.mind is None and self.last_state is State.AWAY and state is State.SEATED:
             self.cheer = min(1.0, self.cheer + 0.35)
             self.greet_until = now + 1.6  # a happy hop to welcome you back
+        if self.last_state is State.AWAY and state in (State.SEATED, State.STOOD_UP):
+            self.activity_boost = 1.0
         self.last_state = state
         action = snapshot.action if snapshot.action and now < snapshot.action_until else ""
-        if action != self.last_action and action == "HELLO":
-            self.cheer = 1.0
+        if action != self.last_action and action:
+            self.activity_boost = min(1.0, self.activity_boost + 0.6)
+            if action == "HELLO":
+                self.cheer = 1.0
         self.last_action = action
+        looking = bool(getattr(snapshot, "looking", False))
+        if looking:
+            self.activity_boost = max(self.activity_boost, 0.85 if not self._last_looking else 0.75)
+        self._last_looking = looking
+        raw_lx = getattr(snapshot, "look_x", None)
+        raw_ly = getattr(snapshot, "look_y", None)
+        if _is_finite(raw_lx):
+            lx = float(raw_lx)
+            ly = float(raw_ly) if _is_finite(raw_ly) else 0.45
+            if self._last_look_xy is not None:
+                shift = math.hypot(lx - self._last_look_xy[0], ly - self._last_look_xy[1])
+                if shift >= 0.12:
+                    self.activity_boost = min(1.0, self.activity_boost + 0.45)
+            self._last_look_xy = (lx, ly)
+        else:
+            self._last_look_xy = None
+        raw_area = getattr(snapshot, "person_area", None)
+        area = float(raw_area) if _is_finite(raw_area) and float(raw_area) > 0.0 else None
+        close = False
+        if state is State.SEATED and area is not None:
+            if self._area_baseline is None:
+                self._area_baseline = area
+            threshold = max(0.28, self._area_baseline * 1.35)
+            close = area >= threshold
+            if dt > 0.0:
+                tau = 180.0 if close else 30.0
+                self._area_baseline += (area - self._area_baseline) * min(1.0, dt / tau)
+        target_near = 1.0 if close else 0.0
+        if dt == 0.0:
+            self._near_engaged = target_near
+        else:
+            self._near_engaged += (target_near - self._near_engaged) * min(1.0, dt / 0.25)
+        if close:
+            self.activity_boost = min(1.0, max(self.activity_boost, 0.5))
         if look.mood in ("annoyed", "sad"):
             self.cheer = max(0.1, self.cheer - 0.3 * dt)
 
@@ -346,8 +411,23 @@ class EyeAnimator:
         if mood == "calm":
             t = self.clock()
             energy = energy_at(t.tm_hour + t.tm_min / 60)
+            energy = min(1.0, energy + (1.0 - energy) * 0.75 * self.activity_boost)
             shape = replace(shape, bottom=max(0.0, (self.cheer - 0.5) * 0.6), top=(1 - energy) * 0.55,
                             smile=0.2 + 0.6 * self.cheer)
+        if self._near_engaged > 0.01 and mood not in ("sleep", "sleepy", "sad", "annoyed"):
+            boost = 2.2 * self._near_engaged
+            new_w = min(29.0, shape.w + boost)
+            new_h = min(34.0, shape.h + boost)
+            if mood == "calm":
+                shape = replace(
+                    shape,
+                    w=new_w,
+                    h=new_h,
+                    bottom=min(0.45, shape.bottom + 0.12 * self._near_engaged),
+                    smile=min(1.0, shape.smile + 0.15 * self._near_engaged),
+                )
+            else:
+                shape = replace(shape, w=new_w, h=new_h)
         return mood, shape, bounce
 
     def render(self, snapshot, now: float):

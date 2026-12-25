@@ -36,7 +36,7 @@ LONG_SECONDS = 2 * 60 * 60
 # New things on the desk: at most one glance this often.
 THING_GAP_SECONDS = 5.0
 # You have to look at Buddy this long before it slow-blinks back.
-GAZE_SECONDS = 2.5
+GAZE_SECONDS = 1.4
 SLOW_BLINK_SECONDS = 1.3
 QUIRKS = ("grin", "tilt", "look_down", "squint")
 UNSURE = ("FACE NOT FOUND", "FACE OFF BODY", "FACE NO MATCH")
@@ -135,6 +135,13 @@ class Mind:
         self.last_quirk = ""
         self.last_pick: dict[str, int] = {}
         self._last_now: float | None = None
+        self._saw_countdown_at: float | None = None
+        self._last_posture_fixed: float = 0.0
+        self._last_state = None
+        self._next_second_person_glance: float = 0.0
+        self._was_looking: bool = False
+        self._next_eye_contact_pulse: float = 0.0
+        self._next_gaze_follow: float = 0.0
 
     def _play(self, now: float, steps: list[tuple[float, Nudge]], replace: bool = False) -> None:
         if self.plan and not replace:
@@ -171,13 +178,24 @@ class Mind:
                 self.quiet_since = now
             if self.looking_since is not None and now < self.looking_since:
                 self.looking_since = now
+            if self._saw_countdown_at is not None and now < self._saw_countdown_at:
+                self._saw_countdown_at = None
+            if self._last_posture_fixed > now:
+                self._last_posture_fixed = 0.0
             self.plan.clear()
             self.seen.clear()
             self.next_thing = min(self.next_thing, now)
             self.next_slow_blink = min(self.next_slow_blink, now)
+            self._next_second_person_glance = min(self._next_second_person_glance, now)
+            self._next_eye_contact_pulse = min(self._next_eye_contact_pulse, now)
+            self._next_gaze_follow = min(self._next_gaze_follow, now)
+            self._was_looking = False
             self.next_daydream = None
             self.next_quirk = None
         self._last_now = now
+
+        if getattr(snapshot, "lock_seconds", None) is not None:
+            self._saw_countdown_at = now
 
         state = getattr(snapshot, "state", None)
         self._arrivals(snapshot, now)
@@ -192,7 +210,23 @@ class Mind:
         if not free:
             self._busy(now)
             self.looking_since = None
+            self._was_looking = False
             return NOTHING
+        raw_fixed = getattr(snapshot, "posture_fixed_at", 0.0)
+        if _is_finite(raw_fixed):
+            fixed_at = float(raw_fixed)
+            if fixed_at > 0.0 and fixed_at > self._last_posture_fixed:
+                self._last_posture_fixed = fixed_at
+                if state is State.SEATED:
+                    self._play(now, [(1.1, Nudge(mood="happy", extra="sparkle", bounce=True))], replace=True)
+        looking = bool(getattr(snapshot, "looking", False))
+        rising_looking = looking and not self._was_looking
+        self._was_looking = looking
+        if looking:
+            if self.looking_since is None:
+                self.looking_since = now
+        else:
+            self.looking_since = None
         current = self._current(now)
         if current is not None:
             return current
@@ -205,13 +239,19 @@ class Mind:
         face = face_result if face_result and _is_finite(face_until) and now < float(face_until) else getattr(snapshot, "face", "")
         if face in UNSURE:
             return Nudge(mood="curious", tilt=4.0, extra="question")
-        for idea in (self._slow_blink, self._daydream, self._quirk):
+        if self._second_person_glance(snapshot, now):
+            return self._current(now) or NOTHING
+        if self._eye_contact_pulse(snapshot, now, rising_looking):
+            return self._current(now) or NOTHING
+        for idea in (self._slow_blink, self._gaze_follow, self._daydream, self._quirk):
             if idea(snapshot, now):
                 return self._current(now) or NOTHING
         return NOTHING
 
     def _arrivals(self, s, now: float) -> None:
         state = getattr(s, "state", None)
+        prev_state = self._last_state
+        self._last_state = state
         if state is State.AWAY:
             if self.away_since is None:
                 self.away_since = now
@@ -219,8 +259,31 @@ class Mind:
             gone = max(0.0, now - self.away_since)
             self.away_since = None
             self._busy(now)
+            phew = (
+                self._saw_countdown_at is not None
+                and 0.0 <= now - self._saw_countdown_at <= 2.0
+                and gone < BREAK_SECONDS
+            )
+            self._saw_countdown_at = None
             if getattr(self.s, "greet_by_absence", False):
-                self._greet(s, gone, now)
+                if phew:
+                    self._play(
+                        now,
+                        [
+                            (0.35, Nudge(mood="surprised")),
+                            (1.0, Nudge(mood="happy", bounce=True, extra="sparkle")),
+                        ],
+                        replace=True,
+                    )
+                else:
+                    self._greet(s, gone, now)
+        elif prev_state is State.SEATED and state is State.STOOD_UP:
+            from .eyes import toward
+
+            self._play(
+                now,
+                [(1.0, Nudge(mood="pleased", glance=(toward(getattr(s, "look_x", None), self.mirror), -0.85)))],
+            )
 
     def _greet(self, s, gone: float, now: float) -> None:
         t = self.clock()
@@ -315,6 +378,50 @@ class Mind:
             after = Nudge(mood="pleased")
         self._play(now, [(0.9, Nudge(glance=spot)), (0.7, after)])
         self.next_thing = now + THING_GAP_SECONDS
+
+    def _second_person_glance(self, s, now: float) -> bool:
+        if getattr(s, "state", None) not in HERE or getattr(s, "second_person", False):
+            return False
+        sp_x = getattr(s, "second_person_x", None)
+        if not _is_finite(sp_x) or not (0.0 <= float(sp_x) <= 1.0):
+            return False
+        if now < self._next_second_person_glance:
+            return False
+        from .eyes import toward
+
+        self._next_second_person_glance = now + 4.0
+        self._play(
+            now,
+            [(1.1, Nudge(mood="curious", glance=(toward(float(sp_x), self.mirror), -0.2), tilt=3.0))],
+        )
+        return True
+
+    def _eye_contact_pulse(self, s, now: float, rising: bool) -> bool:
+        if not rising or now < self._next_eye_contact_pulse:
+            return False
+        self._next_eye_contact_pulse = now + 15.0
+        self._play(now, [(0.55, Nudge(mood="pleased", extra="sparkle"))])
+        return True
+
+    def _gaze_follow(self, s, now: float) -> bool:
+        if getattr(s, "state", None) is not State.SEATED or getattr(s, "looking", False):
+            return False
+        raw_gaze = getattr(s, "user_gaze", None)
+        if not isinstance(raw_gaze, tuple) or len(raw_gaze) != 2:
+            return False
+        gx, gy = raw_gaze
+        if not _is_finite(gx) or not _is_finite(gy):
+            return False
+        gx, gy = float(gx), float(gy)
+        if abs(gx) < 0.16 or now < self._next_gaze_follow:
+            return False
+        from .eyes import toward
+
+        self._next_gaze_follow = now + self.rng.uniform(20.0, 35.0)
+        spot_x = toward(max(0.0, min(1.0, 0.5 + gx)), self.mirror)
+        spot_y = max(-0.6, min(0.6, gy * 1.5))
+        self._play(now, [(1.1, Nudge(glance=(spot_x, spot_y)))])
+        return True
 
     def _slow_blink(self, s, now: float) -> bool:
         if not self.s.slow_blink or not getattr(s, "looking", False):

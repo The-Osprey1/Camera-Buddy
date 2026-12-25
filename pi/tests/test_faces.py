@@ -160,6 +160,57 @@ def test_a_missing_shoulder_in_the_middle_of_the_picture_still_refuses():
     assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == "no_shoulders"
 
 
+def test_bottom_edge_cropped_shoulders_allowed_when_enrolled_and_guarded():
+    # Low-angle desk camera: face sits low enough that predicted shoulders pass 1 - EDGE_MARGIN.
+    def low_body(shoulders=(), head_count=5, nose_y=0.75):
+        b = person(shoulder_y=nose_y + 0.2)
+        b.keypoints[5] = (0.0, 0.0, 0.0)
+        b.keypoints[6] = (0.0, 0.0, 0.0)
+        for idx, val in shoulders:
+            b.keypoints[idx] = val
+        for idx in range(head_count, 5):
+            b.keypoints[idx] = (0.0, 0.0, 0.0)
+        return b
+
+    box = face_box(nose_y=0.75, width=0.14)  # pred_shoulder_y ~= 1.01 >= 0.96
+
+    # 1. Both shoulders cropped below bottom edge: accepted with enrolled width and >= 3 head pts.
+    body_zero = low_body(head_count=3)
+    assert faces.body_fit(box, body_zero, 0.3, 0.14) == ("", None, pytest.approx(1.0))
+
+    # 2. One shoulder visible and mirrored hidden shoulder sits in the middle of the frame.
+    body_one_mid = low_body(shoulders=[(6, (0.65, 0.95, 0.9))], head_count=3)
+    assert faces.body_fit(box, body_one_mid, 0.3, 0.14) == ("", None, pytest.approx(1.0))
+
+    # 3. Never relaxed during enrollment (usual_width=None).
+    assert faces.body_fit(box, body_zero, 0.3, None)[0] == "no_shoulders"
+    assert faces.body_fit(box, body_one_mid, 0.3, None)[0] == "no_shoulders"
+
+    # 4. Photo too big or too small is still rejected against enrolled width.
+    big_box = face_box(nose_y=0.75, width=0.25)
+    assert faces.body_fit(big_box, body_zero, 0.3, 0.14)[0] == "bigger_than_usual"
+    small_body = low_body(head_count=3, nose_y=0.84)
+    small_box = face_box(nose_y=0.84, width=0.07)  # pred_shoulder_y ~= 0.97 >= 0.96, ratio 0.5
+    assert faces.body_fit(small_box, small_body, 0.3, 0.14)[0] == "smaller_than_usual"
+
+    # 5. Rejected when head is in top/middle of frame (shoulders should be visible).
+    mid_body = person(shoulder_y=0.6)
+    mid_body.keypoints[5] = (0.0, 0.0, 0.0)
+    mid_body.keypoints[6] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(nose_y=0.4, width=0.12), mid_body, 0.3, 0.12)[0] == "no_shoulders"
+
+    top_body = person(shoulder_y=0.35)
+    top_body.keypoints[5] = (0.0, 0.0, 0.0)
+    top_body.keypoints[6] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(nose_y=0.15, width=0.12), top_body, 0.3, 0.12)[0] == "no_shoulders"
+
+    # 6. Rejected with fewer than 3 visible head landmarks.
+    two_pts_zero = low_body(head_count=2)
+    two_pts_one = low_body(shoulders=[(6, (0.65, 0.95, 0.9))], head_count=2)
+    assert faces.body_fit(box, two_pts_zero, 0.3, 0.14)[0] == "no_shoulders"
+    assert faces.body_fit(box, two_pts_one, 0.3, 0.14)[0] == "no_shoulders"
+
+
 def test_look_finds_you():
     engine = FakeEngine()
     check, vector = faces.look(engine, IMAGE, person(), 0.3, faceprint())

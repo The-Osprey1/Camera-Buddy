@@ -228,6 +228,7 @@ class ExpressionDetector:
     def __init__(self, settings):
         self.s = settings
         self.looking = False
+        self.last_gaze: tuple[float, float] | None = None
         self._toward_since: float | None = None
         self._away_since: float | None = None
         self._smile_since: float | None = None
@@ -241,6 +242,13 @@ class ExpressionDetector:
                 and r.gaze_away < 0.6)
 
     def update(self, r: FaceReading | None, now: float) -> list[str]:
+        if r is not None and _finite_number(r.turn) and _finite_number(r.nod):
+            self.last_gaze = (
+                max(-0.5, min(0.5, float(r.turn) - 0.5)),
+                max(-0.5, min(0.5, float(r.nod) - 0.5)),
+            )
+        else:
+            self.last_gaze = None
         out: list[str] = []
         toward = r is not None and self.toward(r)
         if toward:

@@ -6,6 +6,8 @@ import math
 import random
 import time
 
+import pytest
+
 from desk_presence import config, display, eyes, mind
 from desk_presence.presence import State
 
@@ -118,15 +120,26 @@ def test_glance_at_things_ignores_invalid_entries_and_respects_forget():
 
 
 def test_slow_blink_daydream_and_non_repeating_quirks():
+    assert mind.GAZE_SECONDS == pytest.approx(1.4)
     m = mind.Mind(
         config.MindSettings(slow_blink=True, daydream_after_minutes=0.0, quirk_seconds=0.0),
         rng=random.Random(7),
     )
     calm = eyes.Look("calm")
     gaze = _calm_snap(State.SEATED, 0.0, looking=True)
-    assert m.step(gaze, calm, 0.0) == mind.NOTHING
+    pulse = m.step(gaze, calm, 0.0)
+    assert pulse.mood == "pleased" and pulse.extra == "sparkle"
+    # After 0.55s sparkle pulse ends, still before GAZE_SECONDS -> NOTHING
+    assert m.step(_calm_snap(State.SEATED, 0.8, looking=True), calm, 0.8) == mind.NOTHING
     blink = m.step(_calm_snap(State.SEATED, 3.0, looking=True), calm, 3.0)
     assert blink.blink_from == 3.0
+
+    # Eye-contact sparkle pulse has ~15s cooldown on repeated rising edge
+    assert m.step(_calm_snap(State.SEATED, 5.0, looking=False), calm, 5.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 6.0, looking=True), calm, 6.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 7.0, looking=False), calm, 7.0) == mind.NOTHING
+    pulse2 = m.step(_calm_snap(State.SEATED, 16.0, looking=True), calm, 16.0)
+    assert pulse2.mood == "pleased" and pulse2.extra == "sparkle"
 
     # Quirks never repeat consecutively
     mq = mind.Mind(config.MindSettings(quirk_seconds=5.0, daydream_after_minutes=0.0), rng=random.Random(5))
@@ -180,3 +193,110 @@ def test_mind_cup_glance_and_invalid_objects_and_clock_rollback():
     assert m.next_thing <= 5.0
     # And a cup arriving right at t=5.0 immediately gets noticed instead of blocked until t=15.0
     assert m.step(cup, calm, 5.0).glance is not None
+
+
+def test_cancelled_lock_countdown_phew_reaction():
+    s = config.MindSettings()
+    m = mind.Mind(s, rng=random.Random(1), clock=_fake_time(14, 0))
+    calm = eyes.Look("calm")
+    warn = eyes.Look("worried", caption="TEST LOCK IN 1.2S")
+
+    # User away, countdown active at t=10..12
+    m.step(_calm_snap(State.AWAY, 10.0), calm, 10.0)
+    m.step(_calm_snap(State.AWAY, 12.0, lock_seconds=1.2), warn, 12.0)
+    # User jumps back within 2.0s -> surprised then happy bounce + sparkle
+    first = m.step(_calm_snap(State.SEATED, 13.0), calm, 13.0)
+    assert first.mood == "surprised" and not first.caption
+    second = m.step(_calm_snap(State.SEATED, 13.4), calm, 13.4)
+    assert second.mood == "happy" and second.bounce is True and second.extra == "sparkle"
+
+    # Expired countdown (>2.0s ago) falls back to normal short greeting
+    m2 = mind.Mind(s, rng=random.Random(1), clock=_fake_time(14, 0))
+    m2.step(_calm_snap(State.AWAY, 10.0), calm, 10.0)
+    m2.step(_calm_snap(State.AWAY, 12.0, lock_seconds=1.2), warn, 12.0)
+    back = m2.step(_calm_snap(State.SEATED, 15.0), calm, 15.0)
+    assert back.mood == "pleased" and back.extra == ""
+
+
+def test_posture_fix_reward_and_clock_rollback():
+    m = mind.Mind(config.MindSettings(quirk_seconds=0.0, daydream_after_minutes=0.0), rng=random.Random(1))
+    calm = eyes.Look("calm")
+    assert m.step(_calm_snap(State.SEATED, 10.0, posture_fixed_at=0.0), calm, 10.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 11.0, posture_fixed_at=float("nan")), calm, 11.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 12.0, posture_fixed_at=-5.0), calm, 12.0) == mind.NOTHING
+
+    # New positive finite timestamp while seated -> happy bounce sparkle, no caption
+    n = m.step(_calm_snap(State.SEATED, 20.0, posture_fixed_at=20.0), calm, 20.0)
+    assert n.mood == "happy" and n.extra == "sparkle" and n.bounce is True and n.caption == ""
+    # Same timestamp does not replay after plan ends
+    assert m.step(_calm_snap(State.SEATED, 22.0, posture_fixed_at=20.0), calm, 22.0) == mind.NOTHING
+
+    # Backward clock jump resets _last_posture_fixed so fresh timestamp at t=5 works
+    m.step(_calm_snap(State.SEATED, 4.0, posture_fixed_at=0.0), calm, 4.0)
+    assert m._last_posture_fixed == 0.0
+    n2 = m.step(_calm_snap(State.SEATED, 5.0, posture_fixed_at=5.0), calm, 5.0)
+    assert n2.mood == "happy" and n2.extra == "sparkle"
+
+
+def test_second_person_subtle_heads_up_and_stand_up_stretch():
+    m = mind.Mind(config.MindSettings(quirk_seconds=0.0, daydream_after_minutes=0.0), rng=random.Random(1))
+    calm = eyes.Look("calm")
+
+    # Non-finite or out-of-range second_person_x ignored
+    assert m.step(_calm_snap(State.SEATED, 1.0, second_person_x=float("nan")), calm, 1.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 2.0, second_person_x=1.5), calm, 2.0) == mind.NOTHING
+
+    # Finite second_person_x before red-alert bar -> curious glance + tilt
+    n = m.step(_calm_snap(State.SEATED, 10.0, second_person_x=0.2, second_person=False), calm, 10.0)
+    assert n.mood == "curious" and n.tilt == 3.0 and n.glance is not None
+    assert n.glance[0] == pytest.approx(eyes.toward(0.2, False))
+    assert n.glance[1] == pytest.approx(-0.2)
+
+    # Rate-limited: no immediate re-trigger after 1.1s plan finishes
+    assert m.step(_calm_snap(State.SEATED, 12.0, second_person_x=0.8, second_person=False), calm, 12.0) == mind.NOTHING
+    # After cooldown (4.0s) triggers again
+    n_again = m.step(_calm_snap(State.SEATED, 15.0, second_person_x=0.8, second_person=False), calm, 15.0)
+    assert n_again.mood == "curious" and n_again.glance[0] == pytest.approx(eyes.toward(0.8, False))
+
+    # Standing up from seated -> pleased upward stretch glance
+    m_stand = mind.Mind(config.MindSettings(quirk_seconds=0.0, daydream_after_minutes=0.0), rng=random.Random(1))
+    m_stand.step(_calm_snap(State.SEATED, 10.0, look_x=0.3), calm, 10.0)
+    stretch = m_stand.step(_calm_snap(State.STOOD_UP, 11.0, look_x=0.3), calm, 11.0)
+    assert stretch.mood == "pleased" and stretch.glance is not None
+    assert stretch.glance[0] == pytest.approx(eyes.toward(0.3, False))
+    assert stretch.glance[1] == pytest.approx(-0.85)
+
+
+def test_gaze_following_mirror_and_guards():
+    m = mind.Mind(
+        config.MindSettings(quirk_seconds=0.0, daydream_after_minutes=0.0),
+        rng=random.Random(3),
+        mirror=False,
+    )
+    m_mir = mind.Mind(
+        config.MindSettings(quirk_seconds=0.0, daydream_after_minutes=0.0),
+        rng=random.Random(3),
+        mirror=True,
+    )
+    calm = eyes.Look("calm")
+
+    # Small gaze, non-finite, wrong shape, or standing up ignored for gaze-following
+    assert m.step(_calm_snap(State.SEATED, 1.0, user_gaze=(0.05, 0.0)), calm, 1.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 2.0, user_gaze=(float("nan"), 0.0)), calm, 2.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 3.0, user_gaze=(0.3,)), calm, 3.0) == mind.NOTHING
+    m_stand = mind.Mind(config.MindSettings(quirk_seconds=0.0, daydream_after_minutes=0.0), rng=random.Random(3))
+    assert m_stand.step(_calm_snap(State.STOOD_UP, 4.0, user_gaze=(0.3, 0.0)), calm, 4.0) == mind.NOTHING
+
+    g = m.step(_calm_snap(State.SEATED, 10.0, user_gaze=(0.25, -0.1)), calm, 10.0)
+    gm = m_mir.step(_calm_snap(State.SEATED, 10.0, user_gaze=(0.25, -0.1)), calm, 10.0)
+    assert g.glance is not None and gm.glance is not None
+    assert g.glance[0] == pytest.approx(-gm.glance[0])
+
+    # Cooldown prevents immediate repeat after 1.1s glance ends
+    assert m.step(_calm_snap(State.SEATED, 12.0, user_gaze=(-0.3, 0.0)), calm, 12.0) == mind.NOTHING
+    assert m._next_gaze_follow >= 30.0
+
+    # Backward clock jump resets gaze-follow cooldown
+    m.step(_calm_snap(State.SEATED, 5.0), calm, 5.0)
+    assert m._next_gaze_follow <= 5.0
+    assert m.step(_calm_snap(State.SEATED, 5.0, user_gaze=(-0.3, 0.0)), calm, 5.0).glance is not None

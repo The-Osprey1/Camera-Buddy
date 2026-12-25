@@ -677,3 +677,117 @@ def test_render_card_layout_bounds_and_edge_cases():
         # Inverted title pill leaves corner pixel unlit and body lit.
         assert not image.getpixel((4, 1))
         assert image.getpixel((5, 1))
+
+
+def test_snapshot_new_presence_gaze_fields_have_safe_defaults():
+    s = Snapshot()
+    assert s.look_y is None
+    assert s.person_area is None
+    assert s.second_person_x is None
+    assert s.user_gaze is None
+    assert s.posture_fixed_at == 0.0
+    assert s.macro_holding == ""
+    assert s.macro_progress == 0.0
+
+
+def test_observed_extracts_look_y_person_area_and_second_person_x():
+    from desk_presence.pose import Person
+
+    tracker = PresenceTracker(config.PresenceSettings(), config.SecondPersonSettings())
+    # No bodies: all new measurements stay None.
+    empty = frame(1.0, [])
+    snap = observed(empty, tracker.update(empty), tracker)
+    assert snap.look_x is None and snap.look_y is None
+    assert snap.person_area is None and snap.second_person_x is None
+
+    # One body with visible nose.
+    primary = person(x=0.4, shoulder_y=0.6)
+    f1 = frame(2.0, [primary])
+    snap1 = observed(f1, tracker.update(f1), tracker)
+    assert snap1.look_x == pytest.approx(primary.keypoints[0][0])
+    assert snap1.look_y == pytest.approx(primary.keypoints[0][1])
+    assert snap1.person_area == pytest.approx(primary.area(tracker.p.min_keypoint_score))
+    assert snap1.second_person_x is None
+
+    # Two distinct bodies: second_person_x is populated before second_person alarm triggers.
+    other = person(x=0.82, shoulder_y=0.6)
+    f2 = frame(3.0, [primary, other])
+    obs2 = tracker.update(f2)
+    snap2 = observed(f2, obs2, tracker)
+    assert snap2.people == 2
+    assert snap2.second_person_x == pytest.approx(other.keypoints[0][0])
+
+    # Nose hidden on both bodies -> falls back to middle().
+    def hide_nose(p):
+        pts = list(p.keypoints)
+        pts[0] = (0.1, 0.1, 0.0)
+        return Person(pts)
+
+    p_no_nose = hide_nose(person(x=0.35, shoulder_y=0.6))
+    o_no_nose = hide_nose(person(x=0.75, shoulder_y=0.55))
+    score = tracker.p.min_keypoint_score
+    f3 = frame(4.0, [p_no_nose, o_no_nose])
+    snap3 = observed(f3, tracker.update(f3), tracker)
+    assert snap3.look_x == pytest.approx(p_no_nose.middle(score)[0])
+    assert snap3.look_y == pytest.approx(p_no_nose.middle(score)[1])
+    assert snap3.second_person_x == pytest.approx(o_no_nose.middle(score)[0])
+
+    # Clamping out-of-range coordinates to [0.0, 1.0].
+    p_oob = Person([(1.4, -0.3, 0.9)] + list(person(x=0.5).keypoints[1:]))
+    o_oob = Person([(-0.2, 0.5, 0.9)] + list(person(x=0.9).keypoints[1:]))
+    f4 = frame(5.0, [p_oob, o_oob])
+    snap4 = observed(f4, tracker.update(f4), tracker)
+    assert snap4.look_y == 0.0
+    assert snap4.second_person_x == 0.0
+
+    # Non-finite values and negative area are sanitized to None.
+    class BadBody:
+        keypoints = [(0.5, float("nan"), 0.9)] + [(0.5, 0.5, 0.9)] * 16
+
+        def visible(self, idx, min_score):
+            return idx == 0
+
+        def upper_body_points(self, min_score):
+            return 7
+
+        def area(self, min_score):
+            return float("inf")
+
+        def middle(self, min_score):
+            return None
+
+    class FakeTracker:
+        class p:
+            min_keypoint_score = 0.3
+
+        def bodies(self, frm):
+            return frm.people
+
+    class FakeObs:
+        state = State.SEATED
+        second_person = False
+
+    bad_other = BadBody()
+    bad_other.keypoints = [(float("inf"), 0.5, 0.9)] + [(0.5, 0.5, 0.9)] * 16
+    snap_bad = observed(frame(6.0, [BadBody(), bad_other]), FakeObs(), FakeTracker())
+    assert snap_bad.look_y is None
+    assert snap_bad.person_area is None
+    assert snap_bad.second_person_x is None
+
+    class NegativeAreaBody(BadBody):
+        def area(self, min_score):
+            return -0.05
+
+    snap_neg = observed(frame(7.0, [NegativeAreaBody()]), FakeObs(), FakeTracker())
+    assert snap_neg.person_area is None
+
+    # Optional status kwargs pass through observed().
+    snap_extra = observed(
+        f1, tracker.update(f1), tracker,
+        user_gaze=(0.25, -0.1), posture_fixed_at=12.5,
+        macro_holding="HOLD 2F: VOL+", macro_progress=0.6,
+    )
+    assert snap_extra.user_gaze == (0.25, -0.1)
+    assert snap_extra.posture_fixed_at == 12.5
+    assert snap_extra.macro_holding == "HOLD 2F: VOL+"
+    assert snap_extra.macro_progress == 0.6

@@ -388,3 +388,72 @@ def test_report_reads_the_days(tmp_path):
     assert "12:00  ####" in text
     empty = config.HabitSettings(folder=str(tmp_path / "none"))
     assert "No habit history yet" in report(empty)
+
+
+def test_posture_fixed_emits_after_grace_once_per_nudge(tmp_path):
+    t, clock = tracker_for(tmp_path, posture_nudge_seconds=20, posture_nudge_again_minutes=5)
+    run(t, clock, SEATED, 70, person=person())
+    assert t.posture == "upright"
+    assert not t._posture_nudged
+    # Sitting upright without a prior nudge never emits posture_fixed.
+    assert "posture_fixed" not in run(t, clock, SEATED, 10, person=person())
+
+    # Slouch until nudged.
+    noticed = run(t, clock, SEATED, 25, person=slouched(drop=0.08))
+    assert "posture_nudge" in noticed
+    assert t._posture_nudged
+
+    # Brief upright (< POSTURE_GRACE=3s) does not emit posture_fixed and resets on slouch.
+    assert run(t, clock, SEATED, 2, person=person()) == []
+    assert t._posture_nudged
+    assert run(t, clock, SEATED, 2, person=slouched(drop=0.08)) == []
+    assert t._posture_nudged
+
+    # Hold upright for full POSTURE_GRACE: emits posture_fixed once.
+    fixed = run(t, clock, SEATED, 4, person=person())
+    assert fixed == ["posture_fixed"]
+    assert not t._posture_nudged
+    assert run(t, clock, SEATED, 10, person=person()) == []
+
+    # Daily JSON format stays unchanged (no _posture_nudged persisted).
+    t.save()
+    saved = json.loads((tmp_path / "habits" / "2026-12-21.json").read_text())
+    assert "_posture_nudged" not in saved
+    assert "posture_fixed" not in saved
+    assert saved["posture_nudges"] == 1
+
+
+def test_posture_nudged_resets_when_away_standing_or_posture_disabled(tmp_path):
+    for reset_kind in ("away", "standing", "dark", "disabled"):
+        sub = tmp_path / reset_kind
+        t, clock = tracker_for(sub, posture_nudge_seconds=20, posture_nudge_again_minutes=5)
+        run(t, clock, SEATED, 70, person=person())
+        noticed = run(t, clock, SEATED, 25, person=slouched(drop=0.08))
+        assert "posture_nudge" in noticed and t._posture_nudged
+
+        if reset_kind == "away":
+            run(t, clock, AWAY, 2)
+        elif reset_kind == "standing":
+            run(t, clock, STOOD_UP, 2, person=person())
+        elif reset_kind == "dark":
+            run(t, clock, DARK, 2)
+        elif reset_kind == "disabled":
+            t.s.posture = False
+            run(t, clock, SEATED, 2, person=person())
+            t.s.posture = True
+
+        assert not t._posture_nudged
+        assert "posture_fixed" not in run(t, clock, SEATED, 6, person=person())
+
+
+def test_posture_nudged_not_cleared_by_brief_missing_person_while_seated(tmp_path):
+    t, clock = tracker_for(tmp_path, posture_nudge_seconds=20, posture_nudge_again_minutes=5)
+    run(t, clock, SEATED, 70, person=person())
+    assert "posture_nudge" in run(t, clock, SEATED, 25, person=slouched(drop=0.08))
+    assert t._posture_nudged
+    # Two seconds upright, then missing person resets upright_since so grace restarts cleanly.
+    assert run(t, clock, SEATED, 2, person=person()) == []
+    assert run(t, clock, SEATED, 2, person=None) == []
+    assert t._posture_nudged
+    assert run(t, clock, SEATED, 2, person=person()) == []
+    assert run(t, clock, SEATED, 3, person=person()) == ["posture_fixed"]

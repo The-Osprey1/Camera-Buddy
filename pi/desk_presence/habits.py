@@ -211,7 +211,7 @@ class HabitTracker:
 
     update() returns what happened this frame, for the app to show or send:
     "new_day" (first time at the desk today, with yesterday's totals ready),
-    "back_from_break", "break_due" and "posture_nudge".
+    "back_from_break", "break_due", "posture_nudge" and "posture_fixed".
     """
 
     def __init__(
@@ -242,6 +242,7 @@ class HabitTracker:
         self.slouch_since: float | None = None
         self.upright_since: float | None = None
         self.last_nudge = float("-inf")
+        self._posture_nudged = False
         self.greeted_day = ""
         self.judge = PostureJudge(settings, self._load_baseline())
         self.posture: str | None = None
@@ -427,6 +428,9 @@ class HabitTracker:
         if not self.s.posture or state is not State.SEATED or person is None:
             self.posture = None
             self.slouch_since = None
+            self.upright_since = None
+            if not self.s.posture or state is not State.SEATED:
+                self._posture_nudged = False
             return []
         self.posture = self.judge.judge(posture_reading(person, self.min_score), t)
         if self.posture is None:
@@ -437,6 +441,9 @@ class HabitTracker:
                 self.upright_since = t
             if t - self.upright_since >= POSTURE_GRACE:
                 self.slouch_since = None
+                if self._posture_nudged:
+                    self._posture_nudged = False
+                    return ["posture_fixed"]
             return []
         self.upright_since = None
         if self.slouch_since is None:
@@ -446,6 +453,7 @@ class HabitTracker:
                 and t - self.last_nudge >= self.s.posture_nudge_again_minutes * 60):
             self.last_nudge = t
             self.slouch_since = t
+            self._posture_nudged = True
             stats.posture_nudges += 1
             return ["posture_nudge"]
         return []

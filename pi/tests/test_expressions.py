@@ -216,6 +216,36 @@ def test_nothing_fires_during_the_cooldown():
     assert times["smile"] - times["wink"] >= 2.5
 
 
+def test_last_gaze_tracks_clamps_and_clears():
+    d = ExpressionDetector(config.ExpressionSettings())
+    assert d.last_gaze is None
+
+    d.update(face(turn=0.5, nod=0.5), 0.0)
+    assert d.last_gaze == pytest.approx((0.0, 0.0))
+
+    d.update(face(turn=0.25, nod=0.7), 0.1)
+    assert d.last_gaze == pytest.approx((-0.25, 0.2))
+
+    # Extreme values clamp to [-0.5, 0.5].
+    d.update(face(turn=1.8, nod=-0.4), 0.2)
+    assert d.last_gaze == pytest.approx((0.5, -0.5))
+
+    # Cleared on None (missing or stale reading).
+    d.update(None, 0.3)
+    assert d.last_gaze is None
+
+    # Restore valid gaze, then clear on non-finite turn/nod.
+    for bad in (
+        face(turn=float("nan"), nod=0.5),
+        face(turn=0.5, nod=float("inf")),
+        face(turn=float("-inf"), nod=0.5),
+    ):
+        d.update(face(turn=0.6, nod=0.4), 0.4)
+        assert d.last_gaze == pytest.approx((0.1, -0.1))
+        d.update(bad, 0.5)
+        assert d.last_gaze is None
+
+
 # What Buddy does.
 
 class FakeExpressions:

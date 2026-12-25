@@ -8,13 +8,16 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from desk_presence import config, events, helper_link, linux_runtime, protocol
 from desk_presence.app import DeskPresence
 from desk_presence.cards import CardDetection
 from desk_presence.habits import HabitTracker
+from desk_presence.hands import Hand, HandReading
 from desk_presence.keyboard import PracticeKeyboard
 from desk_presence.objects import DetectedObject
-from desk_presence.pose import Frame
+from desk_presence.pose import Frame, Person
 from desk_presence.presence import State
 from desk_presence.ui_state import UiState
 from desk_presence.unlock import SecurePin
@@ -214,3 +217,161 @@ def test_new_pi_modules_python311_and_offline_audit():
                     assert alias.name.split(".")[0] not in forbidden_network, f"{name} imports {alias.name}"
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module.split(".")[0] not in forbidden_network, f"{name} imports {node.module}"
+
+
+class _CapturingDisplay:
+    def __init__(self):
+        self.published = []
+
+    def publish(self, snapshot) -> None:
+        self.published.append(snapshot)
+
+
+def test_air_macro_progress_and_shoulder_y_wire_into_app(tmp_path):
+    class _FixedHands:
+        starts = 1
+        running = True
+        why_not = ""
+
+        def __init__(self, reading):
+            self._reading = reading
+
+        def show(self, image, person=None):
+            pass
+
+        def reading(self):
+            return self._reading
+
+        def stop(self):
+            pass
+
+    hand = Hand(x=0.35, y=0.25, wrist_x=0.35, wrist_y=0.32, size=0.08, sign=None, score=0.0, fingers=3)
+    reading = HandReading(hands=(hand,), fingers=(3,))
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        clock=lambda: 10.0, display=display, hands=_FixedHands(reading),
+    )
+    seen_shoulder_y: list[float | None] = []
+    real_update = app.air_macros.update
+
+    def spying_update(*args, **kwargs):
+        seen_shoulder_y.append(kwargs.get("person_shoulder_y"))
+        return real_update(*args, **kwargs)
+
+    app.air_macros.update = spying_update  # type: ignore[method-assign]
+    p = person()
+    expected_shoulder_y = p.shoulder_y(settings.presence.min_keypoint_score)
+    app.handle(Frame(10.0, [p], 100.0))
+    app.handle(Frame(10.6, [p], 100.0))
+
+    assert seen_shoulder_y == [expected_shoulder_y, expected_shoulder_y]
+    snap = display.published[-1]
+    assert snap.macro_holding == "HOLD 3F: MIC MUTE"
+    assert snap.macro_progress == pytest.approx(0.5)
+
+    # When paused, macro progress bar clears from the published snapshot.
+    app.toggle_pause()
+    app.handle(Frame(10.7, [p], 100.0))
+    assert display.published[-1].macro_holding == ""
+    assert display.published[-1].macro_progress == 0.0
+
+
+def test_posture_fixed_event_logs_and_sets_snapshot_field(tmp_path):
+    class _StubHabits:
+        today = None
+
+        def __init__(self, responses):
+            self._responses = list(responses)
+            self.posture = "upright"
+
+        def update(self, state, now, body, paused):
+            return self._responses.pop(0) if self._responses else []
+
+        def save(self):
+            pass
+
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    habits = _StubHabits([["posture_fixed"]])
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        display=display, habits=habits,
+    )
+    app.handle(Frame(42.5, [person()], 100.0))
+
+    assert display.published[-1].posture_fixed_at == 42.5
+    lines = [json.loads(line) for line in Path(settings.event_log).read_text(encoding="utf-8").splitlines()]
+    assert any(entry["event"] == "posture_fixed" for entry in lines)
+
+
+def test_user_gaze_forwards_when_seated_and_unpaused_only(tmp_path):
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        clock=lambda: 10.0, display=display,
+    )
+    app.expression_detector.last_gaze = (0.25, -0.1)
+
+    app.handle(Frame(10.0, [person()], 100.0))
+    assert display.published[-1].user_gaze == (0.25, -0.1)
+
+    app.toggle_pause()
+    app.handle(Frame(10.5, [person()], 100.0))
+    assert display.published[-1].user_gaze is None
+
+    app.toggle_pause()
+    # Stay away past flicker_seconds so smoothed state transitions to AWAY.
+    app.handle(Frame(12.0, [], 100.0))
+    app.handle(Frame(14.0, [], 100.0))
+    assert display.published[-1].state is State.AWAY
+    assert display.published[-1].user_gaze is None
+
+
+def test_observed_look_y_person_area_and_second_person_x_flow_to_display(tmp_path):
+    def _make_person(cx: float, nose_y: float, shoulder_y: float, width: float) -> Person:
+        pts = [(0.0, 0.0, 0.0)] * 17
+        half = width / 2
+        pts[0] = (cx, nose_y, 0.9)
+        pts[1] = (cx - width * 0.15, nose_y - 0.02, 0.9)
+        pts[2] = (cx + width * 0.15, nose_y - 0.02, 0.9)
+        pts[3] = (cx - width * 0.25, nose_y - 0.01, 0.9)
+        pts[4] = (cx + width * 0.25, nose_y - 0.01, 0.9)
+        pts[5] = (cx - half, shoulder_y, 0.9)
+        pts[6] = (cx + half, shoulder_y, 0.9)
+        return Person(pts)
+
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        display=display,
+    )
+    primary = _make_person(cx=0.30, nose_y=0.38, shoulder_y=0.62, width=0.24)
+    secondary = _make_person(cx=0.78, nose_y=0.34, shoulder_y=0.58, width=0.20)
+    app.handle(Frame(10.0, [primary, secondary], 100.0))
+
+    snap = display.published[-1]
+    assert snap.look_y == 0.38
+    assert snap.person_area == primary.area(settings.presence.min_keypoint_score)
+    assert snap.second_person_x == 0.78
+
+
+def test_minimal_fake_body_macros_and_expressions_stay_safe_in_app(tmp_path):
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    fake_body = type("_FakeBody", (), {"moving": False, "update": lambda *a: None, "moment": lambda *a: None, "radar_present": lambda *a: None})()
+    fake_macros = type("_FakeMacros", (), {"update": lambda *a, **kw: None, "reset": lambda *a: None})()
+    fake_expr_detector = type("_FakeExprDet", (), {})()
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        display=display, body=fake_body,
+    )
+    app.air_macros = fake_macros  # type: ignore[assignment]
+    app.expression_detector = fake_expr_detector  # type: ignore[assignment]
+    app.handle(Frame(10.0, [person()], 100.0))
+    assert display.published[-1].macro_holding == ""
+    assert display.published[-1].macro_progress == 0.0
+    assert display.published[-1].user_gaze is None
