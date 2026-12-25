@@ -16,6 +16,7 @@ import os
 import sys
 
 from desk_presence.hands import SIGNS, Hand, count_fingers, encode_hands, read_frame
+from desk_presence.worker import isolate_protocol_stdout
 
 # The recognizer's own thresholds: how sure it must be that there's a hand, that it's
 # still the same hand in the next picture, and of the sign.
@@ -73,10 +74,7 @@ def main(argv: list[str]) -> int:
         print("usage: python -m desk_presence.hand_worker MODEL", file=sys.stderr)
         return 2
     # Keep the JSON protocol pipe isolated from stray Python/C++ stdout chatter.
-    proto_fd = os.dup(1)
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    out = os.fdopen(proto_fd, "w", encoding="utf-8", buffering=1)
+    out = isolate_protocol_stdout()
     try:
         try:
             import mediapipe as mp

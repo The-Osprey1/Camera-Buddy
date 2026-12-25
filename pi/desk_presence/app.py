@@ -1,4 +1,8 @@
-"""Wires the camera, the decisions and the keyboard together."""
+"""Wires the camera, decisions, OLED, body, and USB keyboard together.
+
+Uses a single-pass FrameContext per frame (body deduplication runs once) and a
+thread-safe UiState holder for transient banners, face hints, and summary cards.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ import time
 from dataclasses import replace
 from typing import Iterable
 
-from . import faces, linux_runtime, protocol
+from . import faces, linux_runtime, mind, protocol
 from .air_macros import AirMacroDetector, AirMacroDispatcher, action_caption
 from .cards import CARDS_BY_TOKEN, CardScanner
 from .config import Settings
@@ -28,9 +32,11 @@ from .lighting import LightingMonitor
 from .media_hid import MediaController, MediaHid
 from .objects import DeskObjectMonitor, Pacer
 from .pause import PauseSwitch
+from .pipeline import FrameContext, build_frame_context
 from .policy import LockPolicy
-from .pose import Frame, merged, same_person
+from .pose import Frame
 from .presence import Observation, PresenceTracker, State, SteadyState
+from .ui_state import UiState
 from .unlock import UnlockPolicy, type_pin
 from .wellness import WellnessMonitor
 
@@ -40,11 +46,9 @@ log = logging.getLogger(__name__)
 LOOK_EVERY = 0.15
 # Ask the PC helper for your PIN at most this often while the Pi doesn't have it.
 ASK_PIN_EVERY = 60.0
-# What the camera sees goes to the PC helper's log when it changes, and again this
-# often so the helper can tell the Pi is still watching.
+# What the camera sees goes to the PC helper's log when it changes, and again this often.
 CAMERA_EVERY = 60.0
-# Keyboard use within this long after the Pi itself typed (Windows+L, your PIN) is
-# the Pi's own, so it doesn't count as you typing.
+# Keyboard use within this long after the Pi itself typed is the Pi's own.
 OWN_KEYS_SECONDS = 2.0
 # How long Buddy's wink back shows.
 WINK_SECONDS = 1.6
@@ -52,6 +56,15 @@ WINK_SECONDS = 1.6
 DAY_EVERY = 300.0
 # Optional systemd watchdog heartbeat interval (no-op unless NOTIFY_SOCKET is set).
 WATCHDOG_EVERY = 15.0
+# Air macro action name -> MediaHid method name.
+_MACRO_TO_MEDIA_METHOD: dict[str, str] = {
+    "media_play_pause": "play_pause",
+    "media_next": "next_track",
+    "media_prev": "prev_track",
+    "volume_up": "volume_up",
+    "volume_down": "volume_down",
+    "volume_mute": "mute",
+}
 
 
 class DeskPresence:
@@ -108,15 +121,12 @@ class DeskPresence:
         self._state_lock = threading.Lock()
         self.display = display
         self._display_lock = threading.Lock()
-        self._ui_state_lock = threading.Lock()  # never acquire while holding _display_lock
         self._display_snapshot: Snapshot | None = None
-        self._display_action = ("", 0.0)
-        self._face_result = ("", 0.0)
-        self._face_hint = ("", 0.0)
-        self.typed_at = float("-inf")  # when the Pi last pressed keys itself (its clock)
+        self.ui = UiState()
+        self.typed_at = float("-inf")
         self.gestures = GestureDetector(settings.gestures, settings.presence.min_keypoint_score)
-        self.hands = hands  # a hands.HandTracker, or None without hand tracking
-        self.webcam = webcam  # a webcam.WebcamController, or None when webcam mode is off
+        self.hands = hands
+        self.webcam = webcam
         blocked_signs = frozenset(
             sign for sign in ("thumbs_up", "palm", "point", "victory")
             if settings.gestures.enabled and getattr(settings.gestures, sign, False)
@@ -133,13 +143,13 @@ class DeskPresence:
             handler=macro_handler,
             fallback_handler=self._default_live_macro,
         )
-        # Rock, paper, scissors, played with hand signs (needs hand tracking).
-        self.game = RockPaperScissors(settings.games, settings.presence.min_keypoint_score,
-                                      settings.gestures.min_sign_score)
+        self.game = RockPaperScissors(
+            settings.games, settings.presence.min_keypoint_score, settings.gestures.min_sign_score
+        )
         self._hand_note = ""
-        self.ble = ble  # a ble_presence.BleProximityTracker, or None when off
+        self.ble = ble
         self._ble_note: tuple[str, str] | None = None
-        self.objects = objects  # an objects.ObjectTracker, or None without object detection
+        self.objects = objects
         self.object_monitor = DeskObjectMonitor(settings.objects)
         self.object_pacer = Pacer(settings.objects)
         self._object_note = ""
@@ -149,21 +159,56 @@ class DeskPresence:
         self.active_mode_until: float | None = None
         self.lighting = LightingMonitor(settings.lighting)
         self.focus = FocusController(settings.focus)
-        # Your face while you look at Buddy (expressions.ExpressionTracker), or None.
         self.expressions = expressions
         self.expression_detector = ExpressionDetector(settings.expressions)
         self.wellness_monitor = WellnessMonitor(settings.wellness)
         self.looking = False
         self._expression_note = ""
-        self.habits = habits  # desk time, breaks and posture; None to keep no history
-        self.body = body  # the version 3 body's motors, light ring, speaker (body.Body), or None
+        self.habits = habits
+        self._usual_arrival_date = ""
+        self._usual_arrival_cache: float | None = None
+        self.body = body
         media_practice = settings.practice_mode or settings.media.practice_mode
         self.media_hid = media if media is not None else MediaHid(settings.media.device, practice_mode=media_practice)
         self.media = MediaController(settings.media, self.media_hid, global_practice_mode=settings.practice_mode)
-
-        self._card = (None, 0.0, 0.0)
         self.day_sent_at = float("-inf")
         self._watchdog_at = float("-inf")
+
+    # ---- Compatibility properties backed by thread-safe UiState ----
+
+    @property
+    def _display_action(self) -> tuple[str, float]:
+        return self.ui.get_action()
+
+    @_display_action.setter
+    def _display_action(self, value: tuple[str, float]) -> None:
+        self.ui.set_action(value[0], value[1])
+
+    @property
+    def _face_result(self) -> tuple[str, float]:
+        return self.ui.get_face_result()
+
+    @_face_result.setter
+    def _face_result(self, value: tuple[str, float]) -> None:
+        self.ui.set_face_result(value[0], value[1])
+
+    @property
+    def _face_hint(self) -> tuple[str, float]:
+        return self.ui.get_face_hint()
+
+    @_face_hint.setter
+    def _face_hint(self, value: tuple[str, float]) -> None:
+        self.ui.set_face_hint(value[0], value[1])
+
+    @property
+    def _card(self) -> tuple[object | None, float, float]:
+        return self.ui.get_card()
+
+    @_card.setter
+    def _card(self, value: tuple[object | None, float, float]) -> None:
+        self.ui.set_card(value[0], value[1], value[2])
+
+    # ---- Camera stream demand flags ----
 
     @property
     def wants_images(self) -> bool:
@@ -171,10 +216,11 @@ class DeskPresence:
         obs = self.last_obs
         if obs is None:
             return False
-        if self.webcam is not None:
-            paused = self.pause.until is not None and obs.time < self.pause.until
-            if self.webcam.wants_images(obs, paused):
-                return True
+        with self._state_lock:
+            until = self.pause.until
+        paused = until is not None and obs.time < until
+        if self.webcam is not None and self.webcam.wants_images(obs, paused):
+            return True
         g = self.settings.gestures
         want_hand_frames = (g.enabled and (g.motion_wave or self.hands is not None)) or (
             self.settings.air_macros.enabled and self.hands is not None
@@ -182,18 +228,12 @@ class DeskPresence:
         if want_hand_frames and obs.state is not State.TOO_DARK and (
             obs.state in (State.SEATED, State.STOOD_UP) or self.last_had_body
         ):
-            return True  # motion wave and hand tracking; keep watching if a raised arm hides a shoulder
+            return True
         if self.settings.cards.enabled and obs.state in (State.SEATED, State.STOOD_UP):
             return True
         if self.expressions is not None and obs.state is State.SEATED:
-            return True  # winks and smiles
-        if (
-            self.objects is not None
-            and getattr(self.objects, "active", True)
-        ):
-            with self._state_lock:
-                until = self.pause.until
-            paused = until is not None and obs.time < until
+            return True
+        if self.objects is not None and getattr(self.objects, "active", True):
             want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
             if (
                 (obs.state in (State.SEATED, State.STOOD_UP) or want_faces)
@@ -212,6 +252,8 @@ class DeskPresence:
             return False
         return self.unlock.wants_faces(obs, self.helper.status)
 
+    # ---- External callbacks (PC helper, button, touch pad) ----
+
     def receive_pin(self, pin: str) -> None:
         """Your PIN, from the PC helper's prompt. Kept in memory only, and never logged."""
         with self._state_lock:
@@ -222,12 +264,12 @@ class DeskPresence:
         self.helper.send(protocol.PIN_OK)
 
     def input_age(self) -> float | None:
-        """Seconds since a person used the PC's keyboard or mouse, not counting the Pi's own keys."""
+        """Seconds since a person used the PC's keyboard or mouse, ignoring the Pi's own keys."""
         age = getattr(self.helper, "input_age", None)
         if age is None:
             return None
         if self.clock() - age <= self.typed_at + OWN_KEYS_SECONDS:
-            return None  # the last keys were the Pi's
+            return None
         return age
 
     def toggle_pause(self) -> None:
@@ -283,6 +325,32 @@ class DeskPresence:
             self.events.write(ev.kind, **ev.details)
         self._refresh_focus_display(at)
 
+    def touched(self) -> None:
+        """A tap on the touch pad: hello, and today's summary."""
+        now = self.clock()
+        card = self.habits.card("TODAY", None) if self.habits is not None else None
+        self.ui.set_action_and_card(
+            "HELLO", now + RESULT_SECONDS,
+            card, now + RESULT_SECONDS, now + RESULT_SECONDS + self.settings.habits.summary_seconds,
+        )
+        self.body_moment("hello", now)
+
+    def body_moment(self, kind: str, now: float) -> None:
+        if self.body is not None:
+            self.body.moment(kind, now)
+
+    def _set_display_action(self, text: str, until: float) -> None:
+        self.ui.set_action(text, until)
+
+    def show_card(self, title: str, start: float, stats=None) -> None:
+        """A daily summary on the screen for a few seconds, from ``start``."""
+        if self.habits is None:
+            return
+        card = self.habits.card(title, stats)
+        self.ui.set_card(card, start, start + self.settings.habits.summary_seconds)
+
+    # ---- Per-frame pipeline ----
+
     def _call_lock_holding(
         self, obs: Observation, pc_locked: bool | None, paused: bool, input_age: float | None
     ) -> bool:
@@ -302,8 +370,11 @@ class DeskPresence:
         if frame.time - self._watchdog_at >= WATCHDOG_EVERY:
             self._watchdog_at = frame.time
             linux_runtime.sd_notify("WATCHDOG=1")
-        seen = self.tracker.update(frame)  # the camera's own view: only for the lock countdown
-        obs = self.steady.update(seen)
+
+        ctx = build_frame_context(
+            frame, self.tracker, self.steady, self.settings.presence.min_keypoint_score
+        )
+        seen, obs = ctx.seen, ctx.obs
         if obs.state is not self.state:
             self.events.write("state", state=obs.state.value)
             log.info("Now: %s", obs.state.value)
@@ -325,12 +396,46 @@ class DeskPresence:
         for ev in self.focus.step(frame.time, paused):
             self.events.write(ev.kind, **ev.details)
             if ev.kind == "focus_done":
-                self._display_action = ("FOCUS DONE", frame.time + RESULT_SECONDS)
+                self.ui.set_action("FOCUS DONE", frame.time + RESULT_SECONDS)
             elif ev.kind == "focus_break_done":
-                self._display_action = ("BREAK DONE", frame.time + RESULT_SECONDS)
+                self.ui.set_action("BREAK DONE", frame.time + RESULT_SECONDS)
 
         pc_locked = self.helper.pc_locked
         self.report_camera(obs, pc_locked)
+        self._apply_lock_policy(ctx, pc_locked, paused)
+
+        confirmed_seated = (
+            self.policy.armed and obs.state is State.SEATED and not paused and pc_locked is not True
+        )
+        if self.media.on_return(confirmed_seated, self.events):
+            self.typed_at = self.clock()
+
+        self.handle_body(frame, obs, paused, _ctx=ctx)
+        self.handle_gesture(frame, obs, paused, pc_locked, _ctx=ctx)
+        self.handle_cards(frame, obs)
+        paused = self.pause.is_paused(frame.time)
+        self.handle_webcam(frame, obs, paused, _ctx=ctx)
+        self._note_ble()
+        self.handle_lighting(frame, obs)
+        blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked, _ctx=ctx)
+        self.handle_habits(frame, obs, paused, pc_locked, _ctx=ctx)
+        phone_blocks_unlock = self.handle_objects(frame, obs, paused)
+
+        # Publish before any PIN attempt (which can take several seconds).
+        self.report_display(frame, obs, paused, _ctx=ctx)
+        self.handle_unlock(
+            frame,
+            obs,
+            paused,
+            phone_blocks_unlock=phone_blocks_unlock,
+            blink_blocks_unlock=blink_blocks_unlock,
+            _ctx=ctx,
+        )
+        self.last_obs = obs
+        self.report_display(frame, obs, paused, _ctx=ctx)
+
+    def _apply_lock_policy(self, ctx: FrameContext, pc_locked: bool | None, paused: bool) -> None:
+        frame, seen = ctx.frame, ctx.seen
         input_age = self.input_age()
         call_holding = self._call_lock_holding(seen, pc_locked, paused, input_age)
         for decision in self.policy.step(seen, pc_locked, paused or call_holding, input_age):
@@ -342,7 +447,7 @@ class DeskPresence:
                 self.events.write("undimmed", reason=reason)
                 self.helper.send(protocol.UNDIM)
             elif decision.action == "lock_held":
-                self._set_display_action("HELD: TYPING", frame.time + RESULT_SECONDS)
+                self.ui.set_action("HELD: TYPING", frame.time + RESULT_SECONDS)
                 self.events.write("lock_held", reason=decision.reason)
                 self.helper.send(protocol.LOCK_HELD)
             elif decision.action == "warn_second_person":
@@ -366,7 +471,7 @@ class DeskPresence:
         elif call_holding:
             away_for = max(0.0, seen.time - self.policy.absent_since)
             if away_for >= self.settings.presence.away_seconds and self.focus.claim_absence_hold():
-                self._set_display_action("HELD: ON CALL", frame.time + RESULT_SECONDS)
+                self.ui.set_action("HELD: ON CALL", frame.time + RESULT_SECONDS)
                 self.events.write(
                     "lock_held_call",
                     reason=f"away for {away_for:.1f} seconds, but on a call",
@@ -374,78 +479,27 @@ class DeskPresence:
                 )
                 self.helper.send(protocol.LOCK_HELD_CALL)
 
-        confirmed_seated = (
-            self.policy.armed
-            and obs.state is State.SEATED
-            and not paused
-            and pc_locked is not True
-        )
-        if self.media.on_return(confirmed_seated, self.events):
-            self.typed_at = self.clock()
-
-        self.handle_body(frame, obs, paused)
-        self.handle_gesture(frame, obs, paused, pc_locked)
-        self.handle_cards(frame, obs)
-        paused = self.pause.is_paused(frame.time)
-        self.handle_webcam(frame, obs, paused)
-        self._note_ble()
-        self.handle_lighting(frame, obs)
-        blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked)
-        self.handle_habits(frame, obs, paused, pc_locked)
-        phone_blocks_unlock = self.handle_objects(frame, obs, paused)
-
-        # Publish before a PIN attempt, which can take several seconds. There is
-        # no camera image or credential in this snapshot.
-        self.report_display(frame, obs, paused)
-        self.handle_unlock(
-            frame,
-            obs,
-            paused,
-            phone_blocks_unlock=phone_blocks_unlock,
-            blink_blocks_unlock=blink_blocks_unlock,
-        )
-        self.last_obs = obs
-        self.report_display(frame, obs, paused)
-
-    def handle_body(self, frame: Frame, obs: Observation, paused: bool) -> None:
-        """The version 3 body: turn towards you, and light the ring."""
+    def handle_body(self, frame: Frame, obs: Observation, paused: bool, *, _ctx: FrameContext | None = None) -> None:
         if self.body is None:
             return
         person = None
         if obs.state in (State.SEATED, State.STOOD_UP):
-            bodies = self.tracker.bodies(frame)
-            person = bodies[0] if bodies else None
-        countdown = None  # how far from dimming to locking, 0 to 1
+            if _ctx is not None:
+                person = _ctx.body
+            else:
+                bodies = self.tracker.bodies(frame)
+                person = bodies[0] if bodies else None
+        countdown = None
         p = self.settings.presence
         if self.policy.dimmed and self.policy.dimmed_at is not None and p.away_seconds > p.dim_seconds:
             countdown = min(1.0, (frame.time - self.policy.dimmed_at) / (p.away_seconds - p.dim_seconds))
         self.body.update(frame.time, obs.state, person, paused, countdown)
 
-    def body_moment(self, kind: str, now: float) -> None:
-        if self.body is not None:
-            self.body.moment(kind, now)
-
-    def _set_display_action(self, text: str, until: float) -> None:
-        with self._ui_state_lock:
-            self._display_action = (text, until)
-
-    def touched(self) -> None:
-        """A tap on the touch pad: hello, and today's summary."""
-        now = self.clock()
-        with self._ui_state_lock:
-            self._display_action = ("HELLO", now + RESULT_SECONDS)
-            self._show_card_locked("TODAY", now + RESULT_SECONDS)
-        self.body_moment("hello", now)
-
     def press_lock(self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool) -> None:
-        """Windows+L, or in practice mode what it would have done. Face unlock only follows
-        a lock because you walked away, never one you asked for with a gesture."""
-        # The version 3 radar only watches for now: noting what it sensed beside each lock
-        # shows whether it would have caught a wrong one. It never stops a lock.
         radar = self.body.radar_present() if self.body is not None else None
         extra = {} if radar is None else {"radar_present": radar}
         if self.settings.practice_mode:
-            self._set_display_action("WOULD LOCK", now + RESULT_SECONDS)
+            self.ui.set_action("WOULD LOCK", now + RESULT_SECONDS)
             self.body_moment("would_lock", now)
             self.events.write("would_lock", reason=reason, pc_locked=pc_locked, **extra)
             self.helper.send(protocol.WOULD_LOCK)
@@ -458,35 +512,45 @@ class DeskPresence:
         try:
             self.keyboard.lock_pc()
         except OSError as e:
-            self._set_display_action("LOCK FAILED", now + RESULT_SECONDS)
-            # Usually the cable isn't plugged into the PC.
+            self.ui.set_action("LOCK FAILED", now + RESULT_SECONDS)
             self.events.write("lock_failed", reason=reason, error=str(e))
             log.warning("Could not press Windows+L: %s", e)
         else:
-            self._set_display_action("LOCK SENT", now + RESULT_SECONDS)
+            self.ui.set_action("LOCK SENT", now + RESULT_SECONDS)
             self.body_moment("lock", now)
             self.events.write("locked", reason=reason, **extra)
             if face_unlock:
                 self.unlock.note_lock(now)
 
-    def handle_gesture(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
-        """Gestures from the person nearest the camera. Waving and pausing work even while
-        paused; nothing works in the dark (the camera's guesses get wild)."""
-        # Any body the camera can make out counts, not only once the tracker has settled
-        # on SEATED: a raised arm can hide a shoulder and briefly read as AWAY.
-        bodies = self.tracker.bodies(frame) if obs.state != State.TOO_DARK else []
-        self.last_had_body = bool(bodies)
-        person = None
-        if bodies:
-            score = self.settings.presence.min_keypoint_score
-            copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
-            person = merged(bodies[0], copies)
+    def handle_gesture(
+        self,
+        frame: Frame,
+        obs: Observation,
+        paused: bool,
+        pc_locked: bool | None,
+        *,
+        _ctx: FrameContext | None = None,
+    ) -> None:
+        if _ctx is not None:
+            has_body = bool(_ctx.bodies)
+            person = _ctx.primary_person
+        else:
+            from .pose import merged, same_person
+
+            bodies = self.tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+            has_body = bool(bodies)
+            person = None
+            if bodies:
+                score = self.settings.presence.min_keypoint_score
+                copies = [p for p in frame.people if p is not bodies[0] and same_person(p, bodies[0], score)]
+                person = merged(bodies[0], copies)
+        self.last_had_body = has_body
         reading = None
         hands = None
         if self.hands is not None:
             want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
             if self.game.active and not want_faces:
-                self.hands.show(frame.image)  # every picture while playing: no pose gate
+                self.hands.show(frame.image)
             elif person is not None and not want_faces:
                 self.hands.show(frame.image, person=person)
             if hasattr(self.hands, "reading"):
@@ -497,7 +561,6 @@ class DeskPresence:
                 if hands is not None:
                     reading = HandReading(hands=tuple(hands), fingers=tuple(h.fingers for h in hands))
             self._note_hands()
-        # While the head turns, the whole picture moves: no motion-based waving then.
         image = None if self.body is not None and self.body.moving else frame.image
         gesture = self.gestures.update(person, frame.time, image, hands)
         now = frame.time
@@ -507,7 +570,7 @@ class DeskPresence:
             )
             if self.handle_game(person, game_hands, now, obs, paused, pc_locked):
                 self.air_macros.reset()
-                return  # a game is on: throws aren't gestures or air macros
+                return
         if obs.state is State.TOO_DARK:
             self.air_macros.reset()
         else:
@@ -523,13 +586,12 @@ class DeskPresence:
         if gesture is None:
             return
         if paused and gesture not in ("wave", "hands_up", "palm", "thumbs_up"):
-            self._set_display_action("PAUSED", now + RESULT_SECONDS)
-            return  # nothing happened, so nothing to note down
+            self.ui.set_action("PAUSED", now + RESULT_SECONDS)
+            return
         self.events.write("gesture", name=gesture)
         if gesture == "wave":
-            self._set_display_action("HELLO", now + HELLO_SECONDS)
+            self.ui.set_action("HELLO", now + HELLO_SECONDS)
             if not paused and self.policy.absent_since is not None:
-                # Waving proves you're still at your desk even if an arm hid a shoulder.
                 self.policy.absent_since = None
                 if self.policy.dimmed:
                     self.policy.dimmed = False
@@ -538,34 +600,49 @@ class DeskPresence:
             self.helper.send(protocol.GESTURE_WAVE)
             self.body_moment("wave", now)
         elif gesture == "thumbs_up":
-            with self._ui_state_lock:
-                self._display_action = ("THUMBS UP", now + RESULT_SECONDS)
-                self._show_card_locked("TODAY", now + RESULT_SECONDS)
+            card = self.habits.card("TODAY", None) if self.habits is not None else None
+            self.ui.set_action_and_card(
+                "THUMBS UP", now + RESULT_SECONDS,
+                card, now + RESULT_SECONDS, now + RESULT_SECONDS + self.settings.habits.summary_seconds,
+            )
         elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
             with self._state_lock:
                 until = self.pause.until
-            self._set_display_action("PAUSED" if until is not None else "RESUMED", now + RESULT_SECONDS)
+            self.ui.set_action("PAUSED" if until is not None else "RESUMED", now + RESULT_SECONDS)
         elif gesture in ("phone", "victory"):
-            self._set_display_action("PLAY/PAUSE", now + RESULT_SECONDS)
+            self.ui.set_action("PLAY/PAUSE", now + RESULT_SECONDS)
             if self.media.gesture_play_pause(self.helper, self.events):
                 self.typed_at = self.clock()
         elif gesture in ("lock", "point"):
             if pc_locked is True:
                 return
-            self.policy.armed = False  # you asked for this lock: no second one when you leave
+            self.policy.armed = False
             reason = "hand raised" if gesture == "lock" else "finger pointing up"
             self.press_lock(reason, now, pc_locked, face_unlock=False)
 
-    def handle_webcam(self, frame: Frame, obs: Observation, paused: bool) -> None:
-        """Opt-in Center-Stage USB webcam framing, practice logging, and privacy slates."""
+    def handle_webcam(self, frame: Frame, obs: Observation, paused: bool, *, _ctx: FrameContext | None = None) -> None:
         if self.webcam is None:
             return
-        bodies = self.tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
+        if _ctx is not None:
+            bodies = list(_ctx.bodies)
+        else:
+            bodies = self.tracker.bodies(frame) if obs.state is not State.TOO_DARK else []
         self.webcam.step(frame, obs, bodies, paused, self.events)
 
     def _default_live_macro(self, action: str) -> str | None:
-        """Built-in safe live fallback when no custom macro_handler handles the action."""
+        """Route live air macros to USB Consumer Control HID when available, else PC helper."""
+        media_method = _MACRO_TO_MEDIA_METHOD.get(action)
+        if (
+            media_method is not None
+            and self.settings.media.enabled
+            and self.media_hid is not None
+            and not self.media_hid.practice_mode
+            and self.media_hid.available
+        ):
+            fn = getattr(self.media_hid, media_method, None)
+            if callable(fn) and fn():
+                return "media_hid"
         if action == "media_play_pause" and getattr(self.helper, "status", None) is not None:
             self.helper.send(protocol.MEDIA_PLAY_PAUSE)
             return "helper"
@@ -582,7 +659,6 @@ class DeskPresence:
         gesture_in_progress: bool,
         wave_active: bool,
     ) -> None:
-        """Steady held finger-count macros (practice-first; never interrupts built-in gestures)."""
         trigger = self.air_macros.update(
             reading,
             now,
@@ -596,27 +672,29 @@ class DeskPresence:
         if trigger is None:
             return
         self.gestures.quiet_until = max(
-            self.gestures.quiet_until,
-            now + self.settings.air_macros.cooldown_seconds,
+            self.gestures.quiet_until, now + self.settings.air_macros.cooldown_seconds
         )
         result = self.macro_dispatcher.dispatch(
-            trigger,
-            events=self.events,
-            global_practice_mode=self.settings.practice_mode,
+            trigger, events=self.events, global_practice_mode=self.settings.practice_mode
         )
-        if result.status == "macro" and result.transport == "handler":
+        if result.status == "macro" and result.transport in ("handler", "media_hid"):
             self.typed_at = self.clock()
-        self._set_display_action(action_caption(result), now + RESULT_SECONDS)
+        self.ui.set_action(action_caption(result), now + RESULT_SECONDS)
 
-    def handle_game(self, person, hands, now: float, obs: Observation, paused: bool,
-                    pc_locked: bool | None) -> bool:
-        """Rock, paper, scissors. True while a game is on (or just ended), so the hand
-        signs it reads don't also pause Buddy, play music or lock the PC."""
+    def handle_game(
+        self,
+        person,
+        hands,
+        now: float,
+        obs: Observation,
+        paused: bool,
+        pc_locked: bool | None,
+    ) -> bool:
         present = person is not None or obs.state in (State.SEATED, State.STOOD_UP)
         playable = not paused and pc_locked is not True and obs.state is not State.TOO_DARK
         was_active = self.game.active
         if not playable and not was_active:
-            self.game.update(None, None, now)  # forget a half-held fist
+            self.game.update(None, None, now)
             return False
         for moment in self.game.update(person, hands, now, present=present and playable):
             if moment == "start":
@@ -624,38 +702,49 @@ class DeskPresence:
                 self.gestures = GestureDetector(self.settings.gestures, self.settings.presence.min_keypoint_score)
             elif moment == "round":
                 you, buddy, outcome = self.game.last_round
-                self.events.write("game", stage="round", you=you, buddy=buddy, outcome=outcome,
-                                  you_score=self.game.you_score, buddy_score=self.game.buddy_score)
-                message = {"you": protocol.GAME_YOU_WIN, "buddy": protocol.GAME_BUDDY_WINS,
-                           "draw": protocol.GAME_DRAW}.get(outcome)
+                self.events.write(
+                    "game", stage="round", you=you, buddy=buddy, outcome=outcome,
+                    you_score=self.game.you_score, buddy_score=self.game.buddy_score,
+                )
+                message = {
+                    "you": protocol.GAME_YOU_WIN,
+                    "buddy": protocol.GAME_BUDDY_WINS,
+                    "draw": protocol.GAME_DRAW,
+                }.get(outcome)
                 if message:
                     self.helper.send(message)
             elif moment == "over":
-                self.events.write("game", stage="over", you_score=self.game.you_score,
-                                  buddy_score=self.game.buddy_score)
+                self.events.write(
+                    "game", stage="over",
+                    you_score=self.game.you_score, buddy_score=self.game.buddy_score,
+                )
         if self.game.active or was_active or now < self.game.quiet_until:
             if was_active and not self.game.active:
-                # Start gestures afresh once, so a throw still held doesn't fire one.
                 self.gestures = GestureDetector(self.settings.gestures, self.settings.presence.min_keypoint_score)
             return True
         return False
 
-    def handle_expressions(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> bool:
-        """Winks, smiles, eye wellness and optional active blink liveness from the face landmarker."""
+    def handle_expressions(
+        self,
+        frame: Frame,
+        obs: Observation,
+        paused: bool,
+        pc_locked: bool | None,
+        *,
+        _ctx: FrameContext | None = None,
+    ) -> bool:
         if self.expressions is None:
             return False
         want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
         want_liveness = (
-            want_faces
-            and self.settings.wellness.enabled
-            and self.settings.wellness.require_blink_liveness
+            want_faces and self.settings.wellness.enabled and self.settings.wellness.require_blink_liveness
         )
         reading = None
         if obs.state is State.SEATED and not paused and not self.game.active and (pc_locked is not True or want_liveness):
-            bodies = self.tracker.bodies(frame)
-            if bodies and frame.image is not None:
+            body = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
+            if body is not None and frame.image is not None:
                 height, width = frame.image.shape[:2]
-                box = head_box(bodies[0], width, height, self.settings.presence.min_keypoint_score)
+                box = head_box(body, width, height, self.settings.presence.min_keypoint_score)
                 self.expressions.show(frame.image, box, frame.time)
             reading = self.expressions.reading(frame.time)
         self._note_expressions()
@@ -668,12 +757,12 @@ class DeskPresence:
                 self.looking = False
             elif moment == "wink":
                 self.events.write("expression", name="wink")
-                self._set_display_action("WINK", now + WINK_SECONDS)
+                self.ui.set_action("WINK", now + WINK_SECONDS)
                 self.body_moment("wave", now)
                 self.helper.send(protocol.FACE_WINK)
             elif moment == "smile":
                 self.events.write("expression", name="smile")
-                self._set_display_action("SMILE BACK", now + RESULT_SECONDS)
+                self.ui.set_action("SMILE BACK", now + RESULT_SECONDS)
                 self.body_moment("smile", now)
                 self.helper.send(protocol.FACE_SMILE)
         sensor_available = getattr(self.expressions, "active", self.expressions.running)
@@ -689,11 +778,12 @@ class DeskPresence:
         for decision in wellness_decisions:
             self.events.write(decision.action, **decision.details)
             if decision.action == "drowsy_nudge":
-                self._set_display_action("BREAK TIME", now + RESULT_SECONDS)
+                self.ui.set_action("BREAK TIME", now + RESULT_SECONDS)
+            elif decision.action == "eye_rest_due":
+                self.ui.set_action("REST EYES 20S", now + RESULT_SECONDS)
         return blink_blocks_unlock
 
     def _note_expressions(self) -> None:
-        """Write down when reading your face stops working, or starts again."""
         tracker = self.expressions
         if tracker.starts == 0 and not tracker.why_not:
             return
@@ -705,24 +795,20 @@ class DeskPresence:
             else:
                 self.events.write("expressions_on")
 
-    def _show_card_locked(self, title: str, start: float, stats=None) -> None:
-        if self.habits is None:
-            return
-        self._card = (self.habits.card(title, stats), start, start + self.settings.habits.summary_seconds)
-
-    def show_card(self, title: str, start: float, stats=None) -> None:
-        """A daily summary on the screen for a few seconds, from `start`."""
-        with self._ui_state_lock:
-            self._show_card_locked(title, start, stats)
-
-    def handle_habits(self, frame: Frame, obs: Observation, paused: bool, pc_locked: bool | None) -> None:
-        """Adds this frame to the day's desk time, breaks and posture, and acts on what it noticed."""
+    def handle_habits(
+        self,
+        frame: Frame,
+        obs: Observation,
+        paused: bool,
+        pc_locked: bool | None,
+        *,
+        _ctx: FrameContext | None = None,
+    ) -> None:
         if self.habits is None:
             return
         person = None
         if obs.state is State.SEATED:
-            bodies = self.tracker.bodies(frame)
-            person = bodies[0] if bodies else None
+            person = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
         now = frame.time
         for noticed in self.habits.update(obs.state, now, person, paused):
             if noticed == "new_day":
@@ -731,15 +817,15 @@ class DeskPresence:
                     self.show_card("YESTERDAY", now, yesterday)
             elif noticed == "back_from_break":
                 self.show_card("TODAY", now)
-                self.day_sent_at = float("-inf")  # tell the helper the new count
+                self.day_sent_at = float("-inf")
             elif noticed == "break_due":
                 minutes = self.habits.stretch_minutes(now)
-                self._set_display_action("BREAK TIME", now + 2 * RESULT_SECONDS)
+                self.ui.set_action("BREAK TIME", now + 2 * RESULT_SECONDS)
                 self.body_moment("break", now)
                 self.events.write("break_due", minutes=minutes)
                 self.helper.send(protocol.BREAK_DUE)
             elif noticed == "posture_nudge":
-                self._set_display_action("SIT UP", now + RESULT_SECONDS)
+                self.ui.set_action("SIT UP", now + RESULT_SECONDS)
                 self.events.write("posture_nudge", posture=self.habits.posture)
                 self.helper.send(protocol.SIT_UP)
         today = self.habits.today
@@ -748,9 +834,8 @@ class DeskPresence:
             self.helper.send(day_line(today))
 
     def _note_hands(self) -> None:
-        """Write down when hand tracking stops working, or starts again."""
         if self.hands.starts == 0 and not self.hands.why_not:
-            return  # not asked to start yet
+            return
         note = "" if self.hands.running else (self.hands.why_not or "not running")
         if note != self._hand_note:
             self._hand_note = note
@@ -760,7 +845,6 @@ class DeskPresence:
                 self.events.write("hand_tracking_on")
 
     def _set_pause_for(self, duration: float, now: float, reason: str = "card") -> None:
-        """Pause auto-lock for ``duration`` seconds (never presses keys or touches PIN)."""
         until = max(self.clock(), now) + duration
         with self._state_lock:
             self.pause.until = until
@@ -772,7 +856,6 @@ class DeskPresence:
                 self._publish_display_locked(replace(self._display_snapshot, pause_until=until))
 
     def handle_cards(self, frame: Frame, obs: Observation) -> None:
-        """Rate-limited offline desk action card scan while seated or standing."""
         if not self.settings.cards.enabled:
             return
         if obs.state not in (State.SEATED, State.STOOD_UP):
@@ -785,25 +868,15 @@ class DeskPresence:
             return
         spec = CARDS_BY_TOKEN.get(detection.token)
         if spec is None:
-            return  # defense in depth: never act on an unallowlisted token
-
+            return
         now = frame.time
         if self.settings.practice_mode or self.settings.cards.practice_mode:
             self.events.write(
-                "would_card_action",
-                token=spec.token,
-                action=spec.action,
-                source=detection.source,
+                "would_card_action", token=spec.token, action=spec.action, source=detection.source
             )
-            self._set_display_action(f"WOULD {spec.oled_label}", now + RESULT_SECONDS)
+            self.ui.set_action(f"WOULD {spec.oled_label}", now + RESULT_SECONDS)
             return
-
-        self.events.write(
-            "card_action",
-            token=spec.token,
-            action=spec.action,
-            source=detection.source,
-        )
+        self.events.write("card_action", token=spec.token, action=spec.action, source=detection.source)
         if spec.token == "BUDDY:PAUSE":
             self.toggle_pause()
             with self._state_lock:
@@ -811,10 +884,10 @@ class DeskPresence:
             if not paused_now and self.active_mode == "on_call":
                 self.active_mode = None
                 self.active_mode_until = None
-            self._set_display_action("PAUSED" if paused_now else "RESUMED", now + RESULT_SECONDS)
+            self.ui.set_action("PAUSED" if paused_now else "RESUMED", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:PAUSE_2H":
             self._set_pause_for(7200.0, now, reason="card_pause_2h")
-            self._set_display_action("PAUSED 2H", now + RESULT_SECONDS)
+            self.ui.set_action("PAUSED 2H", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:RESUME":
             with self._state_lock:
                 was_paused = self.pause.until is not None
@@ -828,41 +901,40 @@ class DeskPresence:
                 with self._display_lock:
                     if self._display_snapshot is not None:
                         self._publish_display_locked(replace(self._display_snapshot, pause_until=None))
-            self._set_display_action("RESUMED", now + RESULT_SECONDS)
+            self.ui.set_action("RESUMED", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:FOCUS_25":
             self.active_mode = "focus_25"
             self.active_mode_until = now + 1500.0
-            self._set_display_action("FOCUS 25M", now + RESULT_SECONDS)
+            self.start_focus(25, now)
+            self.ui.set_action("FOCUS 25M", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:FOCUS_45":
             self.active_mode = "focus_45"
             self.active_mode_until = now + 2700.0
-            self._set_display_action("FOCUS 45M", now + RESULT_SECONDS)
+            self.start_focus(45, now)
+            self.ui.set_action("FOCUS 45M", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:ON_CALL":
             self._set_pause_for(self.settings.pause_seconds, now, reason="card_on_call")
             self.active_mode = "on_call"
             with self._state_lock:
                 self.active_mode_until = self.pause.until
-            self._set_display_action("ON CALL", now + RESULT_SECONDS)
+            self.ui.set_action("ON CALL", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:BEDTIME":
             self.active_mode = "bedtime"
             self.active_mode_until = None
-            self._set_display_action("BEDTIME", now + RESULT_SECONDS)
+            self.ui.set_action("BEDTIME", now + RESULT_SECONDS)
         elif spec.token == "BUDDY:SUMMARY":
-            self._set_display_action("SUMMARY", now + RESULT_SECONDS)
+            self.ui.set_action("SUMMARY", now + RESULT_SECONDS)
+            if self.habits is not None:
+                self.show_card("TODAY", now + RESULT_SECONDS)
 
     def _ble_snapshot(self):
         if self.ble is not None:
             return self.ble.snapshot()
         from .ble_presence import BleSnapshot, BleState
 
-        return BleSnapshot(
-            state=BleState.UNAVAILABLE,
-            available=False,
-            reason="device_mac not configured",
-        )
+        return BleSnapshot(state=BleState.UNAVAILABLE, available=False, reason="device_mac not configured")
 
     def _note_ble(self) -> None:
-        """Record local Bluetooth proximity changes (numeric/state only, never keys)."""
         if not self.settings.ble.enabled:
             return
         snap = self._ble_snapshot()
@@ -874,27 +946,15 @@ class DeskPresence:
             return
         self._ble_note = key
         if state == "near":
-            self.events.write(
-                "ble_phone_near",
-                rssi=snap.rssi,
-                connected=snap.connected,
-                in_grace=snap.in_grace,
-            )
+            self.events.write("ble_phone_near", rssi=snap.rssi, connected=snap.connected, in_grace=snap.in_grace)
         elif state == "away":
-            self.events.write(
-                "ble_phone_away",
-                rssi=snap.rssi,
-                age_seconds=snap.age_seconds,
-            )
+            self.events.write("ble_phone_away", rssi=snap.rssi, age_seconds=snap.age_seconds)
         elif state == "unavailable":
             self.events.write(
-                "ble_unavailable",
-                reason=snap.reason,
-                fail_open=self.settings.ble.fail_open_if_unavailable,
+                "ble_unavailable", reason=snap.reason, fail_open=self.settings.ble.fail_open_if_unavailable
             )
 
     def _allow_ble_unlock(self, now: float, decision) -> bool:
-        """Practice-first Bluetooth phone-nearby gate for face unlock."""
         ble_cfg = self.settings.ble
         if not ble_cfg.enabled:
             return True
@@ -909,50 +969,32 @@ class DeskPresence:
         )
         if state == "near":
             self.events.write(
-                "ble_unlock_confirmed",
-                rssi=snap.rssi,
-                connected=snap.connected,
-                in_grace=snap.in_grace,
-                practice=not live_block,
+                "ble_unlock_confirmed", rssi=snap.rssi, connected=snap.connected,
+                in_grace=snap.in_grace, practice=not live_block,
             )
             return True
         if state == "away":
             if live_block:
-                self._face_result = ("PHONE NOT NEAR", now + RESULT_SECONDS)
+                self.ui.set_face_result("PHONE NOT NEAR", now + RESULT_SECONDS)
                 self.events.write(
-                    "unlock_blocked_no_phone",
-                    rssi=snap.rssi,
-                    age_seconds=snap.age_seconds,
-                    **decision.details,
+                    "unlock_blocked_no_phone", rssi=snap.rssi, age_seconds=snap.age_seconds, **decision.details
                 )
                 return False
             self.events.write(
-                "would_block_unlock_no_phone",
-                rssi=snap.rssi,
-                age_seconds=snap.age_seconds,
-                require_for_unlock=ble_cfg.require_for_unlock,
-                **decision.details,
+                "would_block_unlock_no_phone", rssi=snap.rssi, age_seconds=snap.age_seconds,
+                require_for_unlock=ble_cfg.require_for_unlock, **decision.details,
             )
             return True
-        # Bluetooth adapter off, missing, unconfigured, or not yet polled.
         self.events.write(
-            "ble_unavailable",
-            reason=snap.reason,
-            fail_open=ble_cfg.fail_open_if_unavailable,
-            context="unlock",
+            "ble_unavailable", reason=snap.reason, fail_open=ble_cfg.fail_open_if_unavailable, context="unlock"
         )
         if live_block and not ble_cfg.fail_open_if_unavailable:
-            self._face_result = ("BLE UNAVAILABLE", now + RESULT_SECONDS)
-            self.events.write(
-                "unlock_blocked_ble_unavailable",
-                reason=snap.reason,
-                **decision.details,
-            )
+            self.ui.set_face_result("BLE UNAVAILABLE", now + RESULT_SECONDS)
+            self.events.write("unlock_blocked_ble_unavailable", reason=snap.reason, **decision.details)
             return False
         return True
 
     def handle_lighting(self, frame: Frame, obs: Observation) -> None:
-        """Adjust OLED contrast from ambient light and log gentle lighting hints."""
         update = self.lighting.update(
             frame.time,
             lux=frame.lux,
@@ -975,7 +1017,6 @@ class DeskPresence:
             self.events.write(hint.kind, **details)
 
     def handle_objects(self, frame: Frame, obs: Observation, paused: bool) -> bool:
-        """Feed low-rate desk object detection and apply phone-unlock and drink policies."""
         if self.objects is None:
             return False
         want_faces = not paused and self.unlock.wants_faces(obs, self.helper.status)
@@ -999,10 +1040,11 @@ class DeskPresence:
         )
         for decision in decisions:
             self.events.write(decision.action, **decision.details)
+            if decision.action == "drink_reminder":
+                self.ui.set_action("DRINK WATER", frame.time + RESULT_SECONDS)
         return block_unlock
 
     def _note_objects(self) -> None:
-        """Write down when desk object detection stops working, or starts again."""
         if self.objects.starts == 0 and not self.objects.why_not:
             return
         note = "" if self.objects.running else (self.objects.why_not or "not running")
@@ -1020,6 +1062,8 @@ class DeskPresence:
         paused: bool,
         phone_blocks_unlock: bool = False,
         blink_blocks_unlock: bool = False,
+        *,
+        _ctx: FrameContext | None = None,
     ) -> None:
         status = self.helper.status
         check = None
@@ -1029,16 +1073,16 @@ class DeskPresence:
             self.unlock.streak = []
             with self._state_lock:
                 self._face_generation += 1
-            self._face_hint = ("PHONE IN VIEW", frame.time + RESULT_SECONDS)
+            self.ui.set_face_hint("PHONE IN VIEW", frame.time + RESULT_SECONDS)
             want_faces = False
         elif blink_blocks_unlock:
             self.unlock.streak = []
             with self._state_lock:
                 self._face_generation += 1
-            self._face_hint = ("BLINK TO UNLOCK", frame.time + RESULT_SECONDS)
+            self.ui.set_face_hint("BLINK TO UNLOCK", frame.time + RESULT_SECONDS)
             want_faces = False
-        elif self._face_hint[0] == "BLINK TO UNLOCK":
-            self._face_hint = ("", 0.0)
+        else:
+            self.ui.clear_face_hint_if("BLINK TO UNLOCK")
         if not want_faces:
             self._temporal_spoof.reset()
         if self._executor is not None:
@@ -1054,11 +1098,10 @@ class DeskPresence:
                     try:
                         check, _ = future.result()
                     except Exception as e:
-                        self._face_hint = ("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
+                        self.ui.set_face_hint("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
                         if not self.face_error_logged:
                             log.exception("Face check failed: %s", e)
                             self.face_error_logged = True
-
             if (
                 self._pending_future is None
                 and face_image is not None
@@ -1066,34 +1109,30 @@ class DeskPresence:
                 and want_faces
             ):
                 self.last_look = frame.time
-                bodies = self.tracker.bodies(frame)
-                if bodies:
+                body = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
+                if body is not None:
                     score = self.settings.presence.min_keypoint_score
                     img = face_image.copy() if hasattr(face_image, "copy") else face_image
                     with self._state_lock:
                         self._pending_gen = self._face_generation
                     spoof_gen = self._temporal_spoof.generation
                     self._pending_future = self._executor.submit(
-                        faces.look, self.face_engine, img, bodies[0], score, self.faceprint,
+                        faces.look, self.face_engine, img, body, score, self.faceprint,
                         True, self.settings.unlock, self._temporal_spoof, frame.time, spoof_gen,
                     )
         else:
-            if (
-                face_image is not None
-                and frame.time - self.last_look >= LOOK_EVERY
-                and want_faces
-            ):
+            if face_image is not None and frame.time - self.last_look >= LOOK_EVERY and want_faces:
                 self.last_look = frame.time
-                bodies = self.tracker.bodies(frame)
-                if bodies:
+                body = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
+                if body is not None:
                     score = self.settings.presence.min_keypoint_score
                     try:
                         check, _ = faces.look(
-                            self.face_engine, face_image, bodies[0], score, self.faceprint,
+                            self.face_engine, face_image, body, score, self.faceprint,
                             True, self.settings.unlock, self._temporal_spoof, frame.time,
                         )
-                    except Exception as e:  # a face model choking on one picture: skip it
-                        self._face_hint = ("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
+                    except Exception as e:
+                        self.ui.set_face_hint("FACE UNAVAILABLE", frame.time + RESULT_SECONDS)
                         if not self.face_error_logged:
                             log.exception("Face check failed: %s", e)
                             self.face_error_logged = True
@@ -1116,15 +1155,14 @@ class DeskPresence:
             elif check.real_score is not None and check.real_score < self.settings.unlock.real_face_threshold:
                 hint = "FACE CHECK FAILED"
             else:
-                hint = ""  # the policy's current match streak supplies progress
-            self._face_hint = (hint, frame.time + RESULT_SECONDS)
+                hint = ""
+            self.ui.set_face_hint(hint, frame.time + RESULT_SECONDS)
 
         for decision in self.unlock.step(obs, check, status, paused, self.helper.silent_for):
             if decision.action in ("would_unlock", "unlock") and self.expressions is not None:
                 sensor_available = getattr(self.expressions, "active", self.expressions.running)
                 note = self.wellness_monitor.note_unlock_decision(
-                    decision.action,
-                    frame.time,
+                    decision.action, frame.time,
                     global_practice=self.settings.practice_mode,
                     sensor_available=sensor_available,
                 )
@@ -1132,7 +1170,7 @@ class DeskPresence:
                     self.events.write(note.action, **note.details)
             if decision.action == "would_unlock":
                 self._allow_ble_unlock(frame.time, decision)
-                self._face_result = ("WOULD UNLOCK", frame.time + RESULT_SECONDS)
+                self.ui.set_face_result("WOULD UNLOCK", frame.time + RESULT_SECONDS)
                 self.body_moment("unlock", frame.time)
                 self.events.write("would_unlock", pc_status=status, **decision.details)
                 self.helper.send(protocol.WOULD_UNLOCK)
@@ -1140,23 +1178,19 @@ class DeskPresence:
                 if self._allow_ble_unlock(frame.time, decision):
                     self.type_pin(decision.details)
             elif decision.action == "fake_face":
-                self._face_result = ("FACE REFUSED", frame.time + RESULT_SECONDS)
+                self.ui.set_face_result("FACE REFUSED", frame.time + RESULT_SECONDS)
                 self.body_moment("refused", frame.time)
                 self.events.write("fake_face", practice=not self.unlock.live, **decision.details)
                 if self.unlock.live:
                     self.helper.send(protocol.FACE_REFUSED)
             elif decision.action == "not_recognized":
-                self._face_result = ("FACE NOT RECOGNIZED", frame.time + RESULT_SECONDS)
+                self.ui.set_face_result("FACE NOT RECOGNIZED", frame.time + RESULT_SECONDS)
                 self.events.write("not_recognized", **decision.details)
                 self.helper.send(protocol.NOT_RECOGNIZED)
 
         with self._state_lock:
             needs_pin = self.unlock.needs_pin
-        if (
-            needs_pin
-            and status == protocol.UNLOCKED
-            and frame.time - self.last_pin_ask >= ASK_PIN_EVERY
-        ):
+        if needs_pin and status == protocol.UNLOCKED and frame.time - self.last_pin_ask >= ASK_PIN_EVERY:
             self.last_pin_ask = frame.time
             self.helper.send(protocol.NEED_PIN)
 
@@ -1178,23 +1212,23 @@ class DeskPresence:
         except OSError as e:
             self.typed_at = self.clock()
             if self.display is not None:
-                self._face_result = ("UNLOCK FAILED", self.clock() + RESULT_SECONDS)
+                self.ui.set_face_result("UNLOCK FAILED", self.clock() + RESULT_SECONDS)
             self.events.write("unlock_failed", error=str(e), **details)
             log.warning("Could not type the PIN: %s", e)
             return
-        self.typed_at = self.clock()  # typing the PIN took a few seconds
+        self.typed_at = self.clock()
         if result == "unlocked":
             self.body_moment("unlock", self.clock())
             if self.display is not None:
-                self._face_result = ("UNLOCKED", self.clock() + RESULT_SECONDS)
+                self.ui.set_face_result("UNLOCKED", self.clock() + RESULT_SECONDS)
             self.events.write("unlocked", **details)
         elif result == "not_typed":
             if self.display is not None:
-                self._face_result = ("UNLOCK SKIPPED", self.clock() + RESULT_SECONDS)
+                self.ui.set_face_result("UNLOCK SKIPPED", self.clock() + RESULT_SECONDS)
             self.events.write("unlock_skipped", reason="the lock screen went away", **details)
         else:
             if self.display is not None:
-                self._face_result = ("MANUAL UNLOCK NEEDED", self.clock() + RESULT_SECONDS)
+                self.ui.set_face_result("MANUAL UNLOCK NEEDED", self.clock() + RESULT_SECONDS)
             with self._state_lock:
                 self.unlock.unlock_failed()
             self.events.write("unlock_failed", reason="still locked after typing the PIN", **details)
@@ -1206,7 +1240,6 @@ class DeskPresence:
             try:
                 self.display.publish(snapshot)
             except Exception:
-                # Even a broken display adapter must not interfere with policy.
                 log.exception("OLED status publishing failed; disabling the display")
                 self.display = None
 
@@ -1215,7 +1248,6 @@ class DeskPresence:
             self._publish_display_locked(snapshot)
 
     def face_status(self, obs: Observation, paused: bool) -> str:
-        """Read policy progress without changing its decisions or retaining images."""
         if self.settings.unlock.mode == "off":
             return "FACE OFF"
         if not self.unlock.active:
@@ -1233,7 +1265,7 @@ class DeskPresence:
         if self.unlock.given_up:
             return "FACE TRY NEXT RETURN"
         if self.unlock.wants_faces(obs, self.helper.status):
-            hint, until = self._face_hint
+            hint, until = self.ui.get_face_hint()
             if hint and obs.time < until:
                 return hint
             prefix = "FACE" if self.unlock.live else "TEST"
@@ -1243,15 +1275,48 @@ class DeskPresence:
             return f"{prefix} CHECKING"
         return "FACE READY" if self.unlock.live else "FACE PRACTICE READY"
 
-    def report_display(self, frame: Frame, obs: Observation, paused: bool) -> None:
+    def _mind_snapshot_fields(self, now: float) -> dict[str, object]:
+        things: tuple = ()
+        if self.objects is not None:
+            confirmed = self.object_monitor.confirmed(now)
+            if confirmed:
+                things = tuple((label, *obj.center) for label, obj in confirmed.items())
+        today_minutes: float | None = None
+        usual: float | None = None
+        if self.habits is not None:
+            today = getattr(self.habits, "today", None)
+            if today is not None:
+                today_minutes = today.desk_seconds / 60.0
+                if today.date != self._usual_arrival_date:
+                    self._usual_arrival_date = today.date
+                    self._usual_arrival_cache = mind.usual_arrival(self.habits)
+                usual = self._usual_arrival_cache
+        return {
+            "things": things,
+            "usual_arrival": usual,
+            "today_minutes": today_minutes,
+        }
+
+    def report_display(
+        self,
+        frame: Frame,
+        obs: Observation,
+        paused: bool,
+        *,
+        _ctx: FrameContext | None = None,
+    ) -> None:
         if self.display is None:
             return
         focus_status = self.focus.status(obs.time)
         remaining = None
-        if (obs.state is State.AWAY and self.policy.armed
-                and self.policy.absent_since is not None and not paused
-                and self.helper.pc_locked is not True
-                and not self._call_lock_holding(obs, self.helper.pc_locked, paused, self.input_age())):
+        if (
+            obs.state is State.AWAY
+            and self.policy.armed
+            and self.policy.absent_since is not None
+            and not paused
+            and self.helper.pc_locked is not True
+            and not self._call_lock_holding(obs, self.helper.pc_locked, paused, self.input_age())
+        ):
             away_rem = self.settings.presence.away_seconds - (obs.time - self.policy.absent_since)
             if self.policy.dimmed and self.policy.dimmed_at is not None:
                 dim_rem = (self.settings.presence.away_seconds - self.settings.presence.dim_seconds) - (
@@ -1260,24 +1325,21 @@ class DeskPresence:
                 remaining = max(0.0, away_rem, dim_rem)
             else:
                 remaining = max(0.0, away_rem)
-        with self._ui_state_lock:
-            action, until = self._display_action
-            card, card_from, card_until = self._card if self._card[0] is not None else (None, 0.0, 0.0)
-        face_result, face_until = self._face_result
+        ui_fields = self.ui.snapshot_fields(obs.time)
         holding = self.gestures.progress(obs.time)
         game_hold = self.game.holding(obs.time)
         if game_hold is not None and holding is None and game_hold > 0.15:
             holding = ("game", game_hold)
-        if card is not None and obs.time < card_from:
-            card = None  # a wave or thumbs up plays first
         with self._state_lock:
             pause_until = self.pause.until
+        mind_fields = self._mind_snapshot_fields(obs.time)
         self._publish_display(observed(
             frame, obs, self.tracker, practice=self.settings.practice_mode,
             pc_status=self.helper.status, pause_until=pause_until,
-            lock_seconds=remaining, action=action, action_until=until,
+            lock_seconds=remaining,
+            action=ui_fields["action"], action_until=ui_fields["action_until"],
             face=self.face_status(obs, paused),
-            face_result=face_result, face_until=face_until,
+            face_result=ui_fields["face_result"], face_until=ui_fields["face_until"],
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             wave_hint=self.gestures.wave_started(obs.time),
             webcam_live=bool(self.webcam is not None and self.webcam.is_live),
@@ -1286,12 +1348,12 @@ class DeskPresence:
             focus_progress=focus_status.progress,
             looking=self.looking and obs.state is State.SEATED,
             game=self.game.view(obs.time),
-            card=card, card_until=card_until,
+            card=ui_fields["card"], card_until=ui_fields["card_until"],
+            **mind_fields,
         ))
 
     def report_camera(self, obs: Observation, pc_locked: bool | None) -> None:
         if pc_locked is None:
-            # Nobody to tell: the helper isn't running, or the PC is asleep. Say it again once it's back.
             self.camera_sent = None
             return
         if obs.state is not self.camera_sent or obs.time - self.camera_sent_at >= CAMERA_EVERY:
@@ -1310,6 +1372,9 @@ class DeskPresence:
             for frame in frames:
                 self.handle(frame)
         finally:
+            self.unlock.clear_pin()
+            if hasattr(self.helper, "stop"):
+                self.helper.stop()
             if self.webcam is not None:
                 self.webcam.close()
             if self._executor is not None:
@@ -1375,29 +1440,33 @@ def build(settings: Settings, display=None) -> DeskPresence:
         on_focus_stop=lambda: holder["app"].stop_focus(),
         call_timeout=settings.focus.call_timeout_seconds,
     )
-    from . import ble_presence, expressions, hands, objects, webcam
+    from . import ble_presence, body, expressions, hands, objects, webcam
 
     habits = None
     if settings.habits.enabled:
-        habits = HabitTracker(settings.habits, wall=helper.local_time,
-                              min_score=settings.presence.min_keypoint_score)
+        habits = HabitTracker(
+            settings.habits, wall=helper.local_time, min_score=settings.presence.min_keypoint_score
+        )
     app = DeskPresence(
         settings, keyboard, helper, events, face_engine=engine, faceprint=faceprint, async_faces=True,
-        display=display, hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
+        display=display,
+        hands=hands.build(settings.gestures, min_pose_score=settings.presence.min_keypoint_score),
         webcam=webcam.build(
             settings.webcam,
             global_practice_mode=settings.practice_mode,
             min_keypoint_score=settings.presence.min_keypoint_score,
         ),
         ble=ble_presence.build(settings.ble),
-        habits=habits, objects=objects.build(settings.objects),
+        habits=habits,
+        objects=objects.build(settings.objects),
         expressions=expressions.build(settings.expressions, settings.gestures.hand_python),
     )
     holder["app"] = app
-    from . import body
-
-    parts = body.build(settings, on_tap=lambda: holder["app"].touched(),
-                       on_hold=lambda: holder["app"].toggle_pause())
+    parts = body.build(
+        settings,
+        on_tap=lambda: holder["app"].touched(),
+        on_hold=lambda: holder["app"].toggle_pause(),
+    )
     for part, why in parts.failed.items():
         events.write("body_part_off", part=part, reason=why)
     app.body = parts if parts.any else None
@@ -1407,5 +1476,5 @@ def build(settings: Settings, display=None) -> DeskPresence:
 
         button = Button(settings.pause_button_pin, bounce_time=0.1)
         button.when_pressed = app.toggle_pause
-        app._button = button  # keep it alive
+        app._button = button
     return app

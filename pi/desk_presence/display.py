@@ -64,6 +64,10 @@ class Snapshot:
     # A daily summary (habits.Card: numbers only) to show until card_until.
     card: object = None
     card_until: float = 0.0
+    # For Buddy's mind (mind.py), numbers and short labels only.
+    things: tuple = ()
+    usual_arrival: float | None = None
+    today_minutes: float | None = None
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
@@ -427,8 +431,9 @@ class Display:
     """One latest-value mailbox; publish never performs rendering or I2C work."""
 
     def __init__(self, settings: DisplaySettings, practice=True, *, clock=time.monotonic,
-                 backend=SSD1306Backend):
+                 backend=SSD1306Backend, mind=None):
         self.settings = settings
+        self.mind = mind
         self.clock = clock
         self.backend_factory = backend
         self._latest = Snapshot(practice=practice)
@@ -445,6 +450,12 @@ class Display:
         self._clear = True
         self._eyes = None
         self.refresh = 1.0 / settings.fps if settings.style == "eyes" else REFRESH_SECONDS
+
+    def configure_mind(self, mind) -> None:
+        """Attach or update MindSettings safely (keeps Display(settings, practice) 2-arg call compatible)."""
+        with self._lock:
+            self.mind = mind
+            self._eyes = None
 
     def publish(self, snapshot: Snapshot) -> None:
         with self._lock:
@@ -518,7 +529,10 @@ class Display:
             if self._eyes is None:
                 from .eyes import EyeAnimator
 
-                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror, mouth=self.settings.mouth)
+                with self._lock:
+                    mind = self.mind
+                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror, mouth=self.settings.mouth,
+                                         mind=mind)
             return self._eyes.render(snapshot, now)
         return render(snapshot, now)
 

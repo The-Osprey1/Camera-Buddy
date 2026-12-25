@@ -262,6 +262,7 @@ def collect_health(
         "practice_mode": settings.practice_mode,
         "unlock_mode": settings.unlock.mode,
         "hand_tracking": settings.gestures.hand_tracking,
+        "mind_enabled": settings.mind.enabled,
         "cpu_temp_c": read_cpu_temp_c(root / "sys" / "class" / "thermal" / "thermal_zone0" / "temp"),
         "loadavg": list(load) if load is not None else None,
         "uptime_seconds": read_uptime_seconds(root / "proc" / "uptime"),

@@ -588,3 +588,29 @@ volume = 0.4
 # stops a lock.
 enabled = false
 pin = 27
+
+[mind]
+# Buddy's inner life behind the eyes: greets you by how long you were gone, dozes
+# while you're away, glances at new things on the desk, slow-blinks back when you look
+# at it, daydreams and does small idle quirks. Only changes the eyes: it never presses
+# a key or changes a lock. false: the older eyes.
+enabled = true
+greet_by_absence = true
+# Gone less than this: just a soft look back.
+notice_seconds = 45.0
+# First arrival of the day this many minutes before or after your usual time (learned
+# from the habit history): "EARLY TODAY!" or "THERE YOU ARE!".
+early_minutes = 45.0
+# While you're away: sleepy after this many minutes, asleep after the second (0 = off).
+doze_after_minutes = 3.0
+sleep_after_minutes = 20.0
+# Glance at a phone, cup, bottle or book when it turns up (needs [objects]). Gone this
+# many seconds counts as new again.
+glance_at_things = true
+forget_seconds = 120.0
+# Slow-blink back when you look straight at Buddy for a few seconds.
+slow_blink = true
+# After this many quiet minutes at the desk, gaze off for a moment (0 = off).
+daydream_after_minutes = 8.0
+# About this many seconds between small idle quirks: a grin, a tilt, a look down (0 = off).
+quirk_seconds = 45.0

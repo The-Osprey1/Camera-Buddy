@@ -18,6 +18,7 @@ import os
 import sys
 
 from desk_presence.hands import read_frame
+from desk_presence.worker import isolate_protocol_stdout
 
 # Face points (MediaPipe's 478-point face mesh) used to judge where the head faces.
 NOSE_TIP, CHIN, FOREHEAD = 1, 152, 10
@@ -80,10 +81,7 @@ def main(argv: list[str]) -> int:
         print("usage: python -m desk_presence.face_worker MODEL", file=sys.stderr)
         return 2
     # Keep the JSON pipe clear of anything MediaPipe prints.
-    proto_fd = os.dup(1)
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    out = os.fdopen(proto_fd, "w", encoding="utf-8", buffering=1)
+    out = isolate_protocol_stdout()
     try:
         try:
             import mediapipe as mp

@@ -1,0 +1,216 @@
+"""Architectural regression tests for the Camera Buddy V2 rewrite."""
+
+from __future__ import annotations
+
+import ast
+import json
+import threading
+import time
+from pathlib import Path
+
+from desk_presence import config, events, helper_link, linux_runtime, protocol
+from desk_presence.app import DeskPresence
+from desk_presence.cards import CardDetection
+from desk_presence.habits import HabitTracker
+from desk_presence.keyboard import PracticeKeyboard
+from desk_presence.objects import DetectedObject
+from desk_presence.pose import Frame
+from desk_presence.presence import State
+from desk_presence.ui_state import UiState
+from desk_presence.unlock import SecurePin
+from helpers import person
+
+PI_DIR = Path(__file__).resolve().parents[1] / "desk_presence"
+
+
+class _FakeHelper:
+    def __init__(self, status=protocol.UNLOCKED):
+        self.status = status
+        self.sent: list[str] = []
+        self.stopped = False
+
+    @property
+    def pc_locked(self):
+        return None if self.status is None else self.status != protocol.UNLOCKED
+
+    @property
+    def input_age(self):
+        return None
+
+    @property
+    def silent_for(self):
+        return 0.0
+
+    def send(self, msg: str) -> None:
+        self.sent.append(msg)
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def test_frame_context_deduplicates_bodies_once_per_frame(tmp_path):
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log))
+    calls = 0
+    real_bodies = app.tracker.bodies
+
+    def counting_bodies(frame):
+        nonlocal calls
+        calls += 1
+        return real_bodies(frame)
+
+    app.tracker.bodies = counting_bodies  # type: ignore[method-assign]
+    app.handle(Frame(10.0, [person()], 100.0))
+    assert calls == 1
+
+
+def test_ui_state_thread_safety():
+    ui = UiState()
+    errors: list[Exception] = []
+
+    def writer(tag: str) -> None:
+        try:
+            for i in range(200):
+                ui.set_action(f"{tag}-{i}", float(i))
+                ui.set_face_hint("BLINK TO UNLOCK", float(i))
+                ui.clear_face_hint_if("BLINK TO UNLOCK")
+                ui.snapshot_fields(float(i))
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=writer, args=(f"t{k}",)) for k in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+    assert not errors
+
+
+def test_secure_pin_redaction_and_zeroization():
+    pin = SecurePin("4829")
+    assert pin.is_set is True
+    assert bool(pin) is True
+    assert pin.get() == "4829"
+    assert "4829" not in repr(pin)
+    assert "4829" not in str(pin)
+    buf_ref = pin._buf
+    assert buf_ref is not None
+    pin.clear()
+    assert pin.is_set is False
+    assert pin.get() is None
+    assert all(b == 0 for b in buf_ref)
+
+
+def test_card_focus_and_summary_wire_into_real_controllers(tmp_path):
+    class _FixedScanner:
+        def __init__(self):
+            self.tokens: list[str] = []
+
+        def scan(self, image, now):
+            if self.tokens:
+                tok = self.tokens.pop(0)
+                return CardDetection(tok, tok.split(":")[1].lower(), "qr")
+            return None
+
+        def reset(self):
+            pass
+
+    scanner = _FixedScanner()
+    settings = config.Settings(
+        practice_mode=False,
+        event_log=str(tmp_path / "events.jsonl"),
+        cards=config.CardSettings(enabled=True, practice_mode=False),
+        habits=config.HabitSettings(enabled=True, folder=str(tmp_path / "habits")),
+    )
+    habits = HabitTracker(settings.habits, min_score=0.3)
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        card_scanner=scanner, habits=habits,
+    )
+    import numpy as np
+
+    dummy = np.zeros((32, 32, 3), dtype=np.uint8)
+    scanner.tokens = ["BUDDY:FOCUS_25"]
+    app.handle(Frame(10.0, [person()], 100.0, dummy))
+    assert app.active_mode == "focus_25"
+    assert app.focus.status(10.0).phase == "focus"
+    assert app.focus.status(10.0).label == "FOCUS 25M"
+
+    scanner.tokens = ["BUDDY:SUMMARY"]
+    app.handle(Frame(15.0, [person()], 100.0, dummy))
+    assert app._display_action[0] == "SUMMARY"
+    card, _start, _until = app.ui.get_card()
+    assert card is not None and card.title == "TODAY"
+
+
+def test_drink_reminder_sets_oled_banner(tmp_path):
+    class _NoObjects:
+        starts = 1
+        running = True
+        active = True
+        why_not = ""
+        seq = 0
+
+        def show(self, image):
+            pass
+
+        def latest(self):
+            self.seq += 1
+            return self.seq, []
+
+        def stop(self):
+            pass
+
+    settings = config.Settings(
+        practice_mode=False,
+        event_log=str(tmp_path / "events.jsonl"),
+        objects=config.ObjectSettings(
+            enabled=True, practice_mode=False, drink_reminder_minutes=1.0, drink_cooldown_minutes=5.0
+        ),
+    )
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        objects=_NoObjects(),
+    )
+    app.handle(Frame(0.0, [person()], 100.0))
+    app.handle(Frame(61.0, [person()], 100.0))
+    assert app._display_action[0] == "DRINK WATER"
+
+
+def test_helper_link_stop_and_resilient_event_log(tmp_path, monkeypatch):
+    link = helper_link.HelperLink("COM_DOES_NOT_EXIST_99", on_pause=lambda: None)
+    link.start()
+    time.sleep(0.05)
+    link.stop()
+    assert link._thread is None
+
+    ev = events.EventLog(str(tmp_path / "events.jsonl"))
+
+    def fail_open(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("builtins.open", fail_open)
+    ev.write("started", ok=True)  # must not raise
+
+
+def test_settings_safe_summary_and_health_mind_flag(tmp_path):
+    s = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    summary = s.safe_summary()
+    assert "mind" in summary and summary["mind"] is True
+    assert "pin" not in json.dumps(summary).lower()
+    health = linux_runtime.collect_health(s, throttle_reader=lambda: 0)
+    assert health["mind_enabled"] is True
+
+
+def test_new_pi_modules_python311_and_offline_audit():
+    new_modules = ("_validation.py", "worker.py", "ui_state.py", "pipeline.py", "mind.py", "cli.py")
+    forbidden_network = {"socket", "ssl", "http", "urllib", "requests", "ftplib", "smtplib"}
+    for name in new_modules:
+        src = (PI_DIR / name).read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=name, feature_version=(3, 11))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".")[0] not in forbidden_network, f"{name} imports {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module.split(".")[0] not in forbidden_network, f"{name} imports {node.module}"

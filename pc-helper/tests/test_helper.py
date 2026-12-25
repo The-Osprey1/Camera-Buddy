@@ -256,6 +256,7 @@ def test_one_copy_runs_in_the_background_until_uninstalled(tmp_path):
     # What double-clicking start-helper.cmd does, with a pretend Startup folder and a signal of
     # its own, so a helper you're running on this PC keeps running.
     shutil.copy(HELPER, tmp_path)
+    shutil.copytree(HELPER.parent / "buddy_helper", tmp_path / "buddy_helper")
     startup = tmp_path / "Startup"
     link = startup / desk_helper.SHORTCUT_NAME
     env = dict(os.environ, DESK_HELPER_SIGNAL=f"Local\\DeskPresenceHelperTest{os.getpid()}")

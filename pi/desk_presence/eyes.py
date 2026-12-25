@@ -268,10 +268,15 @@ class EyeAnimator:
     drifting mood. Works on numbers only: no pictures."""
 
     def __init__(self, rng: random.Random | None = None, mirror: bool = False, clock=time.localtime,
-                 mouth: bool = True):
+                 mouth: bool = True, mind=None):
         self.rng = rng or random.Random()
         self.mirror = mirror
         self.mouth = mouth
+        self.mind = None
+        if mind is not None and getattr(mind, "enabled", False):
+            from .mind import Mind
+
+            self.mind = Mind(mind, rng=self.rng, clock=clock, mirror=mirror)
         self.next_grin = 0.0
         self.clock = clock  # for the hour of the day
         self.last: float | None = None
@@ -295,7 +300,7 @@ class EyeAnimator:
         """Mood drift: cheer rises when you come back or wave, falls on face problems."""
         self.cheer += (0.5 - self.cheer) * min(1.0, dt / 120.0)
         state = snapshot.state
-        if self.last_state is State.AWAY and state is State.SEATED:
+        if self.mind is None and self.last_state is State.AWAY and state is State.SEATED:
             self.cheer = min(1.0, self.cheer + 0.35)
             self.greet_until = now + 1.6  # a happy hop to welcome you back
         self.last_state = state
@@ -306,18 +311,19 @@ class EyeAnimator:
         if look.mood in ("annoyed", "sad"):
             self.cheer = max(0.1, self.cheer - 0.3 * dt)
 
-    def target(self, look: Look, now: float) -> tuple[str, Shape, bool]:
-        """The mood to show (after the react pause) and its shape, tuned by the drift."""
+    def target(self, look: Look, now: float, react: bool = True) -> tuple[str, Shape, bool]:
+        """The mood to show (after the react pause) and its shape, tuned by the drift.
+        react=False: change straight away (the mind already timed it)."""
         if look.mood != self.wanted:
             self.wanted = look.mood
             # Look toward the cause first, unless it's falling asleep.
-            self.react_at = now + (0.0 if look.mood in ("sleep", "sleepy") else REACT_SECONDS)
+            self.react_at = now + (0.0 if look.mood in ("sleep", "sleepy") or not react else REACT_SECONDS)
         if now >= self.react_at:
             self.mood = self.wanted
         mood, bounce = self.mood, look.bounce
         if mood == "calm" and now < self.greet_until:
             mood, bounce = "happy", True
-        elif mood == "calm" and self.cheer > 0.65 and now >= self.next_grin:
+        elif self.mind is None and mood == "calm" and self.cheer > 0.65 and now >= self.next_grin:
             # In a good mood: a quick grin now and then.
             if self.next_grin:
                 self.greet_until = now + 0.8
@@ -335,7 +341,24 @@ class EyeAnimator:
         dt = 0.0 if self.last is None else max(0.0, min(0.5, now - self.last))
         self.last = now
         self.feel(snapshot, look, now, dt)
-        mood, goal, bounce = self.target(look, now)
+        nudge = self.mind.step(snapshot, look, now) if self.mind is not None else None
+        if nudge is not None and nudge == type(nudge)():
+            nudge = None
+        if nudge is not None:
+            look = replace(
+                look,
+                mood=nudge.mood or look.mood,
+                caption=nudge.caption or look.caption,
+                extra=nudge.extra or look.extra,
+                bounce=look.bounce or nudge.bounce,
+            )
+            if nudge.glance is not None:
+                look = replace(look, x=nudge.glance[0], y=nudge.glance[1], wander=False)
+            if look.mood == "sleep":
+                look = replace(look, x=0.0, y=0.3, wander=False)
+        mood, goal, bounce = self.target(look, now, react=nudge is None)
+        if nudge is not None and nudge.tilt:
+            goal = replace(goal, tilt=goal.tilt + nudge.tilt)
         if dt == 0.0:  # first frame: start there
             for f in FIELDS:
                 self.parts[f].value = getattr(goal, f)
@@ -344,11 +367,13 @@ class EyeAnimator:
         # Where to look: the Look's target, wandering when nobody is there, and small
         # glances now and then while you sit with a calm face.
         tx, ty = look.x, look.y
-        if look.wander or (mood == "calm" and not look.caption):
+        steered = nudge is not None and nudge.glance is not None
+        if not steered and (look.wander or (mood == "calm" and not look.caption)):
             if now >= self.next_glance:
                 if look.wander:
+                    slow = 3.0 if nudge is not None and nudge.wander_slow else 1.0
                     self.glance = (self.rng.uniform(-1, 1), self.rng.uniform(-0.6, 0.6))
-                    self.glance_until = self.next_glance = now + self.rng.uniform(1.5, 4.0)
+                    self.glance_until = self.next_glance = now + self.rng.uniform(1.5, 4.0) * slow
                 else:
                     self.glance = (self.rng.uniform(-0.45, 0.45), self.rng.uniform(-0.3, 0.25))
                     self.glance_until = now + self.rng.uniform(0.5, 1.1)
@@ -366,6 +391,10 @@ class EyeAnimator:
         stretch = min(4.0, 0.0625 * math.hypot(self.gaze[0].speed * REACH_X, self.gaze[1].speed * REACH_Y))
 
         openness = self._blink(now, shape)
+        if nudge is not None and nudge.blink_from is not None:
+            from .mind import slow_blink_openness
+
+            openness = min(openness, slow_blink_openness(now - nudge.blink_from))
         breath = math.sin(now * 2 * math.pi / 4.0)  # one slow breath in 4 s
         shape = replace(shape, h=shape.h * (1.0 + 0.03 * breath))
         if look.extra == "hand":  # saying hi: the mouth chatters

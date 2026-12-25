@@ -50,10 +50,10 @@ cp "$HERE/config.example.toml" /opt/desk-presence/config.example.toml.new
 chmod 644 /opt/desk-presence/config.example.toml.new
 mv /opt/desk-presence/config.example.toml.new /opt/desk-presence/config.example.toml
 sync
-chmod +x /opt/desk-presence/setup/*.sh /opt/desk-presence/setup/desk-check /opt/desk-presence/setup/desk-face /opt/desk-presence/setup/desk-ready /opt/desk-presence/setup/desk-body
+chmod +x /opt/desk-presence/setup/*.sh /opt/desk-presence/setup/desk-check /opt/desk-presence/setup/desk-face /opt/desk-presence/setup/desk-ready /opt/desk-presence/setup/desk-body /opt/desk-presence/setup/desk-ble-pair
 # desk-check or desk-face may be the one running this (through update.sh), so swap
 # them in one step instead of writing over them.
-for tool in desk-check desk-face desk-ready desk-body; do
+for tool in desk-check desk-face desk-ready desk-body desk-ble-pair; do
     cp "/opt/desk-presence/setup/$tool" "/usr/local/bin/$tool.new"
     mv "/usr/local/bin/$tool.new" "/usr/local/bin/$tool"
 done

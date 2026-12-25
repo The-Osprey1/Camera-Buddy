@@ -53,6 +53,8 @@ class HelperLink:
         self._port = None
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     @property
     def status(self) -> str | None:
@@ -166,25 +168,46 @@ class HelperLink:
                 log.debug("Could not send to PC helper: %s", e)
 
     def start(self) -> None:
-        threading.Thread(target=self._run, name="helper-link", daemon=True).start()
+        self._stop.clear()
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, name="helper-link", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the background serial listener cleanly and close any open port."""
+        self._stop.set()
+        with self._write_lock:
+            port, self._port = self._port, None
+        if port is not None:
+            try:
+                port.close()
+            except (OSError, ValueError):
+                pass
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
 
     def _run(self) -> None:
         import serial  # pyserial; only needed on the Pi
 
-        while True:
+        while not self._stop.is_set():
             try:
                 with serial.Serial(self.device, timeout=1, write_timeout=WRITE_TIMEOUT) as port:
                     with self._write_lock:
                         self._port = port
                     try:
                         log.info("Listening for the PC helper on %s", self.device)
-                        while True:
+                        while not self._stop.is_set():
                             line = port.readline(protocol.MAX_LINE + 2)
                             if line:
                                 self.handle(line)
                     finally:
                         with self._write_lock:
-                            self._port = None
+                            if self._port is port:
+                                self._port = None
             except (OSError, serial.SerialException) as e:
+                if self._stop.is_set():
+                    break
                 log.debug("PC helper link not available (%s); retrying", e)
-                time.sleep(5)
+                self._stop.wait(5.0)

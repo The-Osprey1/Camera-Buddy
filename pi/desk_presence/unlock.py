@@ -76,18 +76,71 @@ def _fake_note(check: FaceCheck) -> dict:
     return note
 
 
+class SecurePin:
+    """In-memory PIN buffer that zeroizes its bytes on clear/failure and redacts repr/str."""
+
+    __slots__ = ("_buf",)
+
+    def __init__(self, value: str | None = None) -> None:
+        self._buf: bytearray | None = None
+        if value is not None:
+            self.set(value)
+
+    def set(self, value: str | None) -> None:
+        self.clear()
+        if value is not None:
+            self._buf = bytearray(value.encode("ascii"))
+
+    def get(self) -> str | None:
+        if self._buf is None:
+            return None
+        return self._buf.decode("ascii")
+
+    def clear(self) -> None:
+        if self._buf is not None:
+            for i in range(len(self._buf)):
+                self._buf[i] = 0
+            self._buf.clear()
+            self._buf = None
+
+    @property
+    def is_set(self) -> bool:
+        return self._buf is not None
+
+    def __bool__(self) -> bool:
+        return self._buf is not None
+
+    def __repr__(self) -> str:
+        return "<SecurePin [redacted]>"
+
+    def __str__(self) -> str:
+        return "[redacted]"
+
+
 class UnlockPolicy:
     def __init__(self, settings: UnlockSettings, enrolled: bool, live: bool):
         self.s = settings
         # Live: types your PIN for real. Otherwise practice: writes down what it would do.
         self.live = live
         self.active = enrolled and settings.mode != "off"
-        self.pin: str | None = None
+        self._pin = SecurePin()
         self.locked_at: float | None = None  # when the Pi locked the PC (or would have)
         self.off_until_hand_unlock = False
         self.last_status: str | None = None
         self.saw_lock_screen = False
         self._new_return()
+
+    @property
+    def pin(self) -> str | None:
+        return self._pin.get()
+
+    @pin.setter
+    def pin(self, value: str | None) -> None:
+        self._pin.set(value)
+
+    def clear_pin(self) -> None:
+        """Overwrite and forget the in-memory PIN immediately."""
+        self._pin.clear()
 
     def _new_return(self) -> None:
         self.seated_since: float | None = None
@@ -111,17 +164,17 @@ class UnlockPolicy:
         self._new_return()
 
     def set_pin(self, pin: str) -> None:
-        self.pin = pin
+        self._pin.set(pin)
 
     @property
     def needs_pin(self) -> bool:
-        return self.active and self.live and self.pin is None
+        return self.active and self.live and not self._pin.is_set
 
     def _ready(self, status: str | None) -> bool:
         if not self.active or self.locked_at is None or self.off_until_hand_unlock:
             return False
         if self.live:
-            return status == protocol.LOCK_SCREEN and self.pin is not None
+            return status == protocol.LOCK_SCREEN and self._pin.is_set
         return True
 
     def wants_faces(self, obs: Observation, status: str | None) -> bool:
@@ -226,8 +279,8 @@ class UnlockPolicy:
         return d
 
     def unlock_failed(self) -> None:
-        """The PIN didn't work: forget it, and stop until you unlock by hand."""
-        self.pin = None
+        """The PIN didn't work: overwrite and forget it, and stop until you unlock by hand."""
+        self._pin.clear()
         self.off_until_hand_unlock = True
 
 
