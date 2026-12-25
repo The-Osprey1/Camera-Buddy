@@ -160,3 +160,23 @@ def test_display_configure_mind_and_eye_animator():
     img = disp.picture(snap, 5.0)
     assert img.size == (128, 64)
     assert disp._eyes is not None and disp._eyes.mind is not None
+
+
+def test_mind_cup_glance_and_invalid_objects_and_clock_rollback():
+    m = mind.Mind(config.MindSettings(forget_seconds=60.0, quirk_seconds=0.0, daydream_after_minutes=0.0))
+    calm = eyes.Look("calm")
+    assert m.step(None, calm, 1.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 1.0), None, 1.0) == mind.NOTHING
+    assert m.step(_calm_snap(State.SEATED, 2.0, things="not-a-list"), calm, 2.0) == mind.NOTHING
+
+    cup = _calm_snap(State.SEATED, 10.0, things=(("cup", 0.7, 0.6),))
+    assert m.step(cup, calm, 10.0).glance is not None
+    after = m.step(cup, calm, 11.0)
+    assert after.mood == "pleased" and after.extra == "cup"
+
+    # Backward clock jump clears stale plan and future timers so mind never freezes
+    m.step(_calm_snap(State.SEATED, 5.0), calm, 5.0)
+    assert m.plan == []
+    assert m.next_thing <= 5.0
+    # And a cup arriving right at t=5.0 immediately gets noticed instead of blocked until t=15.0
+    assert m.step(cup, calm, 5.0).glance is not None

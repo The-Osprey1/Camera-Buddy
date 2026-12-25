@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from .presence import State
 
 # Where the eyes sit on the 128 x 64 screen, and how far they can look.
-LEFT_X, RIGHT_X, EYES_Y = 46, 82, 22
+LEFT_X, RIGHT_X, EYES_Y = 46, 82, 21
 EYE_W, EYE_H, RADIUS = 25, 30, 7
 REACH_X, REACH_Y = 13, 6
 # The mouth sits centred under the eyes; it follows the gaze a little less than they do.
@@ -61,15 +61,16 @@ SHAPES = {
     "calm": Shape(),
     "happy": Shape(bottom=0.5, smile=1.0, gape=0.6, mw=18),
     "worried": Shape(top=0.12, slant=0.35, h=EYE_H - 2, smile=-0.35, gape=0.0, mw=11),
-    "sleepy": Shape(top=0.62, slant=0.12, smile=0.0, mw=10),
-    "sleep": Shape(closed=1.0, smile=0.0, gape=0.3, mw=6),
+    "sleepy": Shape(top=0.60, slant=0.16, bottom=0.08, smile=0.0, mw=10),
+    "sleep": Shape(closed=1.0, smile=0.0, gape=0.28, mw=6),
     "surprised": Shape(w=EYE_W + 3, h=EYE_H + 4, smile=0.0, gape=1.0, mw=9),
-    "focused": Shape(top=0.3, bottom=0.22, smile=0.0, mw=10),
+    "focused": Shape(top=0.28, slant=-0.10, bottom=0.20, smile=0.05, mw=10),
+    "tired": Shape(top=0.48, slant=0.22, bottom=0.10, smile=-0.15, mw=10),
     "curious": Shape(lean=0.16, tilt=4.0, smile=0.25, gape=0.3, mw=9),
-    "annoyed": Shape(top=0.38, slant=-0.5, smile=-0.6, mw=12),
+    "annoyed": Shape(top=0.36, slant=-0.52, smile=-0.6, mw=12),
     # You're looking straight at Buddy: soft smiling eyes and a closed smile.
-    "pleased": Shape(bottom=0.28, smile=1.0, gape=0.0, mw=16),
-    "sad": Shape(top=0.25, slant=0.55, h=EYE_H - 4, bottom=0.0, smile=-1.0, mw=14),
+    "pleased": Shape(bottom=0.30, smile=1.0, gape=0.0, mw=16),
+    "sad": Shape(top=0.24, slant=0.56, h=EYE_H - 4, bottom=0.0, smile=-1.0, mw=14),
 }
 FIELDS = ("w", "h", "top", "slant", "bottom", "closed", "lean", "tilt", "smile", "gape", "mw")
 
@@ -83,7 +84,7 @@ class Look:
     alert: bool = False  # caption on a lit bar, for problems
     wander: bool = False  # nobody to look at: glance about
     # A little drawing beside the eyes: "hand" (waving), "note" (music), "heart", "sweat",
-    # "question", "bang" (!) or "zzz".
+    # "question", "bang" (!), "zzz", "cup", "sparkle", "crown", or "hourglass".
     extra: str = ""
     progress: float | None = None  # a bar above the caption, for a gesture being held
     bounce: bool = False  # the eyes hop, for joy
@@ -140,6 +141,8 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     paused = s.pause_until is not None and now < s.pause_until
     you = toward(s.look_x, mirror)
     locked = s.pc_status in ("LOCKED", "LOCK_SCREEN")
+    raw_progress = getattr(s, "focus_progress", None)
+    progress = raw_progress if (raw_progress is not None and math.isfinite(raw_progress)) else None
 
     game = getattr(s, "game", None)
     if game is not None:
@@ -188,9 +191,19 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     if action == "HELD: ON CALL":
         return Look("calm", you, caption="CALL: LOCK HELD")
     if action == "FOCUS DONE":
-        return Look("happy", you, caption="FOCUS DONE!", bounce=True)
+        return Look("happy", you, caption="FOCUS DONE!", extra="sparkle", bounce=True)
     if action == "BREAK DONE":
         return Look("happy", you, caption="BREAK OVER", bounce=True)
+    if action == "DRINK WATER":
+        return Look("curious", you, caption="DRINK WATER", extra="cup")
+    if action == "REST EYES 20S":
+        return Look("pleased", you, caption="REST EYES 20S", extra="sparkle")
+    if action == "BEDTIME":
+        return Look("sleepy", you, caption="BEDTIME", extra="zzz")
+    if action in ("FOCUS 25M", "FOCUS 45M"):
+        return Look("focused", you, caption=action, extra="hourglass", progress=progress)
+    if action == "SUMMARY":
+        return Look("pleased", you, caption="SUMMARY")
     if action in ("WOULD LOCK", "LOCK SENT"):
         return Look("sleep", caption="TEST: WOULD LOCK" if action == "WOULD LOCK" else "LOCKED", extra="zzz")
     if locked:
@@ -199,7 +212,6 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
         return Look("sleep", extra="zzz")
     if s.wave_hint:
         return Look("curious", you, 0.0)
-    progress = s.focus_progress if (s.focus_progress is not None and math.isfinite(s.focus_progress)) else None
     wander = s.state is State.AWAY
     gx = 0.0 if wander else you
     gy = 0.0 if wander else (-0.9 if s.state is State.STOOD_UP else 0.1)
@@ -288,6 +300,8 @@ class EyeAnimator:
         self.next_blink: float | None = None
         self.blink_at = float("-inf")
         self._blink_length = BLINK_SECONDS
+        self._next_blink_length: float | None = None
+        self._last_target = (0.0, 0.0)
         self.next_glance = 0.0
         self.glance = (0.0, 0.0)
         self.glance_until = 0.0
@@ -337,6 +351,18 @@ class EyeAnimator:
         return mood, shape, bounce
 
     def render(self, snapshot, now: float):
+        if not isinstance(now, (int, float)) or isinstance(now, bool) or not math.isfinite(now):
+            now = 0.0 if self.last is None else self.last
+        now = float(now)
+        if self.last is not None and now < self.last:
+            self.last = now
+            self.blink_at = float("-inf")
+            self.next_blink = None
+            self.next_glance = now
+            self.glance_until = now
+            self.react_at = min(self.react_at, now)
+            self.greet_until = min(self.greet_until, now)
+            self.next_grin = 0.0
         look = choose(snapshot, now, self.mirror)
         dt = 0.0 if self.last is None else max(0.0, min(0.5, now - self.last))
         self.last = now
@@ -383,6 +409,21 @@ class EyeAnimator:
                     tx, ty = self.glance
                 else:
                     tx, ty = tx + self.glance[0], ty + self.glance[1]
+        # Occasional quick micro-blink after a big saccade for lifelike gaze shifts.
+        saccade = math.hypot(tx - self._last_target[0], ty - self._last_target[1])
+        self._last_target = (tx, ty)
+        if (
+            dt > 0.0
+            and saccade > 0.65
+            and shape.closed < 0.5
+            and now - self.blink_at > 0.45
+            and self.next_blink is not None
+            and self.next_blink - now > 0.4
+            and self.rng.random() < 0.25
+        ):
+            self.next_blink = now + 0.06
+            self._next_blink_length = BLINK_SECONDS * 0.78
+
         x = self.gaze[0].step(tx, dt) if dt else tx
         y = self.gaze[1].step(ty, dt) if dt else ty
         if not dt:
@@ -399,158 +440,213 @@ class EyeAnimator:
         shape = replace(shape, h=shape.h * (1.0 + 0.03 * breath))
         if look.extra == "hand":  # saying hi: the mouth chatters
             shape = replace(shape, gape=0.25 + 0.6 * abs(math.sin(now * 11)))
-        return draw_shape(look, shape, x, y + 0.08 * breath, openness, now, stretch=stretch, bounce=bounce,
+        breath_amp = 0.13 if shape.closed > 0.6 else 0.08
+        return draw_shape(look, shape, x, y + breath_amp * breath, openness, now, stretch=stretch, bounce=bounce,
                           mouth=self.mouth)
 
     def _blink(self, now: float, shape: Shape) -> float:
-        """1 open, 0 shut. Shuts quickly, opens a little slower; sometimes blinks twice."""
+        """1 open, 0 shut. Fast close, brief soft hold, slower ease-out open."""
         if self.next_blink is None:
             self.next_blink = now + self.rng.uniform(2.0, 5.0)
         if now >= self.next_blink:
             self.blink_at = self.next_blink
             t = self.clock()
             tired = 1.0 / max(0.4, energy_at(t.tm_hour + t.tm_min / 60))
-            if self.rng.random() < 0.22:
+            if self._next_blink_length is not None:
+                self._blink_length = self._next_blink_length
+                self._next_blink_length = None
+                self.next_blink = now + self.rng.uniform(2.5, 6.5)
+            elif self.rng.random() < 0.22:
+                self._blink_length = BLINK_SECONDS * (1.6 if tired > 1.5 else 1.0)
                 self.next_blink = now + BLINK_SECONDS + 0.12  # a double blink
             else:
+                self._blink_length = BLINK_SECONDS * (1.6 if tired > 1.5 else 1.0)
                 self.next_blink = now + self.rng.uniform(2.5, 6.5)
-            self._blink_length = BLINK_SECONDS * (1.6 if tired > 1.5 else 1.0)
         into = now - self.blink_at
-        if into >= self._blink_length or shape.closed > 0.9:
+        if into < 0.0 or into >= self._blink_length or shape.closed > 0.9:
             return 1.0
-        shut = self._blink_length * 0.35
+        shut = self._blink_length * 0.30
+        hold = self._blink_length * 0.42
         if into < shut:
-            return 1.0 - (into / shut) ** 2
-        u = (into - shut) / (self._blink_length - shut)
+            u = into / shut
+            return 1.0 - u * u
+        if into < hold:
+            return 0.0
+        u = (into - hold) / (self._blink_length - hold)
         return 1.0 - (1.0 - u) ** 2
 
 
 def _hand(d, now: float) -> None:
-    """A small hand at the right edge, waving about its wrist."""
-    angle = math.radians(25 * math.sin(now * 2 * math.pi * 2.0))  # two waves a second
-    wx, wy = 117, 30
+    """Friendly waving palm at the right edge."""
+    from . import oled_art
 
-    def at(px, py):  # a point on the upright hand, turned about the wrist
-        return (wx + px * math.cos(angle) - py * math.sin(angle), wy + px * math.sin(angle) + py * math.cos(angle))
-
-    d.polygon([at(-5, 0), at(5, 0), at(5, -9), at(-5, -9)], fill=1)  # palm
-    for fx, length in ((-4, 7), (-1, 9), (2, 8), (5, 6)):
-        d.line([at(fx, -9), at(fx, -9 - length)], fill=1, width=2)  # fingers
-    d.line([at(-5, -4), at(-9, -8)], fill=1, width=2)  # thumb
+    oled_art.draw_hand(d, 109, 14, now)
 
 
 def _note(d, now: float) -> None:
-    """A music note hopping at the right edge."""
-    top = 8 + round(3 * abs(math.sin(now * math.pi * 2)))
-    d.ellipse((110, top + 12, 117, top + 17), fill=1)
-    d.line((116, top, 116, top + 15), fill=1, width=2)
-    d.line((116, top, 122, top + 4), fill=1, width=2)
+    """Bobbing eighth note at the right edge."""
+    from . import oled_art
+
+    oled_art.draw_note(d, 112, 6, now)
 
 
 def _heart(d, now: float) -> None:
-    """A heart beating at the top right."""
-    beat = 1.0 + 0.25 * max(0.0, math.sin(now * 2 * math.pi * 1.6)) ** 4
-    cx, cy, r = 117, 9, 3.2 * beat
-    d.ellipse((cx - 2 * r, cy - r, cx, cy + r), fill=1)
-    d.ellipse((cx, cy - r, cx + 2 * r, cy + r), fill=1)
-    d.polygon([(cx - 2 * r + 0.3, cy + 0.6), (cx + 2 * r - 0.3, cy + 0.6), (cx, cy + 2.6 * r)], fill=1)
+    """Pulsing heart at the top right."""
+    from . import oled_art
+
+    oled_art.draw_heart(d, 110, 2, now)
 
 
 def _sweat(d, now: float, right: int, top: int) -> None:
-    """A drop sliding down beside the right eye."""
-    fall = (now * 6) % 14
-    x, y = right + 4, top + 2 + fall
-    d.polygon([(x, y - 4), (x - 2.5, y + 1), (x + 2.5, y + 1)], fill=1)
-    d.ellipse((x - 2.5, y - 1, x + 2.5, y + 3), fill=1)
+    """A falling sweat drop sliding beside the right eye."""
+    from . import oled_art
+
+    oled_art.draw_sweat(d, min(118, right + 3), max(0, top), now)
 
 
 def _zzz(d, now: float) -> None:
-    """Little Z's drifting up and away at the top right."""
-    from .display import _text
+    """Floating staggered Zzz at the top right."""
+    from . import oled_art
 
-    for i in range(2):
-        rise = ((now * 0.8 + i * 0.5) % 1.0)
-        _text(d, "Z", 106 + round(10 * rise), 14 - round(14 * rise))
+    oled_art.draw_zzz(d, 108, 1, now)
+
+
+def _cup(d, now: float) -> None:
+    """Steaming cup at the right edge."""
+    from . import oled_art
+
+    oled_art.draw_cup(d, 109, 14, now)
+
+
+def _sparkle(d, now: float) -> None:
+    """Twinkling four-point stars at the right edge."""
+    from . import oled_art
+
+    oled_art.draw_sparkle(d, 109, 6, now)
+
+
+def _crown(d, now: float) -> None:
+    """Victory crown at the top right."""
+    from . import oled_art
+
+    oled_art.draw_crown(d, 109, 2, now)
+
+
+def _hourglass(d, now: float) -> None:
+    """Animated focus hourglass at the right edge."""
+    from . import oled_art
+
+    oled_art.draw_hourglass(d, 111, 11, now)
 
 
 def _throw(d, throw: str, cx: float, cy: float, mirror: bool = False) -> None:
-    """A small rock (fist), paper (flat hand) or scissors (two fingers) about 18 pixels
-    tall, centred on (cx, cy). mirror: the thumb on the other side."""
-    side = -1 if mirror else 1
-    if throw == "rock":
-        d.rounded_rectangle((cx - 7, cy - 3, cx + 7, cy + 8), radius=3, fill=1)
-        for k in (-5, -2, 1, 4):  # four knuckles along the top
-            d.ellipse((cx + k - 2, cy - 7, cx + k + 2, cy - 2), fill=1)
-        for k in (-3, 0, 3):  # gaps between the curled fingers
-            d.line((cx + k, cy - 6, cx + k, cy), fill=0)
-        d.line((cx - 6 * side, cy + 3, cx + 2 * side, cy + 3), fill=0)  # the thumb across
-    elif throw == "paper":
-        d.rectangle((cx - 6, cy - 1, cx + 6, cy + 8), fill=1)
-        for fx, length in ((-5, 6), (-2, 8), (1, 8), (4, 6)):
-            d.line((cx + fx * side, cy - 1, cx + fx * side, cy - 1 - length), fill=1, width=2)
-        d.line((cx - 6 * side, cy + 3, cx - 10 * side, cy - 1), fill=1, width=2)  # thumb
-    elif throw == "scissors":
-        d.rounded_rectangle((cx - 6, cy + 1, cx + 6, cy + 9), radius=3, fill=1)
-        d.line((cx - 2, cy + 1, cx - 7, cy - 9), fill=1, width=3)
-        d.line((cx + 2, cy + 1, cx + 7, cy - 9), fill=1, width=3)
+    """Crisp 18x18 RPS gesture sprite centered on (cx, cy)."""
+    from . import oled_art
+
+    oled_art.draw_throw(d, round(cx - 9), round(cy - 9), throw, size=18, flip_x=mirror)
 
 
 def _game(d, g, now: float) -> None:
     """Rock, paper, scissors: Buddy's throw on the right, yours on the left, and the
-    score in the top corners. During the count, Buddy pumps a fist."""
-    from .display import _text
+    score in the top corners. During the count, Buddy pumps a fist strictly by beat_progress."""
+    from . import oled_art
+    from .display import _text, text_width
 
     if g.phase == "count":
-        into = g.beat_progress  # a pump each count word, synced to round_start
+        into = g.beat_progress if math.isfinite(g.beat_progress) else 0.0
         _throw(d, "rock", 114, 24 + round(5 * math.sin(into * math.pi)))
     elif g.buddy:
-        _throw(d, g.buddy, 114, 24)
+        _throw(d, g.buddy, 114, 26 if g.phase == "over" else 24)
     if g.you and g.phase in ("result", "over"):
-        _throw(d, g.you, 13, 24, mirror=True)
+        _throw(d, g.you, 14, 26 if g.phase == "over" else 24, mirror=True)
     elif g.phase in ("shoot", "result"):
         _text(d, "?", 10, 18)
     _text(d, str(g.you_score), 2, 1)
-    _text(d, str(g.buddy_score), 121, 1)
+    buddy_score = str(g.buddy_score)
+    _text(d, buddy_score, 126 - text_width(buddy_score), 1)
+    if g.phase == "over":
+        if g.outcome == "you":
+            oled_art.draw_crown(d, 10, 0, now)
+            oled_art.draw_sparkle(d, 5, 37, now)
+        elif g.outcome == "buddy":
+            oled_art.draw_crown(d, 100, 0, now)
+            oled_art.draw_sparkle(d, 106, 37, now)
+    elif g.phase == "result":
+        if g.outcome == "you":
+            oled_art.draw_sparkle(d, 5, 35, now)
+        elif g.outcome == "buddy":
+            oled_art.draw_sparkle(d, 106, 35, now)
 
 
 def _mark(d, now: float, mark: str) -> None:
     """A bobbing ? or ! at the top right."""
-    from .display import _text
+    from . import oled_art
 
-    _text(d, mark, 116, 2 + round(2 * math.sin(now * 2 * math.pi)))
+    oled_art.draw_mark(d, 113, 2, now, kind=mark)
 
 
 def _eye(d, box: tuple[float, float, float, float], shape: Shape, side: int) -> None:
-    """One eye: a rounded block, then lids cut away from above and below."""
+    """One eye: a rounded block with lids, smooth cheeks, and a subtle catchlight notch."""
     left, top, right, bottom = (round(v) for v in box)
+    w = right - left
     h = bottom - top
-    if h < 4 or shape.closed > 0.6:
-        mid = bottom - 3 if shape.closed > 0.6 else (top + bottom) // 2
+    if shape.closed > 0.6:
+        # Soft relaxed sleeping eyelid with gently rounded downward curve.
+        mid = bottom - 3
+        cx = (left + right) / 2
+        half_w = max(4.0, w * 0.44)
+        pts = [(cx + (i / 4 - 1.0) * half_w, mid + 1.4 * (1.0 - (i / 4 - 1.0) ** 2)) for i in range(9)]
+        d.line(pts, fill=1, width=3)
+        for ex, ey in (pts[0], pts[-1]):
+            d.ellipse((ex - 1, ey - 1, ex + 1, ey + 1), fill=1)
+        return
+    if h < 4:
+        mid = (top + bottom) // 2
         d.rounded_rectangle((left, mid - 1, right, mid + 1), radius=1, fill=1)
         return
-    d.rounded_rectangle((left, top, right, bottom), radius=min(RADIUS, h // 2), fill=1)
+    d.rounded_rectangle((left, top, right, bottom), radius=min(RADIUS, max(1, h // 2), max(1, w // 2)), fill=1)
     # Top lid: a straight edge, lower at the outside for a positive slant.
     lid = shape.top * h
     tilt = shape.slant * h * 0.5
     inner, outer = (right, left) if side < 0 else (left, right)
-    lid_inner, lid_outer = top + lid - tilt, top + lid + tilt
-    if max(lid_inner, lid_outer) > top + 0.5:
+    lid_inner = max(top - 1.0, min(bottom - 2.0, top + lid - tilt))
+    lid_outer = max(top - 1.0, min(bottom - 2.0, top + lid + tilt))
+    has_lid = max(lid_inner, lid_outer) > top + 0.5
+    if has_lid:
         d.polygon([(inner, top - 2), (outer, top - 2), (outer, lid_outer), (inner, lid_inner)], fill=0)
-    # Cheeks: an arch pushed up from below leaves a smiling eye.
+    # Cheeks: a smooth arch pushed up from below leaves a smiling eye.
     if shape.bottom > 0.02:
         rise = shape.bottom * h
-        d.ellipse((left - 6, bottom - rise, right + 6, bottom + h), fill=0)
+        pad = max(3, round(w * 0.2))
+        d.ellipse((left - pad, bottom - rise, right + pad, bottom + max(h, 12)), fill=0)
+    # Subtle catchlight notch on awake/open expressive eyes from a unified upper-left light.
+    lid_clear = max(lid_inner, lid_outer) if has_lid else float(top)
+    cheek_top = (bottom - shape.bottom * h) if shape.bottom > 0.02 else float(bottom)
+    if shape.closed < 0.2 and shape.top < 0.25 and w >= 14 and (cheek_top - lid_clear) >= 12:
+        hl_x = left + 4
+        hl_y = round(lid_clear) + 4
+        if hl_x + 2 < right - 3 and hl_y + 2 < cheek_top - 2:
+            d.rectangle((hl_x, hl_y, hl_x + 2, hl_y + 2), fill=0)
 
 
 def _winked(d, box) -> None:
-    """A shut eye curved up like a happy "^", for a wink."""
+    """A shut eye curved up like a cheerful '^', with smooth rounded ends."""
     left, top, right, bottom = box
+    cx = (left + right) / 2
     mid = (top + bottom) / 2
-    d.arc((left + 1, mid - 5, right - 1, mid + 13), 200, 340, fill=1, width=4)
+    half_w = max(5.0, (right - left) * 0.42)
+    arch_h = max(4.0, min(8.0, (bottom - top) * 0.28))
+    pts = []
+    for i in range(13):
+        u = i / 6 - 1.0
+        pts.append((cx + u * half_w, mid + arch_h * 0.45 - arch_h * (1.0 - u * u)))
+    d.line(pts, fill=1, width=3)
+    for ex, ey in (pts[0], pts[-1]):
+        d.ellipse((ex - 1, ey - 1, ex + 1, ey + 1), fill=1)
 
 
 def _mouth(d, shape: Shape, cx: float, cy: float) -> None:
-    """A small mouth: a curve that smiles or frowns, filled in when it's open."""
+    """A crisp expressive mouth: warm smiles, soft frowns, surprised 'o', and chatter."""
     half = max(2.0, shape.mw / 2)
     depth = 4.0 * shape.smile  # the middle sits this far below the corners
     roundish = max(0.0, 1.0 - abs(shape.smile))  # an open straight mouth is an "o"
@@ -560,12 +656,17 @@ def _mouth(d, shape: Shape, cx: float, cy: float) -> None:
         return max(0.0, 1 - u * u)
 
     lower = [(cx + u * half, cy + depth * bow(u) + 5.5 * shape.gape * bow(u) ** 0.6) for u in steps]
-    if shape.gape < 0.15:  # shut: a curved band two pixels thick
-        d.polygon(lower + [(px, py - 2.2) for px, py in reversed(lower)], fill=1)
+    if shape.gape < 0.15:  # shut: a sleek 2px curved band with rounded tips
+        d.polygon(lower + [(px, py - 2.1) for px, py in reversed(lower)], fill=1)
+        for ex, ey in (lower[0], lower[-1]):
+            d.ellipse((ex - 0.8, ey - 1.9, ex + 0.8, ey - 0.1), fill=1)
         return
     upper = [(cx + u * half, cy + 0.35 * depth * bow(u) - 3 * shape.gape * roundish * bow(u) ** 0.5)
              for u in reversed(steps)]
     d.polygon(lower + upper, fill=1)
+
+
+_RIGHT_EXTRAS = ("hand", "note", "heart", "question", "bang", "zzz", "cup", "sparkle", "crown", "hourglass")
 
 
 def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1.0, now: float = 0.0,
@@ -573,6 +674,7 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
     """A new 128 x 64 one-bit Pillow image of the eyes, extras and caption."""
     from PIL import Image, ImageDraw
 
+    from . import oled_art
     from .display import _text, text_width
 
     image = Image.new("1", (128, 64))
@@ -593,13 +695,17 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
     extra = look.extra or ("zzz" if look.mood == "sleep" else "")
     if look.game is not None:
         extra = ""  # the throws use both edges
-    elif extra in ("hand", "note", "heart", "question", "bang", "zzz"):
+    elif extra in _RIGHT_EXTRAS:
         dx -= 8  # make room at the right edge
     right_edge, eye_top = 0, 0
     for side, cx in ((-1, LEFT_X), (1, RIGHT_X)):
-        grow = 1.0 + shape.lean * (1 if side * x > 0.15 else -1 if side * x < -0.15 else 0)
-        w = shape.w * grow - stretch * 0.5 + (1 - openness) * 3  # blinks squash wider
-        h = shape.h * grow * openness + stretch
+        turn = side * x
+        persp = 1.0 + (0.03 * abs(x) if turn > 0.15 else -0.05 * abs(x) if turn < -0.15 else 0.0)
+        w_persp = 1.0 - (0.05 * abs(x) if turn < -0.15 else 0.0)
+        grow = persp + shape.lean * (1 if turn > 0.15 else -1 if turn < -0.15 else 0)
+        h_grow = min(1.14, grow)
+        w = shape.w * grow * w_persp - stretch * 0.5 + (1 - openness) * 3  # blinks squash wider
+        h = shape.h * h_grow * openness + stretch
         cy = EYES_Y + dy + (-shape.tilt / 2 if side < 0 else shape.tilt / 2)
         box = (cx + dx - w / 2, cy - h / 2, cx + dx + w / 2, cy + h / 2)
         if look.wink and side < 0:
@@ -620,6 +726,14 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         _sweat(d, now, right_edge, eye_top)
     elif extra == "zzz":
         _zzz(d, now)
+    elif extra == "cup":
+        _cup(d, now)
+    elif extra == "sparkle":
+        _sparkle(d, now)
+    elif extra == "crown":
+        _crown(d, now)
+    elif extra == "hourglass":
+        _hourglass(d, now)
     elif extra == "question":
         _mark(d, now, "?")
     elif extra == "bang":
@@ -627,8 +741,7 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
     if look.game is not None:
         _game(d, look.game, now)
     if look.progress is not None and math.isfinite(look.progress):
-        d.rectangle((14, CAPTION_Y - 5, 113, CAPTION_Y - 3), outline=1)
-        d.rectangle((14, CAPTION_Y - 5, 14 + round(99 * max(0.0, min(1.0, look.progress))), CAPTION_Y - 3), fill=1)
+        oled_art.draw_progress_bar(d, 14, CAPTION_Y - 5, 100, 4, look.progress)
     if look.caption:
         width = text_width(look.caption)
         left = max(0, (128 - min(width, 124)) // 2)

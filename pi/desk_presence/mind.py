@@ -134,6 +134,7 @@ class Mind:
         self.next_quirk: float | None = None
         self.last_quirk = ""
         self.last_pick: dict[str, int] = {}
+        self._last_now: float | None = None
 
     def _play(self, now: float, steps: list[tuple[float, Nudge]], replace: bool = False) -> None:
         if self.plan and not replace:
@@ -159,25 +160,34 @@ class Mind:
         self.next_daydream = None
 
     def step(self, snapshot, look, now: float) -> Nudge:
-        if not self.s.enabled or not _is_finite(now):
+        if not getattr(self.s, "enabled", False) or snapshot is None or look is None or not _is_finite(now):
             return NOTHING
         now = float(now)
-        # Guard against backward clock jumps so plans/timers never lock up.
-        if self.away_since is not None and now < self.away_since:
-            self.away_since = now
-        if self.quiet_since is not None and now < self.quiet_since:
-            self.quiet_since = now
-        if self.looking_since is not None and now < self.looking_since:
-            self.looking_since = now
+        # Guard against backward clock jumps so plans/timers/memory never lock up.
+        if self._last_now is not None and now < self._last_now:
+            if self.away_since is not None and now < self.away_since:
+                self.away_since = now
+            if self.quiet_since is not None and now < self.quiet_since:
+                self.quiet_since = now
+            if self.looking_since is not None and now < self.looking_since:
+                self.looking_since = now
+            self.plan.clear()
+            self.seen.clear()
+            self.next_thing = min(self.next_thing, now)
+            self.next_slow_blink = min(self.next_slow_blink, now)
+            self.next_daydream = None
+            self.next_quirk = None
+        self._last_now = now
 
+        state = getattr(snapshot, "state", None)
         self._arrivals(snapshot, now)
         self._things(snapshot, now)
         free = (
-            not look.caption
-            and not look.alert
-            and look.mood in ("calm", "pleased")
-            and look.game is None
-            and look.progress is None
+            not getattr(look, "caption", "")
+            and not getattr(look, "alert", False)
+            and getattr(look, "mood", "") in ("calm", "pleased")
+            and getattr(look, "game", None) is None
+            and getattr(look, "progress", None) is None
         )
         if not free:
             self._busy(now)
@@ -186,11 +196,13 @@ class Mind:
         current = self._current(now)
         if current is not None:
             return current
-        if snapshot.state is State.AWAY:
+        if state is State.AWAY:
             return self._doze(now)
-        if snapshot.state not in HERE:
+        if state not in HERE:
             return NOTHING
-        face = snapshot.face_result if snapshot.face_result and now < snapshot.face_until else snapshot.face
+        face_until = getattr(snapshot, "face_until", 0.0)
+        face_result = getattr(snapshot, "face_result", "")
+        face = face_result if face_result and _is_finite(face_until) and now < float(face_until) else getattr(snapshot, "face", "")
         if face in UNSURE:
             return Nudge(mood="curious", tilt=4.0, extra="question")
         for idea in (self._slow_blink, self._daydream, self._quirk):
@@ -199,14 +211,15 @@ class Mind:
         return NOTHING
 
     def _arrivals(self, s, now: float) -> None:
-        if s.state is State.AWAY:
+        state = getattr(s, "state", None)
+        if state is State.AWAY:
             if self.away_since is None:
                 self.away_since = now
-        elif s.state in HERE and self.away_since is not None:
+        elif state in HERE and self.away_since is not None:
             gone = max(0.0, now - self.away_since)
             self.away_since = None
             self._busy(now)
-            if self.s.greet_by_absence:
+            if getattr(self.s, "greet_by_absence", False):
                 self._greet(s, gone, now)
 
     def _greet(self, s, gone: float, now: float) -> None:
@@ -261,17 +274,24 @@ class Mind:
         if self.away_since is None:
             return NOTHING
         gone = max(0.0, now - self.away_since) / 60.0
-        if 0 < self.s.sleep_after_minutes <= gone:
+        sleep_after = getattr(self.s, "sleep_after_minutes", 0.0)
+        doze_after = getattr(self.s, "doze_after_minutes", 0.0)
+        if _is_finite(sleep_after) and 0 < float(sleep_after) <= gone:
             return Nudge(mood="sleep", extra="zzz")
-        if 0 < self.s.doze_after_minutes <= gone:
+        if _is_finite(doze_after) and 0 < float(doze_after) <= gone:
             return Nudge(mood="sleepy", wander_slow=True)
         return NOTHING
 
     def _things(self, s, now: float) -> None:
-        if not self.s.glance_at_things:
+        if not getattr(self.s, "glance_at_things", False):
+            return
+        forget = getattr(self.s, "forget_seconds", 60.0)
+        forget_s = float(forget) if _is_finite(forget) else 60.0
+        raw_things = getattr(s, "things", ())
+        if not isinstance(raw_things, (tuple, list)):
             return
         new = None
-        for item in getattr(s, "things", ()) or ():
+        for item in raw_things:
             if not isinstance(item, (tuple, list)) or len(item) != 3:
                 continue
             label, x, y = item
@@ -279,19 +299,20 @@ class Mind:
                 continue
             last = self.seen.get(label)
             self.seen[label] = now
-            if (last is None or now - last > self.s.forget_seconds) and new is None:
+            if (last is None or now - last > forget_s) and new is None:
                 new = (label, float(x), float(y))
-        if new is None or self.away_since is not None or s.state not in HERE or now < self.next_thing:
+        if new is None or self.away_since is not None or getattr(s, "state", None) not in HERE or now < self.next_thing:
             return
         from .eyes import toward
 
         label, x, y = new
         spot = (toward(max(0.0, min(1.0, x)), self.mirror), max(-1.0, min(1.0, (y - 0.5) * 2.0)))
-        after = (
-            Nudge(mood="curious", tilt=3.0, extra="question")
-            if label == "cell phone"
-            else Nudge(mood="pleased")
-        )
+        if label == "cell phone":
+            after = Nudge(mood="curious", tilt=3.0, extra="question")
+        elif label == "cup":
+            after = Nudge(mood="pleased", extra="cup")
+        else:
+            after = Nudge(mood="pleased")
         self._play(now, [(0.9, Nudge(glance=spot)), (0.7, after)])
         self.next_thing = now + THING_GAP_SECONDS
 
@@ -308,8 +329,11 @@ class Mind:
         return True
 
     def _daydream(self, s, now: float) -> bool:
-        after = self.s.daydream_after_minutes * 60.0
-        if after <= 0 or s.state is not State.SEATED:
+        daydream_min = getattr(self.s, "daydream_after_minutes", 0.0)
+        if not _is_finite(daydream_min):
+            return False
+        after = float(daydream_min) * 60.0
+        if after <= 0 or getattr(s, "state", None) is not State.SEATED:
             return False
         if self.quiet_since is None:
             self.quiet_since = now
@@ -323,7 +347,8 @@ class Mind:
         return True
 
     def _quirk(self, s, now: float) -> bool:
-        if self.s.quirk_seconds <= 0:
+        quirk_s = getattr(self.s, "quirk_seconds", 0.0)
+        if not _is_finite(quirk_s) or float(quirk_s) <= 0:
             return False
         if self.next_quirk is None:
             self.next_quirk = now + self._gap()

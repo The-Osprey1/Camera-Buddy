@@ -248,3 +248,86 @@ def test_game_fist_pump_uses_beat_progress_not_wall_clock():
     assert render_fist(0.0, now=1.0) != render_fist(0.5, now=1.0)
     # Same beat_progress at different wall-clock `now` produces identical fist pixels.
     assert render_fist(0.25, now=0.0) == render_fist(0.25, now=0.3)
+
+
+@pytest.mark.parametrize("action, mood, caption, extra", [
+    ("DRINK WATER", "curious", "DRINK WATER", "cup"),
+    ("REST EYES 20S", "pleased", "REST EYES 20S", "sparkle"),
+    ("BEDTIME", "sleepy", "BEDTIME", "zzz"),
+    ("FOCUS 25M", "focused", "FOCUS 25M", "hourglass"),
+    ("FOCUS 45M", "focused", "FOCUS 45M", "hourglass"),
+    ("SUMMARY", "pleased", "SUMMARY", ""),
+    ("FOCUS DONE", "happy", "FOCUS DONE!", "sparkle"),
+])
+def test_v2_action_looks_and_extras(action, mood, caption, extra):
+    look = choose(seen(action=action, action_until=20.0, focus_progress=0.4), 10.0)
+    assert (look.mood, look.caption, look.extra) == (mood, caption, extra)
+    if action in ("FOCUS 25M", "FOCUS 45M"):
+        assert look.progress == pytest.approx(0.4)
+    img0 = draw(look, look.x, look.y, now=0.0)
+    img1 = draw(look, look.x, look.y, now=0.5)
+    assert img0.size == (128, 64) and img0.mode == "1"
+    assert img0.getbbox() is not None
+    if extra in ("cup", "sparkle", "hourglass"):
+        assert img0.crop((100, 0, 128, 40)).tobytes() != img1.crop((100, 0, 128, 40)).tobytes()
+
+
+def test_new_extras_rps_victory_and_unknown_extra_safety():
+    from desk_presence.games import GameView
+
+    for name in ("hand", "heart", "note", "sweat", "zzz", "cup", "sparkle", "crown", "hourglass", "question", "bang"):
+        img = draw(Look("calm", extra=name), 0.0, 0.0, now=0.4)
+        assert img.size == (128, 64) and img.mode == "1"
+        assert img.crop((95, 0, 128, 40)).getbbox() is not None, name
+
+    # Unknown extra and unknown mood never crash
+    safe = draw(Look("mystery_mood", extra="mystery_extra"), 0.0, 0.0, now=0.2)
+    assert safe.size == (128, 64) and safe.mode == "1"
+
+    # RPS victory draws celebratory crown on the winner's side
+    buddy_win = GameView("over", "I WIN 3-1!", "rock", "paper", "buddy", 1, 3)
+    you_win = GameView("over", "YOU WIN 3-1!", "paper", "rock", "you", 3, 1)
+    b_img = draw(choose(seen(game=buddy_win), 1.0), 0.0, 0.0, now=0.2)
+    y_img = draw(choose(seen(game=you_win), 1.0), 0.0, 0.0, now=0.2)
+    assert b_img.crop((100, 0, 120, 14)).getbbox() is not None
+    assert y_img.crop((8, 0, 28, 14)).getbbox() is not None
+
+
+def test_animator_handles_nan_and_backward_clock():
+    eyes = EyeAnimator(rng=random.Random(1), clock=NOON)
+    img1 = eyes.render(seen(), 20.0)
+    assert img1.size == (128, 64)
+    img2 = eyes.render(seen(), float("nan"))
+    assert img2.size == (128, 64)
+    img3 = eyes.render(seen(), 5.0)
+    assert img3.size == (128, 64)
+    assert eyes.last == 5.0
+
+
+def test_eyes_and_mind_ast_and_import_hygiene():
+    import ast
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    pi_dir = Path(__file__).resolve().parents[1]
+    banned = {"socket", "ssl", "http", "urllib", "requests", "ftplib", "smtplib"}
+    for name in ("eyes.py", "mind.py"):
+        src = (pi_dir / "desk_presence" / name).read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=name, feature_version=(3, 11))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".")[0] not in banned, (name, alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module.split(".")[0] not in banned, (name, node.module)
+
+    check = subprocess.run(
+        [
+            sys.executable, "-S", "-c",
+            "import desk_presence.eyes, desk_presence.mind, sys; "
+            "assert 'PIL' not in sys.modules; assert 'luma' not in sys.modules",
+        ],
+        cwd=pi_dir, capture_output=True, text=True,
+    )
+    assert check.returncode == 0, check.stderr

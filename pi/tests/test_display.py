@@ -627,3 +627,53 @@ def test_integrated_frame_pipeline_matches_without_oled_for_all_hardware_states(
     else:
         assert results[0][0] == ["Windows+L", "Ctrl", "Ctrl", "PIN"]
         assert protocol.LOCKING in results[0][1] and protocol.UNLOCKING in results[0][1]
+
+
+def test_font_punctuation_glyphs_present_and_distinct_from_question_mark():
+    from PIL import Image, ImageDraw
+
+    punctuation = ("'", ",", "(", ")", "*", "_", "=")
+    q_glyph = display._FONT["?"]
+    for ch in punctuation:
+        glyph = display._FONT[ch]
+        assert len(glyph) == 7
+        assert all(byte <= 0x1F for byte in glyph)
+        assert glyph != q_glyph
+
+    def draw_str(text):
+        img = Image.new("1", (128, 16))
+        display._text(ImageDraw.Draw(img), text, 2, 2)
+        return img.tobytes()
+
+    assert draw_str("I DIDN'T SEE") != draw_str("I DIDN?T SEE")
+    assert draw_str("(A,B)*_=1") != draw_str("?A?B????1")
+
+
+def test_status_middle_band_icons_for_starting_and_camera_error():
+    for phase in ("starting", "camera_error"):
+        image = render(Snapshot(phase=phase), 10)
+        assert image.crop((0, 0, 2, 64)).getbbox() is None
+        assert image.crop((126, 0, 128, 64)).getbbox() is None
+        assert image.crop((0, 63, 128, 64)).getbbox() is None
+        assert image.crop((4, 45, 28, 54)).getbbox() is not None
+
+
+def test_render_card_layout_bounds_and_edge_cases():
+    from desk_presence.habits import Card
+
+    samples = [
+        Card("TODAY", 192, 4, 52, 82, tuple([0] * 4 + [60, 45, 30, 55, 20, 10] + [0] * 14)),
+        Card("TODAY", 45, 1, 45, 100, (15, 0, 0, 0, 0, 0, 60) + (0,) * 17),
+        Card("YESTERDAY", 5000, 99, 900, None, (60,) * 24),
+        Card("TODAY", 0, 0, 0, 0, (0,) * 24),
+        Card("TODAY", 60, 2, 30, 50, (float("nan"), -5, 999, float("inf")) + (0,) * 20),
+    ]
+    for card in samples:
+        image = display.render_card(card)
+        assert image.size == (128, 64) and image.mode == "1"
+        assert image.crop((0, 0, 2, 64)).getbbox() is None
+        assert image.crop((126, 0, 128, 64)).getbbox() is None
+        assert image.crop((0, 63, 128, 64)).getbbox() is None
+        # Inverted title pill leaves corner pixel unlit and body lit.
+        assert not image.getpixel((4, 1))
+        assert image.getpixel((5, 1))

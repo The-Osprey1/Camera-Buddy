@@ -165,6 +165,10 @@ _FONT = {
         "9": "0E11110F01010E", " ": "00000000000000", ":": "00040400040400",
         "/": "01010204081010", ".": "00000000000C0C", "?": "0E110102040004", "!": "04040404040004",
         "-": "0000001F000000", "+": "0004041F040400", "%": "18190204081303",
+        "'": "04040800000000", ",": "00000000040408",
+        "(": "02040808080402", ")": "08040202020408",
+        "*": "0004150E150400", "_": "0000000000001F",
+        "=": "00001F001F0000",
     }.items()
 }
 
@@ -285,35 +289,83 @@ def render_card(card, now: float = 0.0):
     posture, and a bar for each hour of the day."""
     from PIL import Image, ImageDraw
 
+    from . import oled_art
     from .habits import minutes_text
 
     image = Image.new("1", (128, 64))
     draw = ImageDraw.Draw(image)
-    _text(draw, card.title, 4, 1)
+
+    # Top row: inverted rounded title pill on the left, clean "AT DESK" label on the right.
+    title_text = str(card.title).upper()
+    max_title_w = 64
+    title_w = min(max_title_w, text_width(title_text))
+    pill_x0, pill_y0 = 4, 1
+    pill_x1, pill_y1 = min(123, pill_x0 + title_w + 5), 9
+    draw.rectangle((pill_x0, pill_y0, pill_x1, pill_y1), fill=1)
+    for corner in ((pill_x0, pill_y0), (pill_x1, pill_y0), (pill_x0, pill_y1), (pill_x1, pill_y1)):
+        draw.point(corner, fill=0)
+    _text(draw, title_text, pill_x0 + 3, 2, fill=0, width=max_title_w)
     label = "AT DESK"
-    if text_width(card.title) + text_width(label) + 8 <= 120:
-        _text(draw, label, 124 - text_width(label), 1)
-    draw.line((4, 10, 123, 10), fill=1)
-    _text(draw, minutes_text(card.desk_minutes), 4, 14, scale=2)
-    right = f"{card.breaks} BREAK{'' if card.breaks == 1 else 'S'}"
-    _text(draw, right, 124 - text_width(right), 18)
-    _text(draw, f"LONGEST {minutes_text(card.longest_minutes)}", 4, 31)
-    posture = "UPRIGHT -" if card.upright is None else f"UPRIGHT {card.upright}%"
-    _text(draw, posture, 4, 40)
-    if card.upright is not None:  # a small gauge beside the number
-        x0 = 8 + text_width(posture)
-        draw.rectangle((x0, 41, 123, 45), outline=1)
-        draw.rectangle((x0, 41, x0 + round((123 - x0) * card.upright / 100), 45), fill=1)
-    # Hour by hour from the start of the day: 24 bars, 5 pixels apart, up to 12 high.
-    base = 63
-    draw.line((4, base, 123, base), fill=1)
-    for i, minutes in enumerate(card.hours[:24]):
-        h = round(12 * min(60, max(0, minutes)) / 60)
+    if pill_x1 + 6 + text_width(label) <= 123:
+        _text(draw, label, 124 - text_width(label), 2)
+    draw.line((4, 11, 123, 11), fill=1)
+
+    # Hero desk-time readout on the left, coffee icon + breaks on the right.
+    hero = minutes_text(card.desk_minutes)
+    hero_w = min(80, text_width(hero, scale=2))
+    _text(draw, hero, 4, 14, scale=2, width=80)
+    hero_end = 4 + hero_w
+    breaks_full = f"{card.breaks} BREAK{'' if card.breaks == 1 else 'S'}"
+    breaks_short = f"{card.breaks} BRK"
+    if hero_end + 18 + text_width(breaks_full) <= 124:
+        bx = 124 - text_width(breaks_full)
+        oled_art.draw_icon(draw, bx - 12, 15, "coffee")
+        _text(draw, breaks_full, bx, 17)
+    elif hero_end + 18 + text_width(breaks_short) <= 124:
+        bx = 124 - text_width(breaks_short)
+        oled_art.draw_icon(draw, bx - 12, 15, "coffee")
+        _text(draw, breaks_short, bx, 17)
+    else:
+        avail = max(0, 124 - hero_end - 4)
+        _text(draw, breaks_short, max(hero_end + 4, 124 - text_width(breaks_short)), 17, width=avail)
+
+    # Longest continuous stretch row with clock icon.
+    oled_art.draw_icon(draw, 4, 30, "clock")
+    _text(draw, "LONGEST", 16, 31)
+    longest = minutes_text(card.longest_minutes)
+    _text(draw, longest, 124 - text_width(longest), 31)
+
+    # Posture row with posture icon and rounded progress gauge.
+    oled_art.draw_icon(draw, 4, 40, "posture")
+    if card.upright is None:
+        _text(draw, "UPRIGHT -", 16, 41)
+    else:
+        pct = max(0, min(100, round(card.upright)))
+        posture = f"UPRIGHT {pct}%"
+        _text(draw, posture, 16, 41)
+        bar_x0 = 20 + text_width(posture)
+        bar_w = 124 - bar_x0
+        if bar_w >= 8:
+            oled_art.draw_progress_bar(draw, bar_x0, 41, bar_w, 7, pct / 100.0)
+
+    # Hour-by-hour activity histogram: 24 bars (4px wide, 5px stride), row 63 kept clear.
+    base = 62
+    draw.line((4, base, 122, base), fill=1)
+    max_bar_h = 11
+    for i, raw_minutes in enumerate(card.hours[:24]):
+        try:
+            minutes = float(raw_minutes)
+        except (TypeError, ValueError, OverflowError):
+            minutes = 0.0
+        if not math.isfinite(minutes) or minutes <= 0.0:
+            h = 0
+        else:
+            h = max(1, round(max_bar_h * min(60.0, minutes) / 60.0))
+        x = 4 + i * 5
         if h:
-            x = 4 + i * 5
             draw.rectangle((x, base - h, x + 3, base - 1), fill=1)
         elif i % 6 == 0:
-            draw.point((4 + i * 5 + 1, base - 1), fill=1)  # a tick every 6 hours
+            draw.point((x + 1, base - 1), fill=1)  # subtle 6-hour tick
     return image
 
 
@@ -368,6 +420,18 @@ def render(snapshot: Snapshot, now: float):
         draw.line((77, 46, 77, 52), fill=1)
     elif view.detail:
         _text(draw, view.detail, 4, 46)
+    elif snapshot.phase == "starting":
+        from . import oled_art
+
+        oled_art.draw_icon(draw, 4, 45, "camera")
+        for dot in range(3):
+            dx = 18 + dot * 6
+            draw.rectangle((dx, 48, dx + 1, 49), fill=1)
+    elif snapshot.phase == "camera_error":
+        from . import oled_art
+
+        oled_art.draw_icon(draw, 4, 46, "warning")
+        oled_art.draw_icon(draw, 17, 46, "camera")
     _text(draw, view.footer, 4, 56, width=88 if view.progress else 120)
     if view.progress:
         count, target = view.progress
