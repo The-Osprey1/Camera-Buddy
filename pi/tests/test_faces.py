@@ -498,6 +498,13 @@ def test_silent_fas_box_margin_and_fusion():
     assert faces.fuse_spoof_scores([0.8, -3.0]) < 0.0
     assert faces.fuse_spoof_scores([2.0, 1.8], silent_score=-2.5) == pytest.approx(-2.5)
     assert faces.fuse_spoof_scores([3.0, 3.0], silent_score=2.0) == pytest.approx(2.5)
+    # Mild indoor tight-crop wobble is overridden by strong wide-crop + SilentFAS consensus.
+    assert faces.fuse_spoof_scores([-0.8, 7.3], silent_score=8.0) > 5.0
+    assert faces.fuse_spoof_scores([-0.3, 2.7], silent_score=5.9) > 3.5
+    # Strong tight spoof, negative wide crop, or negative SilentFAS still veto cleanly.
+    assert faces.fuse_spoof_scores([-2.0, 7.0], silent_score=8.0) < 0.0
+    assert faces.fuse_spoof_scores([-0.5, -1.0], silent_score=8.0) < 0.0
+    assert faces.fuse_spoof_scores([-0.5, 5.0], silent_score=1.5) < 0.0
 
 
 def test_temporal_anti_spoof_frozen_frames_attacks_and_recovery():

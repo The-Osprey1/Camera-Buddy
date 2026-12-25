@@ -30,14 +30,14 @@ from .presence import State
 # Where the eyes sit on the 128 x 64 screen, and how far they can look.
 LEFT_X, RIGHT_X, EYES_Y = 46, 82, 21
 EYE_W, EYE_H, RADIUS = 25, 30, 7
-REACH_X, REACH_Y = 13, 6
+REACH_X, REACH_Y = 16, 9
 # The mouth sits centred under the eyes; it follows the gaze a little less than they do.
 MOUTH_Y = 44
 MOUTH_FOLLOW = 0.7
 CAPTION_Y = 55
 BLINK_SECONDS = 0.16
 # A new mood waits this long while the eyes turn toward its cause: look first, then react.
-REACT_SECONDS = 0.25
+REACT_SECONDS = 0.08
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,7 @@ def toward(look_x: float | None, mirror: bool = False) -> float:
     that flips its picture."""
     if look_x is None or not _is_finite(look_x):
         return 0.0
-    x = (0.5 - float(look_x)) * 2.5
+    x = (0.5 - float(look_x)) * 3.0
     return max(-1.0, min(1.0, -x if mirror else x))
 
 
@@ -125,7 +125,7 @@ def toward_y(look_y: float | None, state) -> float:
     if look_y is None or not _is_finite(look_y):
         return 0.1
     y = max(0.0, min(1.0, float(look_y)))
-    return max(-0.55, min(0.55, (y - 0.45) * 1.4))
+    return max(-0.75, min(0.75, (y - 0.45) * 2.0))
 
 
 def _with_on_air(look: Look, s) -> Look:
@@ -231,6 +231,11 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
         return Look("sleep", extra="zzz")
     if s.wave_hint:
         return Look("curious", you, 0.0)
+    raw_hand_x = getattr(s, "hand_x", None)
+    if _is_finite(raw_hand_x) and 0.0 <= float(raw_hand_x) <= 1.0:
+        hx = toward(float(raw_hand_x), mirror)
+        hy = toward_y(getattr(s, "hand_y", None), State.SEATED)
+        return Look("curious", hx, hy)
     wander = s.state is State.AWAY
     gx = 0.0 if wander else you
     gy = 0.0 if wander else toward_y(getattr(s, "look_y", None), s.state)
@@ -311,8 +316,8 @@ class EyeAnimator:
         self.next_grin = 0.0
         self.clock = clock  # for the hour of the day
         self.last: float | None = None
-        self.parts = {f: Spring(getattr(SHAPES["calm"], f), 140.0, 0.62) for f in FIELDS}
-        self.gaze = (Spring(0.0, 260.0, 0.8), Spring(0.0, 260.0, 0.8))
+        self.parts = {f: Spring(getattr(SHAPES["calm"], f), 240.0, 0.68) for f in FIELDS}
+        self.gaze = (Spring(0.0, 420.0, 0.78), Spring(0.0, 420.0, 0.78))
         self.mood = "calm"  # the mood shown
         self.wanted = "calm"
         self.react_at = 0.0
@@ -329,6 +334,7 @@ class EyeAnimator:
         self._area_baseline: float | None = None
         self._near_engaged = 0.0
         self._last_look_xy: tuple[float, float] | None = None
+        self._last_user_xy: tuple[float, float] | None = None
         self._last_looking = False
         self.last_state = None
         self.last_action = ""
@@ -469,6 +475,20 @@ class EyeAnimator:
             for f in FIELDS:
                 self.parts[f].value = getattr(goal, f)
         shape = Shape(**{f: self.parts[f].step(getattr(goal, f), dt) for f in FIELDS})
+
+        # Cancel any random idle glance immediately when the user moves.
+        if not look.wander and _is_finite(look.x) and _is_finite(look.y):
+            ux, uy = float(look.x), float(look.y)
+            if self._last_user_xy is not None:
+                user_shift = math.hypot(ux - self._last_user_xy[0], uy - self._last_user_xy[1])
+                if user_shift > 0.05:
+                    self.glance_until = now
+                    self.next_glance = max(self.next_glance, now + 3.0)
+                    if user_shift > 0.12:
+                        self.activity_boost = min(1.0, self.activity_boost + 0.5)
+            self._last_user_xy = (ux, uy)
+        else:
+            self._last_user_xy = None
 
         # Where to look: the Look's target, wandering when nobody is there, and small
         # glances now and then while you sit with a calm face.

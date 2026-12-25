@@ -41,7 +41,7 @@ class SteadyState:
     Darkness counts at once.
     """
 
-    CHANGE_SECONDS = 0.5
+    CHANGE_SECONDS = 0.2
 
     def __init__(self, presence: PresenceSettings):
         self.p = presence

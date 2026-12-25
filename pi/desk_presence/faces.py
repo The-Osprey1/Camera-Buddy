@@ -971,12 +971,16 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
     """Combines primary multi-crop MiniFAS scores with optional SilentFAS ensemble output.
 
     Conservative when any scale/model flags fake, so a photo or phone bezel caught on
-    the wider crop can't be hidden by a high tight-crop score.
+    the wider crop can't be hidden by a high tight-crop score. Allows strong wide-crop +
+    SilentFAS consensus to override a mild indoor wobble on the legacy tight crop.
     """
     if not primary_scores:
         return 0.0 if silent_score is None else float(silent_score)
     if len(primary_scores) == 1:
-        primary = float(primary_scores[0])
+        tight = float(primary_scores[0])
+        wide = tight
+        blended = tight
+        primary = tight
     else:
         tight = float(primary_scores[0])
         wide = float(np.mean(primary_scores[1:]))
@@ -985,7 +989,11 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
     if silent_score is None:
         return primary
     s = float(silent_score)
-    if primary < 0.0 or s < 0.0:
+    if s < 0.0:
+        return min(primary, s)
+    if primary < 0.0:
+        if len(primary_scores) > 1 and s >= 2.0 and wide >= 0.0 and tight > -1.5:
+            return 0.35 * max(0.0, blended) + 0.65 * s
         return min(primary, s)
     return 0.5 * (primary + s)
 

@@ -1141,14 +1141,14 @@ def test_new_hand_config_backward_compat_and_validation(tmp_path):
     assert loaded.gestures.hand_pose_gate is True
     assert loaded.gestures.hand_missing_wrist_mode == "probe"
     assert loaded.gestures.hand_roi_refresh_frames == 10
-    assert loaded.gestures.hand_smooth_window == 5
+    assert loaded.gestures.hand_smooth_window == 3
 
     # build() passes all configured options into HandTracker.
     tracker = hands.build(loaded.gestures, min_pose_score=0.35)
     assert tracker is not None
     assert tracker.input_size == 256 and tracker.min_pose_score == 0.35
     assert tracker.pose_gate is True and tracker.missing_wrist_mode == "probe"
-    assert tracker.roi_refresh_frames == 10 and tracker.smooth_window == 5
+    assert tracker.roi_refresh_frames == 10 and tracker.smooth_window == 3
 
     # Reject bool, nan, inf, bad enums, and out-of-range values.
     bad_configs = (

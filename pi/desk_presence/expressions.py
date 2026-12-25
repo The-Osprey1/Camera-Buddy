@@ -239,7 +239,7 @@ class ExpressionDetector:
 
     def toward(self, r: FaceReading) -> bool:
         return (abs(r.turn - 0.5) <= self.s.max_turn and self.s.min_nod <= r.nod <= self.s.max_nod
-                and r.gaze_away < 0.6)
+                and r.gaze_away < 0.72)
 
     def update(self, r: FaceReading | None, now: float) -> list[str]:
         if r is not None and _finite_number(r.turn) and _finite_number(r.nod):
@@ -270,7 +270,7 @@ class ExpressionDetector:
         shut, open_ = max(r.blink_a, r.blink_b), min(r.blink_a, r.blink_b)
         if open_ < 0.4 and shut < 0.4:
             self._wink_armed = True
-        if r.smile < 0.3:
+        if r.smile < 0.25:
             self._smile_armed = True
             self._smile_since = None
         watching = self.looking or toward
@@ -289,13 +289,13 @@ class ExpressionDetector:
                 out.append("wink")
             return out
         self._wink_since = None
-        if self.s.smile and self._smile_armed and r.smile >= 0.55:
+        if self.s.smile and self._smile_armed and r.smile >= 0.45:
             self._smile_since = now if self._smile_since is None else self._smile_since
             if now - self._smile_since >= self.s.smile_seconds:
                 self._smile_armed = False
                 self._quiet_until = now + self.s.cooldown_seconds
                 out.append("smile")
-        elif r.smile < 0.55:
+        elif r.smile < 0.45:
             self._smile_since = None
         return out
 

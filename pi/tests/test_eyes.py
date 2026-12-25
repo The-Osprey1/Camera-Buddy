@@ -343,9 +343,27 @@ def test_toward_y_and_2d_gaze_choose():
     assert toward_y(float("nan"), State.SEATED) == 0.1
     assert toward_y(float("inf"), State.SEATED) == 0.1
     assert toward_y(0.45, State.SEATED) == pytest.approx(0.0)
-    assert toward_y(0.1, State.SEATED) == pytest.approx(-0.49)
-    assert toward_y(0.9, State.SEATED) == pytest.approx(0.55)
-    assert toward_y(-0.5, State.SEATED) == pytest.approx(-0.55)
+    assert toward_y(0.1, State.SEATED) == pytest.approx(-0.7)
+    assert toward_y(0.9, State.SEATED) == pytest.approx(0.75)
+    assert toward_y(-0.5, State.SEATED) == pytest.approx(-0.75)
+
+    # Early raised-hand eye reaction looks curiously toward hand_x / hand_y
+    hand_look = choose(seen(hand_x=0.2, hand_y=0.25), 10.0)
+    assert hand_look.mood == "curious"
+    assert hand_look.x > 0.5
+    assert hand_look.y < -0.3
+
+    # Idle random glance cancels immediately on real user movement
+    anim = EyeAnimator(rng=random.Random(1), clock=NOON)
+    anim.next_blink = 1e9
+    anim.render(seen(look_x=0.5, look_y=0.45), 10.0)
+    anim.glance = (0.4, -0.3)
+    anim.glance_until = 12.0
+    anim.next_glance = 12.0
+    anim.render(seen(look_x=0.75, look_y=0.45), 10.2)
+    assert anim.glance_until == 10.2
+    assert anim.next_glance >= 13.2
+    assert anim.activity_boost > 0.0
 
     # choose() maps look_y cleanly while preserving resting 0.1 for None
     assert choose(seen(look_y=None), 10.0).y == 0.1

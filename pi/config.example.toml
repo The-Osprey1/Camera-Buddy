@@ -156,7 +156,7 @@ hand_pose_gate = true
 #   "probe" checks slowly at hand_idle_fps and speeds up as soon as a hand appears (default),
 #   "allow" runs at full hand_fps, "skip" waits for a raised wrist.
 hand_missing_wrist_mode = "probe"
-hand_idle_fps = 2.0
+hand_idle_fps = 5.0
 # Keep running at full hand_fps for this long after a hand was last seen.
 hand_gate_grace_seconds = 2.0
 # Crop around the last detected hand between frames for faster inference; checks the full picture
@@ -165,7 +165,7 @@ hand_roi_enabled = true
 hand_roi_padding = 0.5
 hand_roi_refresh_frames = 10
 # Frames used for majority smoothing of hand signs and finger counts (1 turns smoothing off).
-hand_smooth_window = 5
+hand_smooth_window = 3
 min_sign_score = 0.6
 palm_hold_seconds = 1.5
 # Switch single gestures off (waving can't be: it does nothing but say hello).
@@ -379,13 +379,13 @@ fps = 6.0
 input_size = 192
 # How straight on you must face Buddy (0 = straight, 0.5 = side on), and the
 # up and down range of your head (about 0.5 is level).
-max_turn = 0.14
-min_nod = 0.35
-max_nod = 0.68
-look_seconds = 0.5
-wink_seconds = 0.2
-smile_seconds = 0.6
-cooldown_seconds = 2.5
+max_turn = 0.22
+min_nod = 0.28
+max_nod = 0.74
+look_seconds = 0.25
+wink_seconds = 0.15
+smile_seconds = 0.35
+cooldown_seconds = 1.5
 wink = true
 smile = true
 look_back = true

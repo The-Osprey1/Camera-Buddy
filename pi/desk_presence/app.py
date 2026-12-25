@@ -1355,6 +1355,20 @@ class DeskPresence:
             if obs.state is State.SEATED and not paused
             else None
         )
+        hand_x: float | None = None
+        hand_y: float | None = None
+        if not paused and obs.state in (State.SEATED, State.STOOD_UP) and self.hands is not None:
+            reader = getattr(self.hands, "reading", None)
+            hand_reading = reader() if callable(reader) else None
+            if hand_reading is not None:
+                raised = [
+                    h for h in (getattr(hand_reading, "hands", None) or ())
+                    if hasattr(h, "x") and hasattr(h, "y") and h.y < 0.85
+                ]
+                if raised:
+                    top_hand = min(raised, key=lambda h: h.y)
+                    hand_x = top_hand.x
+                    hand_y = top_hand.y
         with self._state_lock:
             pause_until = self.pause.until
         mind_fields = self._mind_snapshot_fields(obs.time)
@@ -1368,6 +1382,8 @@ class DeskPresence:
             holding=holding[0] if holding else "", hold=holding[1] if holding else 0.0,
             macro_holding=air_macros.hold_caption(macro_prog) if macro_prog is not None else "",
             macro_progress=macro_prog.progress if macro_prog is not None else 0.0,
+            hand_x=hand_x,
+            hand_y=hand_y,
             wave_hint=self.gestures.wave_started(obs.time),
             webcam_live=bool(self.webcam is not None and self.webcam.is_live),
             on_call=focus_status.on_call,

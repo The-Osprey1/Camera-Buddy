@@ -152,8 +152,11 @@ def test_head_box_skips_a_face_too_small_to_read():
 
 def test_looking_straight_at_buddy_for_half_a_second():
     moments, d = play([face()] * 8)
-    assert moments == [(0.5, "look")]
+    assert moments == [(0.3, "look")]  # 0.25s threshold on 0.1s frames
     assert d.looking
+    # Desk-offset turn (0.18) now registers as looking; far turned (0.25) still ignored.
+    offset_moments, _ = play([face(turn=0.68)] * 8)
+    assert [m for _, m in offset_moments] == ["look"]
     moments, _ = play([face(turn=0.75)] * 8)  # head turned to the side
     assert moments == []
     moments, _ = play([face(nod=0.8)] * 8)  # looking down at the keyboard
@@ -196,7 +199,7 @@ def test_a_smile_held_for_a_moment_then_again_only_after_a_rest():
     smile = face(smile=0.8)
     moments, _ = play([face()] * 6 + [smile] * 10)
     assert [m for _, m in moments] == ["look", "smile"]
-    assert moments[1][0] == pytest.approx(1.2)  # 0.6 s of smiling
+    assert moments[1][0] == pytest.approx(1.0)  # 0.35s of smiling on 0.1s frames
     moments, _ = play([face()] * 6 + [smile] * 10 + [face()] * 25 + [smile] * 10)
     assert [m for _, m in moments] == ["look", "smile", "smile"]
     moments, _ = play([face()] * 6 + [smile] * 3 + [face()] + [smile] * 3)  # too short each time
@@ -213,7 +216,7 @@ def test_nothing_fires_during_the_cooldown():
     readings = [face()] * 6 + [face(blink_a=0.8, blink_b=0.1)] * 4 + [face(smile=0.8)] * 40
     moments, _ = play(readings)
     times = dict((m, t) for t, m in moments)
-    assert times["smile"] - times["wink"] >= 2.5
+    assert times["smile"] - times["wink"] >= 1.5
 
 
 def test_last_gaze_tracks_clamps_and_clears():

@@ -762,14 +762,14 @@ class HandTracker(SubprocessWorker):
         input_size: int = DEFAULT_INPUT_SIZE,
         pose_gate: bool = True,
         missing_wrist_mode: str = "probe",
-        idle_fps: float = 2.0,
+        idle_fps: float = 5.0,
         gate_grace_seconds: float = 2.0,
         min_pose_score: float = 0.3,
         min_arm_score: float = 0.2,
         roi_enabled: bool = True,
         roi_padding: float = 0.5,
         roi_refresh_frames: int = 10,
-        smooth_window: int = 5,
+        smooth_window: int = 3,
     ):
         _validate_tracker_options(
             fps, input_size, pose_gate, missing_wrist_mode, idle_fps,

@@ -57,6 +57,9 @@ class Snapshot:
     # Active air-macro hold caption and normalized progress (0 to 1).
     macro_holding: str = ""
     macro_progress: float = 0.0
+    # Highest raised hand position (0 to 1) for immediate early eye tracking.
+    hand_x: float | None = None
+    hand_y: float | None = None
     # A gesture pose being held ("hands_up", "phone", "lock"), and how far along (0 to 1).
     holding: str = ""
     hold: float = 0.0

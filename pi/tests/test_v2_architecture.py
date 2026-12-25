@@ -375,3 +375,36 @@ def test_minimal_fake_body_macros_and_expressions_stay_safe_in_app(tmp_path):
     assert display.published[-1].macro_holding == ""
     assert display.published[-1].macro_progress == 0.0
     assert display.published[-1].user_gaze is None
+
+
+def test_raised_hand_position_forwards_to_display_snapshot(tmp_path):
+    from desk_presence.hands import Hand, HandReading
+
+    class _FakeHands:
+        running = True
+        why_not = ""
+        starts = 1
+
+        def __init__(self, reading):
+            self._reading = reading
+
+        def show(self, *a, **kw):
+            pass
+
+        def reading(self):
+            return self._reading
+
+        def stop(self):
+            pass
+
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    raised = Hand(0.25, 0.35, 0.25, 0.5, 0.1, None, 0.0, fingers=4)
+    lower = Hand(0.80, 0.90, 0.80, 0.95, 0.1, None, 0.0, fingers=5)
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        display=display, hands=_FakeHands(HandReading(hands=(lower, raised), fingers=(5, 4))),
+    )
+    app.handle(Frame(10.0, [person()], 100.0))
+    assert display.published[-1].hand_x == pytest.approx(0.25)
+    assert display.published[-1].hand_y == pytest.approx(0.35)
