@@ -4,8 +4,8 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 
 ![Camera Buddy version 3, front three-quarter view](hardware/v3/images/front-three-quarter.png)
 
-> **Where it stands (December 23, 2026)**
-> - **Software:** runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard.
+> **Where it stands (December 26, 2026)**
+> - **Software:** the V2 clean-architecture rewrite (`rewrite-v2`, Draft PR #59) runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard. The Windows PC helper is organized into the modular `buddy_helper/` package behind `desk_helper.py`.
 > - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and checked in the 3D model, but **not bought, printed or built yet**.
 >
 > The full story is in the [project history](docs/history.md).
@@ -13,10 +13,10 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 ## What Buddy does
 
 - **Locks the PC when you leave.** The camera's own chip tracks your body about 30 times a second. When you get up and walk out of view, the Pi, plugged into the PC as an ordinary USB keyboard, presses Windows + L. It never locks while you're typing, dims the screen first as a warning, and ignores standing, stretching and leaning back.
-- **Unlocks it when it sees you.** When you come back and sit down, it checks your face (with fake-photo and screen checks) and types your Windows PIN, which it keeps in memory only.
-- **Has a face.** A small OLED shows eyes that follow you, blink, get sleepy, react to waves, winks and smiles, and have a small inner life (`[mind]`): greeting you differently depending on how long you were away, dozing while you're gone, glancing at new objects on the desk, slow-blinking back when you look at it, daydreaming and doing small idle quirks.
-- **Understands gestures and hand signs.** Wave hello, raise both hands to pause, thumbs up for today's summary, point up to lock, and play rock, paper, scissors.
-- **Looks after you.** Desk time, breaks and posture with daily summaries, break and sit-up reminders, 20-20-20 eye rests, a focus timer and a meeting guard.
+- **Unlocks it when it sees you.** When you come back and sit down, it checks your face (with fake-photo and screen checks, dim-light/evening tuning, and optional stronger offline models) and types your Windows PIN, which it keeps in memory only.
+- **Has a face.** A small OLED shows eyes that follow you, blink, get sleepy, react to waves, winks and smiles (including curious tilts and confused eye-shakes), dim while you're away, and have a small inner life (`[mind]`): greeting you differently depending on how long you were away, dozing while you're gone, glancing at new objects on the desk, slow-blinking back when you look at it, daydreaming and doing small idle quirks. It also includes **12 modular OLED screens** (`oled-showcase`, or hold thumbs down to cycle live).
+- **Understands gestures and hand signs.** Wave hello, raise both hands to pause, thumbs up or "I love you" for today's summary, thumbs down to cycle OLED screens, point up to lock, and play rock, paper, scissors.
+- **Looks after you.** Desk time, breaks and **3-tier posture coaching** (with guided `posture-calibrate`) plus daily summaries, break and sit-up reminders, 20-20-20 eye rests, a focus timer, a meeting guard, optional **quiet hours** (`[schedule]`), and **PC vitals** streamed over USB to the OLED.
 - **Version 3 adds a body that moves:** it turns to keep you in view, nods, glows, chirps and reacts to a pat on the head.
 
 ## Privacy and safety by design
@@ -58,10 +58,10 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 
 | Folder | What's in it |
 |---|---|
-| `pi/desk_presence/` | The program that runs on the Pi |
-| `pi/setup/` | Install and update scripts, USB keyboard setup, the `desk-check`, `desk-face`, `desk-ready` and `desk-body` checks |
+| `pi/desk_presence/` | The program that runs on the Pi (including `oled-showcase`, `health`, `posture-calibrate` and `desk-face bench`) |
+| `pi/setup/` | Install and update scripts, USB keyboard setup, optional model downloaders, and the `desk-check`, `desk-face`, `desk-ready` and `desk-body` checks |
 | `pi/config.example.toml` | Every setting, with explanations |
-| `pi/tests/`, `pc-helper/tests/` | About 1,100 tests; none need a Pi or camera |
+| `pi/tests/`, `pc-helper/tests/` | About 1,300 tests; none need a Pi or camera |
 | `pc-helper/` | The Windows helper (`desk_helper.py` facade + modular `buddy_helper/` package) |
 | `hardware/` | The three body versions: print files, CAD, pictures, build guides |
 | `docs/` | Guides, reviews and history (below) |
@@ -70,7 +70,7 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 
 | Guide | For |
 |---|---|
-| [Software guide](docs/software-guide.md) | Setting up and using every feature, all the settings, practice and going live |
+| [Software guide](docs/software-guide.md) | Setting up and using every V2 feature (12 OLED screens, quiet hours, posture calibration, PC vitals, dim-light face tuning), all settings, practice and going live |
 | [Hardware overview](hardware/README.md) | The three bodies and what they have in common |
 | [Version 3 build guide](hardware/v3/BUILD.md) | Supplies, tools and 42 assembly steps |
 | [Wiring](docs/wiring.md) | The OLED's pins |
