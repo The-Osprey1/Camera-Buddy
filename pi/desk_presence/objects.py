@@ -33,6 +33,17 @@ from typing import BinaryIO, Sequence
 
 import numpy as np
 
+from . import worker as _worker
+from .worker import (
+    HEADER,
+    MAX_EARLY_DEATHS,
+    MAX_FRAME_BYTES,
+    MAX_STARTS,
+    RESTART_SECONDS,
+    SubprocessWorker,
+    WorkerStats,
+)
+
 log = logging.getLogger(__name__)
 
 # Standard 0-indexed COCO 80-class IDs for the desk objects we care about.
@@ -45,23 +56,14 @@ COCO_TARGETS: dict[int, str] = {
 TARGET_LABELS: tuple[str, ...] = ("cell phone", "cup", "bottle", "book")
 DRINK_LABELS: frozenset[str] = frozenset({"cup", "bottle"})
 
-# Each picture sent to the worker starts with a magic marker, height, width,
-# channels, and a monotonic timestamp in milliseconds.
-HEADER = struct.Struct("<2sHHBxQ")
 MAGIC = b"OF"
-# Reject absurd headers from a corrupt stream before allocating memory.
-MAX_FRAME_BYTES = 32 * 1024 * 1024
+_CODEC = _worker.FrameCodec(MAGIC, "object worker", max_bytes=MAX_FRAME_BYTES)
 # Keep full detail on 640x480 camera frames; only stride-shrink huge frames.
 MAX_PIPE_DIM = 832
 # Minimum freshness window for cached worker detections.
 FRESH_SECONDS = 3.0
 # If an in-flight frame takes longer than this, allow sending a fresh one.
 STUCK_SECONDS = 5.0
-# Wait this long before restarting a worker that stopped (doubling after each stop),
-# and give up after MAX_STARTS tries or MAX_EARLY_DEATHS exits before becoming ready.
-RESTART_SECONDS = 30.0
-MAX_STARTS = 5
-MAX_EARLY_DEATHS = 2
 # Log rolling latency/FPS summary every this many completed worker frames.
 STATS_LOG_EVERY = 100
 
@@ -121,47 +123,12 @@ def _clamp01(value: float) -> float:
 
 
 def write_frame(out: BinaryIO, image: np.ndarray, millis: int) -> None:
-    if image.ndim not in (2, 3):
-        raise ValueError("object worker: expected a 2D or 3D image")
-    h, w = image.shape[:2]
-    channels = 1 if image.ndim == 2 else image.shape[2]
-    if h <= 0 or w <= 0 or channels not in (1, 3, 4):
-        raise ValueError(f"object worker: unsupported image shape {image.shape}")
-    if h * w * channels > MAX_FRAME_BYTES:
-        raise ValueError(f"object worker: image too large ({h}x{w}x{channels})")
-    out.write(HEADER.pack(MAGIC, h, w, channels, millis))
-    out.write(np.ascontiguousarray(image, dtype=np.uint8).tobytes())
-    out.flush()
+    _CODEC.write(out, image, millis)
 
 
 def read_frame(inp: BinaryIO) -> tuple[np.ndarray, int] | None:
     """Read the next picture and timestamp, or None at end of stream."""
-    head = _read_exactly(inp, HEADER.size)
-    if head is None:
-        return None
-    magic, h, w, channels, millis = HEADER.unpack(head)
-    if magic != MAGIC:
-        raise ValueError("object worker: lost track of the pictures")
-    size = h * w * channels
-    if h == 0 or w == 0 or channels not in (1, 3, 4) or size > MAX_FRAME_BYTES:
-        raise ValueError(f"object worker: invalid frame header ({h}x{w}x{channels})")
-    body = _read_exactly(inp, size)
-    if body is None:
-        return None
-    shape = (h, w, channels) if channels > 1 else (h, w)
-    image = np.frombuffer(body, dtype=np.uint8).reshape(shape)
-    return image, millis
-
-
-def _read_exactly(inp: BinaryIO, n: int) -> bytes | None:
-    chunks, got = [], 0
-    while got < n:
-        chunk = inp.read(n - got)
-        if not chunk:
-            return None
-        chunks.append(chunk)
-        got += len(chunk)
-    return b"".join(chunks)
+    return _CODEC.read(inp)
 
 
 def encode_objects(
@@ -260,7 +227,7 @@ def default_command(
     return cmd
 
 
-class ObjectTracker:
+class ObjectTracker(SubprocessWorker):
     """Runs object_worker.py in a subprocess and keeps its latest detections.
 
     show() sends a picture at most `fps` times a second and skips while the worker
@@ -275,84 +242,92 @@ class ObjectTracker:
         clock=time.monotonic,
         model_path: str | None = None,
     ):
-        self.command = list(command)
+        super().__init__(
+            command,
+            name="Desk object detection",
+            logger=log,
+            clock=clock,
+            restart_seconds=RESTART_SECONDS,
+            max_starts=MAX_STARTS,
+            max_early_deaths=MAX_EARLY_DEATHS,
+        )
         self.fps = float(fps)
-        self.clock = clock
         self.model_path = model_path
-        self.proc: subprocess.Popen | None = None
-        self.starts = 0
-        self.stopped_at = float("-inf")
-        self.retry_after = RESTART_SECONDS
-        self.early_deaths = 0
-        self.why_not = ""
-        self._lock = threading.Lock()
         self._busy = False
         self._sent_at = float("-inf")
         self._sent: dict[int, float] = {}
         self._result_seq = 0
         self._result: tuple[float, list[DetectedObject]] = (float("-inf"), [])
-        self._ready = threading.Event()
         self._frames = 0
         self._last_ms: float | None = None
         self._recent_ms: deque[float] = deque(maxlen=30)
         self._result_times: deque[float] = deque(maxlen=30)
 
     @property
-    def running(self) -> bool:
-        proc = self.proc
-        return proc is not None and proc.poll() is None
-
-    @property
     def active(self) -> bool:
         """True unless permanently disabled (missing model/binary or max restarts reached)."""
-        return self.running or self.starts < MAX_STARTS
+        return self.running or self.starts < self.max_starts
 
     def _fresh_seconds(self) -> float:
         return max(FRESH_SECONDS, 3.0 / max(self.fps, 0.05))
 
-    def start(self) -> bool:
-        if self.running:
-            return True
-        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < self.retry_after:
-            return False
+    def preflight_check(self) -> str | None:
         if self.model_path and not Path(self.model_path).expanduser().exists():
-            self.why_not = (
-                f"{self.model_path} is missing (run sudo /opt/desk-presence/setup/get-objects.sh)"
-            )
-            self.starts = MAX_STARTS
-            log.info("Desk object detection off: %s", self.why_not)
-            return False
+            return f"{self.model_path} is missing (run sudo /opt/desk-presence/setup/get-objects.sh)"
         program = self.command[0]
         if (os.sep in program or "/" in program) and not Path(program).exists():
-            self.why_not = f"{program} is missing"
-            self.starts = MAX_STARTS
-            log.info("Desk object detection off: %s", self.why_not)
-            return False
-        self.starts += 1
-        package_parent = str(Path(__file__).resolve().parent.parent)
-        env = dict(os.environ, PYTHONPATH=package_parent, PYTHONUNBUFFERED="1")
-        try:
-            self.proc = subprocess.Popen(
-                self.command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                cwd=package_parent,
-            )
-        except OSError as e:
-            self.why_not = f"couldn't start the object worker: {e}"
-            log.warning("Desk object detection off: %s", self.why_not)
-            self.stopped_at = self.clock()
-            self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
-            return False
+            return f"{program} is missing"
+        return None
+
+    def on_starting(self) -> None:
         with self._lock:
             self._busy = False
             self._sent.clear()
-        self._ready.clear()
-        threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="objects").start()
-        log.info("Desk object detection started (%s)", " ".join(self.command))
-        return True
+
+    def on_stopped(self) -> None:
+        self._busy = False
+
+    def on_line(self, line: str) -> None:
+        result = decode_objects(line)
+        if result is None:
+            return
+        millis, items, inference_ms = result
+        done_at = self.clock()
+        log_snapshot: ObjectStats | None = None
+        with self._lock:
+            sent = self._sent.get(millis, done_at)
+            self._result_seq += 1
+            self._result = (done_at, items)
+            self._busy = False
+            self._frames += 1
+            ms = inference_ms if inference_ms is not None else max(0.0, (done_at - sent) * 1000.0)
+            self._last_ms = ms
+            self._recent_ms.append(ms)
+            self._result_times.append(done_at)
+            if self._frames == 1 or self._frames % STATS_LOG_EVERY == 0:
+                avg = sum(self._recent_ms) / len(self._recent_ms)
+                span = (
+                    self._result_times[-1] - self._result_times[0]
+                    if len(self._result_times) >= 2
+                    else 0.0
+                )
+                fps = ((len(self._result_times) - 1) / span) if span > 0.0 else 0.0
+                log_snapshot = ObjectStats(self._frames, ms, avg, fps)
+        if log_snapshot is not None:
+            log.info(
+                "Desk objects load: frames=%d latency=%.1fms avg=%.1fms fps=%.2f",
+                log_snapshot.frames,
+                log_snapshot.last_ms or 0.0,
+                log_snapshot.avg_ms or 0.0,
+                log_snapshot.fps,
+            )
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        self._read_loop(proc)
+
+    def _gone(self) -> None:
+        if self.proc is not None:
+            self._handle_exit(self.proc, self._ready.is_set())
 
     def show(self, image: np.ndarray | None, now: float | None = None) -> None:
         """Offer the camera's picture (BGR). Rate-limited and skipped while busy."""
@@ -377,10 +352,7 @@ class ObjectTracker:
                     del self._sent[old]
         h, w = image.shape[:2]
         step = max(1, max(h, w) // MAX_PIPE_DIM)
-        if image.ndim == 3:
-            framed = image[::step, ::step, :3]
-        else:
-            framed = image[::step, ::step]
+        framed = image[::step, ::step, :3] if image.ndim == 3 else image[::step, ::step]
         proc = self.proc
         try:
             if proc is None or proc.stdin is None:
@@ -422,118 +394,6 @@ class ObjectTracker:
             if span > 0.0:
                 fps = (len(times) - 1) / span
         return ObjectStats(frames=frames, last_ms=last_ms, avg_ms=avg_ms, fps=fps)
-
-    def _read(self, proc: subprocess.Popen) -> None:
-        became_ready = False
-        try:
-            assert proc.stdout is not None
-            for raw in proc.stdout:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line:
-                    continue
-                if line.startswith('{"ready"'):
-                    self.why_not = ""
-                    became_ready = True
-                    self._ready.set()
-                    log.info("Desk object detection ready")
-                    continue
-                if line.startswith('{"error"'):
-                    try:
-                        self.why_not = str(json.loads(line)["error"])
-                    except (ValueError, KeyError, TypeError):
-                        self.why_not = line
-                    log.warning("Desk object detection stopped: %s", self.why_not)
-                    continue
-                if line.startswith('{"warning"'):
-                    try:
-                        msg = str(json.loads(line)["warning"])
-                    except (ValueError, KeyError, TypeError):
-                        msg = line
-                    log.warning("Desk object worker warning: %s", msg)
-                    continue
-                result = decode_objects(line)
-                if result is None:
-                    continue
-                millis, items, inference_ms = result
-                done_at = self.clock()
-                log_snapshot: ObjectStats | None = None
-                with self._lock:
-                    sent = self._sent.get(millis, done_at)
-                    self._result_seq += 1
-                    self._result = (done_at, items)
-                    self._busy = False
-                    self._frames += 1
-                    ms = inference_ms if inference_ms is not None else max(0.0, (done_at - sent) * 1000.0)
-                    self._last_ms = ms
-                    self._recent_ms.append(ms)
-                    self._result_times.append(done_at)
-                    if self._frames == 1 or self._frames % STATS_LOG_EVERY == 0:
-                        avg = sum(self._recent_ms) / len(self._recent_ms)
-                        span = (
-                            self._result_times[-1] - self._result_times[0]
-                            if len(self._result_times) >= 2
-                            else 0.0
-                        )
-                        fps = ((len(self._result_times) - 1) / span) if span > 0.0 else 0.0
-                        log_snapshot = ObjectStats(self._frames, ms, avg, fps)
-                if log_snapshot is not None:
-                    log.info(
-                        "Desk objects load: frames=%d latency=%.1fms avg=%.1fms fps=%.2f",
-                        log_snapshot.frames,
-                        log_snapshot.last_ms or 0.0,
-                        log_snapshot.avg_ms or 0.0,
-                        log_snapshot.fps,
-                    )
-        finally:
-            try:
-                if proc.stdout is not None:
-                    proc.stdout.close()
-            except OSError:
-                pass
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        if not became_ready and proc is self.proc:
-            self.early_deaths += 1
-        self._gone()
-
-    def _gone(self) -> None:
-        with self._lock:
-            if self.proc is not None and self.proc.poll() is None:
-                return
-            if self.proc is not None:
-                self.stopped_at = self.clock()
-                self._ready.clear()
-                self._busy = False
-                if not self.why_not:
-                    self.why_not = "the object worker stopped"
-                self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
-                if self.early_deaths >= MAX_EARLY_DEATHS or self.starts >= MAX_STARTS:
-                    self.starts = MAX_STARTS
-                    log.warning("Desk object detection off (%s)", self.why_not)
-                else:
-                    log.warning(
-                        "Desk object detection stopped (%s); will try again in %.0f s",
-                        self.why_not,
-                        self.retry_after,
-                    )
-
-    def stop(self) -> None:
-        proc, self.proc = self.proc, None
-        if proc is None:
-            return
-        try:
-            if proc.stdin is not None:
-                proc.stdin.close()
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
 
 
 class DeskObjectMonitor:

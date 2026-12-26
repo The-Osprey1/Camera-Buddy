@@ -152,8 +152,11 @@ def test_head_box_skips_a_face_too_small_to_read():
 
 def test_looking_straight_at_buddy_for_half_a_second():
     moments, d = play([face()] * 8)
-    assert moments == [(0.5, "look")]
+    assert moments == [(0.3, "look")]  # 0.25s threshold on 0.1s frames
     assert d.looking
+    # Desk-offset turn (0.18) now registers as looking; far turned (0.25) still ignored.
+    offset_moments, _ = play([face(turn=0.68)] * 8)
+    assert [m for _, m in offset_moments] == ["look"]
     moments, _ = play([face(turn=0.75)] * 8)  # head turned to the side
     assert moments == []
     moments, _ = play([face(nod=0.8)] * 8)  # looking down at the keyboard
@@ -192,11 +195,34 @@ def test_a_wink_counts_only_while_facing_buddy():
     assert moments == []
 
 
+def test_dim_light_asymmetric_blink_noise_does_not_spam_winks():
+    # Borderline dim-light asymmetry and quick 0.1s twitches must NOT trigger false winks.
+    noisy_cases = [
+        [face(blink_a=0.55, blink_b=0.20)] * 6,
+        [face(blink_a=0.65, blink_b=0.28)] * 6,
+        [face(blink_a=0.80, blink_b=0.45)] * 6,  # diff 0.35 < 0.42
+        [face(blink_a=0.85, blink_b=0.05)] * 2,  # too brief (0.1s < 0.22s)
+    ]
+    for case in noisy_cases:
+        moments, _ = play([face()] * 6 + case + [face()] * 6)
+        assert "wink" not in [m for _, m in moments], case
+
+    # A deliberate wink fires once and does NOT re-arm until both eyes open below 0.30.
+    deliberate = face(blink_a=0.82, blink_b=0.08)
+    half_open = face(blink_a=0.35, blink_b=0.10)  # still >= 0.30 rearm threshold
+    open_both = face(blink_a=0.10, blink_b=0.10)
+    moments, _ = play(
+        [face()] * 5 + [deliberate] * 4 + [half_open] * 20 + [deliberate] * 4
+        + [open_both] * 3 + [deliberate] * 4
+    )
+    assert [m for _, m in moments] == ["look", "wink", "wink"]
+
+
 def test_a_smile_held_for_a_moment_then_again_only_after_a_rest():
     smile = face(smile=0.8)
     moments, _ = play([face()] * 6 + [smile] * 10)
     assert [m for _, m in moments] == ["look", "smile"]
-    assert moments[1][0] == pytest.approx(1.2)  # 0.6 s of smiling
+    assert moments[1][0] == pytest.approx(1.0)  # 0.35s of smiling on 0.1s frames
     moments, _ = play([face()] * 6 + [smile] * 10 + [face()] * 25 + [smile] * 10)
     assert [m for _, m in moments] == ["look", "smile", "smile"]
     moments, _ = play([face()] * 6 + [smile] * 3 + [face()] + [smile] * 3)  # too short each time
@@ -213,7 +239,37 @@ def test_nothing_fires_during_the_cooldown():
     readings = [face()] * 6 + [face(blink_a=0.8, blink_b=0.1)] * 4 + [face(smile=0.8)] * 40
     moments, _ = play(readings)
     times = dict((m, t) for t, m in moments)
-    assert times["smile"] - times["wink"] >= 2.5
+    assert times["smile"] - times["wink"] >= 1.5
+
+
+def test_last_gaze_tracks_clamps_and_clears():
+    d = ExpressionDetector(config.ExpressionSettings())
+    assert d.last_gaze is None
+
+    d.update(face(turn=0.5, nod=0.5), 0.0)
+    assert d.last_gaze == pytest.approx((0.0, 0.0))
+
+    d.update(face(turn=0.25, nod=0.7), 0.1)
+    assert d.last_gaze == pytest.approx((-0.25, 0.2))
+
+    # Extreme values clamp to [-0.5, 0.5].
+    d.update(face(turn=1.8, nod=-0.4), 0.2)
+    assert d.last_gaze == pytest.approx((0.5, -0.5))
+
+    # Cleared on None (missing or stale reading).
+    d.update(None, 0.3)
+    assert d.last_gaze is None
+
+    # Restore valid gaze, then clear on non-finite turn/nod.
+    for bad in (
+        face(turn=float("nan"), nod=0.5),
+        face(turn=0.5, nod=float("inf")),
+        face(turn=float("-inf"), nod=0.5),
+    ):
+        d.update(face(turn=0.6, nod=0.4), 0.4)
+        assert d.last_gaze == pytest.approx((0.1, -0.1))
+        d.update(bad, 0.5)
+        assert d.last_gaze is None
 
 
 # What Buddy does.
@@ -324,7 +380,7 @@ def test_build_follows_the_settings():
     s = config.ExpressionSettings()
     t = expressions.build(s, "/py")
     assert t.command == ["/py", "-m", "desk_presence.face_worker", s.model]
-    assert (t.fps, t.input_size) == (6.0, 192)
+    assert (t.fps, t.input_size) == (10.0, 192)
     assert expressions.build(config.ExpressionSettings(enabled=False), "/py") is None
 
 

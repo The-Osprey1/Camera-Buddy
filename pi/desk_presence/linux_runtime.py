@@ -164,6 +164,64 @@ def read_uptime_seconds(path: str | Path = "/proc/uptime") -> float | None:
     return seconds
 
 
+def _parse_proc_stat_cpu(text: str) -> tuple[int, int] | None:
+    """Parse ``(total, idle_plus_iowait)`` from the first ``cpu `` line."""
+    for line in text.splitlines():
+        if not line.startswith("cpu "):
+            continue
+        parts = line.split()[1:]
+        if len(parts) < 4:
+            return None
+        values: list[int] = []
+        # Sum up to 8 fields (user..steal); guest/guest_nice are already in user/nice.
+        for token in parts[:8]:
+            try:
+                value = int(token)
+            except ValueError:
+                return None
+            if value < 0:
+                return None
+            values.append(value)
+        total = sum(values)
+        idle = values[3] + (values[4] if len(values) > 4 else 0)
+        return (total, idle)
+    return None
+
+
+class CpuPercentSampler:
+    """Sample overall CPU busy percentage from successive ``/proc/stat`` reads.
+
+    Pure standard library, caches only the previous ``(total, idle)`` counters in
+    memory, and returns ``None`` on the first call, non-Linux/missing/unreadable
+    files, malformed input, or zero/negative total deltas.
+    """
+
+    def __init__(self, path: str | Path = "/proc/stat") -> None:
+        self.path = Path(path)
+        self._prev: tuple[int, int] | None = None
+
+    def sample(self) -> float | None:
+        text = _read_text(self.path)
+        if not text:
+            return None
+        counters = _parse_proc_stat_cpu(text)
+        if counters is None:
+            return None
+        total, idle = counters
+        prev = self._prev
+        self._prev = counters
+        if prev is None:
+            return None
+        total_delta = total - prev[0]
+        idle_delta = idle - prev[1]
+        if total_delta <= 0:
+            return None
+        pct = (total_delta - idle_delta) / total_delta * 100.0
+        if not math.isfinite(pct):
+            return None
+        return max(0.0, min(100.0, pct))
+
+
 def read_disk_usage(path: str | Path) -> dict[str, int] | None:
     """Return total, used, and free bytes for the filesystem containing ``path``."""
     try:
@@ -262,6 +320,7 @@ def collect_health(
         "practice_mode": settings.practice_mode,
         "unlock_mode": settings.unlock.mode,
         "hand_tracking": settings.gestures.hand_tracking,
+        "mind_enabled": settings.mind.enabled,
         "cpu_temp_c": read_cpu_temp_c(root / "sys" / "class" / "thermal" / "thermal_zone0" / "temp"),
         "loadavg": list(load) if load is not None else None,
         "uptime_seconds": read_uptime_seconds(root / "proc" / "uptime"),

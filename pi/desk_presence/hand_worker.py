@@ -15,13 +15,22 @@ import math
 import os
 import sys
 
-from desk_presence.hands import SIGNS, Hand, count_fingers, encode_hands, read_frame
+from desk_presence.hands import (
+    SIGNS,
+    Hand,
+    classify_landmarks_sign,
+    count_fingers,
+    encode_hands,
+    read_frame,
+)
+from desk_presence.worker import enhance_low_light, isolate_protocol_stdout
 
 # The recognizer's own thresholds: how sure it must be that there's a hand, that it's
-# still the same hand in the next picture, and of the sign.
-MIN_HAND = 0.5
-MIN_TRACK = 0.5
-MIN_SIGN = 0.5
+# still the same hand in the next picture, and of the sign. Lowered for dim-light recall;
+# temporal smoothing and hold timers guard against false triggers.
+MIN_HAND = 0.35
+MIN_TRACK = 0.35
+MIN_SIGN = 0.40
 
 
 def _clamp01(value: float) -> float:
@@ -53,6 +62,10 @@ def hands_from(result) -> list[Hand]:
             raw_side = getattr(handedness_list[i][0], "category_name", "")
             if isinstance(raw_side, str) and raw_side.lower() in ("left", "right"):
                 handedness = raw_side.lower()
+        if sign is None or score < 0.45:
+            fb_sign, fb_score = classify_landmarks_sign(points, handedness=handedness)
+            if fb_sign is not None:
+                sign, score = fb_sign, fb_score
         fingers = count_fingers(points, handedness=handedness)
         x0, x1 = min(xs), max(xs)
         y0, y1 = min(ys), max(ys)
@@ -73,10 +86,7 @@ def main(argv: list[str]) -> int:
         print("usage: python -m desk_presence.hand_worker MODEL", file=sys.stderr)
         return 2
     # Keep the JSON protocol pipe isolated from stray Python/C++ stdout chatter.
-    proto_fd = os.dup(1)
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    out = os.fdopen(proto_fd, "w", encoding="utf-8", buffering=1)
+    out = isolate_protocol_stdout()
     try:
         try:
             import mediapipe as mp
@@ -108,7 +118,8 @@ def main(argv: list[str]) -> int:
             image, millis = got
             millis = max(millis, last + 1)
             last = millis
-            rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image[:, :, None].repeat(3, axis=2)  # BGR to RGB
+            lit = enhance_low_light(image)
+            rgb = lit[:, :, ::-1].copy() if lit.ndim == 3 else lit[:, :, None].repeat(3, axis=2)  # BGR to RGB
             try:
                 result = recognizer.recognize_for_video(
                     mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)

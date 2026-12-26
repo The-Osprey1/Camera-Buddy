@@ -576,9 +576,11 @@ def test_update_repairs_missing_models_even_when_code_unchanged(tmp_path):
     ran_log = tmp_path / "ran.log"
     for script_name in ("get-models.sh", "get-hands.sh", "get-objects.sh"):
         _write_exec(dest / "setup" / script_name, f'echo "{script_name}" >> "{ran_log.as_posix()}"')
-    # Leave hands stamp present so only the two missing model scripts should run.
+    # Leave hands stamp and face_landmarker.task present so only the two missing model scripts run.
     (dest / "hands-venv").mkdir(parents=True)
     (dest / "hands-venv" / ".installed-3").write_text("", encoding="utf-8")
+    (dest / "models").mkdir(parents=True)
+    (dest / "models" / "face_landmarker.task").write_bytes(b"ok")
 
     tar_path = tmp_path / "same.tar.gz"
     with tarfile.open(tar_path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": "1234567890"}) as tf:
@@ -606,7 +608,7 @@ def test_update_repairs_missing_models_even_when_code_unchanged(tmp_path):
     assert ran_log.read_text(encoding="utf-8").splitlines() == ["get-models.sh", "get-objects.sh"]
 
     # Now create the remaining model files; second run must invoke none of the scripts.
-    (dest / "models").mkdir(parents=True)
+    (dest / "models").mkdir(parents=True, exist_ok=True)
     (dest / "models" / "face_detection_yunet_2023mar.onnx").write_bytes(b"ok")
     (dest / "models" / "object_detection_nanodet_2022nov.onnx").write_bytes(b"ok")
     ran_log.write_text("", encoding="utf-8")

@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 # The helper sends the lock status every 2 seconds. If it goes quiet for this
 # long, the Pi treats the lock status as unknown.
 STALE_SECONDS = 10.0
+# The helper sends PC vitals every 5 seconds. Expire them after 15 seconds.
+VITALS_STALE_SECONDS = 15.0
 # The helper refreshes CALL ON while a call is active. If it goes quiet for this
 # long (helper stopped or cable unplugged), the Pi clears "on call" safely.
 CALL_STALE_SECONDS = 30.0
@@ -50,9 +52,12 @@ class HelperLink:
         self._call_active = False
         self._call_at: float | None = None
         self._pc_time: tuple[datetime, float] | None = None
+        self._pc_vitals: tuple[tuple[int, int, int | None, int | None], float] | None = None
         self._port = None
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     @property
     def status(self) -> str | None:
@@ -91,6 +96,17 @@ class HelperLink:
                 return False
             return self.clock() - self._call_at <= self.call_timeout
 
+    @property
+    def pc_vitals(self) -> tuple[int, int, int | None, int | None] | None:
+        """Latest PC vitals (cpu%, ram%, gpu%|None, tempC|None), or None if missing/stale."""
+        with self._lock:
+            if self._pc_vitals is None:
+                return None
+            vitals, at = self._pc_vitals
+            if self.clock() - at > VITALS_STALE_SECONDS:
+                return None
+            return vitals
+
     def local_time(self) -> datetime | None:
         """The PC's local date and time now, or None if the helper hasn't said yet. Counted
         on from the last TIME message with the Pi's steady clock, so it stays right while
@@ -106,6 +122,11 @@ class HelperLink:
         if told is not None:
             with self._lock:
                 self._pc_time = (told, self.clock())
+            return
+        vitals = protocol.parse_vitals(line)
+        if vitals is not None:
+            with self._lock:
+                self._pc_vitals = (vitals, self.clock())
             return
         pin = protocol.parse_pin(line)
         if pin is not None:
@@ -166,25 +187,46 @@ class HelperLink:
                 log.debug("Could not send to PC helper: %s", e)
 
     def start(self) -> None:
-        threading.Thread(target=self._run, name="helper-link", daemon=True).start()
+        self._stop.clear()
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, name="helper-link", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the background serial listener cleanly and close any open port."""
+        self._stop.set()
+        with self._write_lock:
+            port, self._port = self._port, None
+        if port is not None:
+            try:
+                port.close()
+            except (OSError, ValueError):
+                pass
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
 
     def _run(self) -> None:
         import serial  # pyserial; only needed on the Pi
 
-        while True:
+        while not self._stop.is_set():
             try:
                 with serial.Serial(self.device, timeout=1, write_timeout=WRITE_TIMEOUT) as port:
                     with self._write_lock:
                         self._port = port
                     try:
                         log.info("Listening for the PC helper on %s", self.device)
-                        while True:
+                        while not self._stop.is_set():
                             line = port.readline(protocol.MAX_LINE + 2)
                             if line:
                                 self.handle(line)
                     finally:
                         with self._write_lock:
-                            self._port = None
-            except (OSError, serial.SerialException) as e:
+                            if self._port is port:
+                                self._port = None
+            except (OSError, TypeError, ValueError, serial.SerialException) as e:
+                if self._stop.is_set():
+                    break
                 log.debug("PC helper link not available (%s); retrying", e)
-                time.sleep(5)
+                self._stop.wait(5.0)

@@ -32,11 +32,18 @@ import numpy as np
 
 from .hands import ILLEGAL_INSTRUCTION, MAX_STARTS, RESTART_SECONDS, downscale, write_frame
 from .pose import LEFT_EAR, LEFT_EYE, LEFT_SHOULDER, NOSE, RIGHT_EAR, RIGHT_EYE, RIGHT_SHOULDER, Person
+from .worker import SubprocessWorker
 
 log = logging.getLogger(__name__)
 
 # A reading older than this is ignored.
 FRESH_SECONDS = 0.6
+
+# Deliberate wink thresholds (tightened to reject dim-light asymmetric blink noise).
+WINK_SHUT = 0.62
+WINK_OPEN = 0.24
+WINK_DIFF = 0.42
+WINK_REARM = 0.30
 
 
 @dataclass(frozen=True)
@@ -126,73 +133,56 @@ def head_box(person: Person, width: int, height: int, min_score: float = 0.3) ->
     return box
 
 
-class ExpressionTracker:
+class ExpressionTracker(SubprocessWorker):
     """Runs face_worker.py and keeps its latest reading."""
 
     def __init__(self, command: list[str], fps: float = 6.0, input_size: int = 192, clock=time.monotonic):
-        self.command = command
+        super().__init__(
+            command,
+            name="Face expressions",
+            logger=log,
+            clock=clock,
+            restart_seconds=RESTART_SECONDS,
+            max_starts=MAX_STARTS,
+            illegal_instruction_msg="the face worker crashed: its MediaPipe build doesn't run on this processor",
+            stop_on_first_early_death=True,
+        )
         self.fps = float(fps)
         self.input_size = int(input_size)
-        self.clock = clock
-        self.proc: subprocess.Popen | None = None
-        self.starts = 0
-        self.stopped_at = float("-inf")
-        self.retry_after = RESTART_SECONDS
-        self.why_not = ""
-        self._lock = threading.Lock()
-        self._ready = threading.Event()
         self._busy = False
         self._sent_at = float("-inf")
         self._last_millis = -1
         self._result: tuple[float, FaceReading | None] = (float("-inf"), None)
         self.results = 0  # pictures read so far, for the log
 
-    @property
-    def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
-
-    @property
-    def active(self) -> bool:
-        """True while the worker is running or still able to start."""
-        return self.running or (self.starts < MAX_STARTS and not self.why_not)
-
-    def start(self) -> bool:
-        if self.running:
-            return True
-        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < self.retry_after:
-            return False
+    def preflight_check(self) -> str | None:
         program = self.command[0]
         if os.sep in program and not Path(program).exists():
-            self.why_not = f"{program} is missing (run sudo /opt/desk-presence/setup/get-hands.sh)"
-            self.starts = MAX_STARTS
-            log.info("Face expressions off: %s", self.why_not)
-            return False
+            return f"{program} is missing (run sudo /opt/desk-presence/setup/get-hands.sh)"
         model = self.command[-1]
         if os.sep in model and not Path(model).exists():
-            self.why_not = f"{model} is missing (run sudo /opt/desk-presence/setup/get-hands.sh)"
-            self.starts = MAX_STARTS
-            log.info("Face expressions off: %s", self.why_not)
-            return False
-        self.starts += 1
-        package_parent = str(Path(__file__).resolve().parent.parent)
-        env = dict(os.environ, PYTHONPATH=package_parent, PYTHONUNBUFFERED="1")
-        try:
-            self.proc = subprocess.Popen(
-                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, env=env, cwd=package_parent,
-            )
-        except OSError as e:
-            self.why_not = f"couldn't start the face worker: {e}"
-            log.warning("Face expressions off: %s", self.why_not)
-            self.stopped_at = self.clock()
-            return False
+            return f"{model} is missing (run sudo /opt/desk-presence/setup/get-hands.sh)"
+        return None
+
+    def on_starting(self) -> None:
         with self._lock:
             self._busy = False
             self._last_millis = -1
-        self._ready.clear()
-        threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="face-expressions").start()
-        log.info("Face expressions started (%s)", " ".join(self.command))
-        return True
+
+    def on_stopped(self) -> None:
+        self._busy = False
+
+    def on_line(self, line: str) -> None:
+        got = decode(line)
+        if got is None:
+            return
+        with self._lock:
+            self._result = (self._sent_at, got[1])
+            self._busy = False
+            self.results += 1
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        self._read_loop(proc)
 
     def show(self, image: np.ndarray | None, box: tuple[int, int, int, int] | None, now: float | None = None) -> None:
         """Offer the camera's picture and where your head is in it. Skipped while busy,
@@ -236,64 +226,6 @@ class ExpressionTracker:
             seen_at, reading = self._result
         return seq, (reading if now - seen_at <= FRESH_SECONDS else None)
 
-    def _read(self, proc: subprocess.Popen) -> None:
-        became_ready = False
-        for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line:
-                continue
-            if line.startswith('{"ready"'):
-                became_ready = True
-                self.why_not = ""
-                self._ready.set()
-                log.info("Face expressions ready")
-                continue
-            if line.startswith('{"error"'):
-                try:
-                    self.why_not = json.loads(line)["error"]
-                except ValueError:
-                    self.why_not = line
-                log.warning("Face expressions stopped: %s", self.why_not)
-                continue
-            got = decode(line)
-            if got is None:
-                continue
-            with self._lock:
-                self._result = (self._sent_at, got[1])
-                self._busy = False
-                self.results += 1
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        if proc.returncode in ILLEGAL_INSTRUCTION:
-            self.why_not = "the face worker crashed: its MediaPipe build doesn't run on this processor"
-        elif proc.returncode not in (0, 1) and not self.why_not:
-            self.why_not = f"the face worker crashed (exit code {proc.returncode})"
-        with self._lock:
-            if proc is self.proc:
-                self.stopped_at = self.clock()
-                self._busy = False
-                self._ready.clear()
-                if not became_ready:
-                    self.starts = MAX_STARTS  # it can't load: don't keep trying
-                self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
-                log.warning("Face expressions stopped (%s)", self.why_not or "the face worker stopped")
-
-    def stop(self) -> None:
-        proc, self.proc = self.proc, None
-        if proc is None:
-            return
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
 
 class ExpressionDetector:
     """Turns readings into moments: you started or stopped looking at Buddy, a wink, a
@@ -302,6 +234,7 @@ class ExpressionDetector:
     def __init__(self, settings):
         self.s = settings
         self.looking = False
+        self.last_gaze: tuple[float, float] | None = None
         self._toward_since: float | None = None
         self._away_since: float | None = None
         self._smile_since: float | None = None
@@ -312,9 +245,16 @@ class ExpressionDetector:
 
     def toward(self, r: FaceReading) -> bool:
         return (abs(r.turn - 0.5) <= self.s.max_turn and self.s.min_nod <= r.nod <= self.s.max_nod
-                and r.gaze_away < 0.6)
+                and r.gaze_away < 0.72)
 
     def update(self, r: FaceReading | None, now: float) -> list[str]:
+        if r is not None and _finite_number(r.turn) and _finite_number(r.nod):
+            self.last_gaze = (
+                max(-0.5, min(0.5, float(r.turn) - 0.5)),
+                max(-0.5, min(0.5, float(r.nod) - 0.5)),
+            )
+        else:
+            self.last_gaze = None
         out: list[str] = []
         toward = r is not None and self.toward(r)
         if toward:
@@ -334,9 +274,9 @@ class ExpressionDetector:
             return out
 
         shut, open_ = max(r.blink_a, r.blink_b), min(r.blink_a, r.blink_b)
-        if open_ < 0.4 and shut < 0.4:
+        if open_ < WINK_REARM and shut < WINK_REARM:
             self._wink_armed = True
-        if r.smile < 0.3:
+        if r.smile < 0.25:
             self._smile_armed = True
             self._smile_since = None
         watching = self.looking or toward
@@ -345,7 +285,10 @@ class ExpressionDetector:
             return out
         # One eye shut and the other open, held a moment: a blink shuts both, and is
         # quicker than a wink anyway. A big smile squints both eyes about equally.
-        winking = self.s.wink and self._wink_armed and shut >= 0.45 and open_ <= 0.3 and shut - open_ >= 0.3
+        winking = (
+            self.s.wink and self._wink_armed
+            and shut >= WINK_SHUT and open_ <= WINK_OPEN and shut - open_ >= WINK_DIFF
+        )
         if winking:
             self._wink_since = now if self._wink_since is None else self._wink_since
             if now - self._wink_since >= self.s.wink_seconds:
@@ -355,13 +298,13 @@ class ExpressionDetector:
                 out.append("wink")
             return out
         self._wink_since = None
-        if self.s.smile and self._smile_armed and r.smile >= 0.55:
+        if self.s.smile and self._smile_armed and r.smile >= 0.45:
             self._smile_since = now if self._smile_since is None else self._smile_since
             if now - self._smile_since >= self.s.smile_seconds:
                 self._smile_armed = False
                 self._quiet_until = now + self.s.cooldown_seconds
                 out.append("smile")
-        elif r.smile < 0.55:
+        elif r.smile < 0.45:
             self._smile_since = None
         return out
 

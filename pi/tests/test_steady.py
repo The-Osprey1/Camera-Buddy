@@ -129,9 +129,9 @@ def test_a_hand_at_the_ear_is_off_unless_asked_for():
 def test_desk_objects_rest_between_bursts_but_never_during_a_face_check():
     from desk_presence.config import ObjectSettings
     from desk_presence.objects import Pacer
-    pacer = Pacer(ObjectSettings())  # 1.5 a second, 2 to confirm: 2.5 s bursts every 30 s
+    pacer = Pacer(ObjectSettings())  # 1.5 a second, 2 to confirm: 2.5 s bursts every 10 s
     looked = [t / 10 for t in range(650) if pacer.due(t / 10, checking_face=False)]
-    assert len(looked) == 75 and looked[0] == 0 and looked[25] == 30.0
+    assert len(looked) == 175 and looked[0] == 0 and looked[25] == 10.0
     assert all(pacer.due(65 + t / 10, checking_face=True) for t in range(100))
     always = Pacer(ObjectSettings(idle_seconds=0))
     assert all(always.due(t, checking_face=False) for t in range(100))

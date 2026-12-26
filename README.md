@@ -14,7 +14,7 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 
 - **Locks the PC when you leave.** The camera's own chip tracks your body about 30 times a second. When you get up and walk out of view, the Pi, plugged into the PC as an ordinary USB keyboard, presses Windows + L. It never locks while you're typing, dims the screen first as a warning, and ignores standing, stretching and leaning back.
 - **Unlocks it when it sees you.** When you come back and sit down, it checks your face (with fake-photo and screen checks) and types your Windows PIN, which it keeps in memory only.
-- **Has a face.** A small OLED shows eyes that follow you, blink, get sleepy, and react to waves, winks and smiles.
+- **Has a face.** A small OLED shows eyes that follow you, blink, get sleepy, react to waves, winks and smiles, and have a small inner life (`[mind]`): greeting you differently depending on how long you were away, dozing while you're gone, glancing at new objects on the desk, slow-blinking back when you look at it, daydreaming and doing small idle quirks.
 - **Understands gestures and hand signs.** Wave hello, raise both hands to pause, thumbs up for today's summary, point up to lock, and play rock, paper, scissors.
 - **Looks after you.** Desk time, breaks and posture with daily summaries, break and sit-up reminders, 20-20-20 eye rests, a focus timer and a meeting guard.
 - **Version 3 adds a body that moves:** it turns to keep you in view, nods, glows, chirps and reacts to a pat on the head.
@@ -62,7 +62,7 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 | `pi/setup/` | Install and update scripts, USB keyboard setup, the `desk-check`, `desk-face`, `desk-ready` and `desk-body` checks |
 | `pi/config.example.toml` | Every setting, with explanations |
 | `pi/tests/`, `pc-helper/tests/` | About 1,100 tests; none need a Pi or camera |
-| `pc-helper/` | The Windows helper |
+| `pc-helper/` | The Windows helper (`desk_helper.py` facade + modular `buddy_helper/` package) |
 | `hardware/` | The three body versions: print files, CAD, pictures, build guides |
 | `docs/` | Guides, reviews and history (below) |
 

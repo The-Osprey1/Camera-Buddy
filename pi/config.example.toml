@@ -102,7 +102,7 @@ max_enrolled_looks = 200
 # failures or pollute enrollment.
 facing_check = true
 # How far sideways your head may turn (0 to 1, nose shift compared with eye spacing).
-max_yaw_ratio = 0.35
+max_yaw_ratio = 0.45
 # How far your head may tilt sideways, in degrees (0 to 90).
 max_roll_degrees = 25.0
 # Vertical head angle range (0 to 1; around 0.5 is straight ahead, lower = looking up,
@@ -114,6 +114,9 @@ max_pitch_ratio = 0.78
 anti_spoof_multicrop = true
 # Skip motion-blurred faces while enrolling (higher is stricter; 0 turns the check off).
 min_enroll_sharpness = 15.0
+# Skip severely motion-blurred live unlock frames before the fake-face check so
+# blurred evening frames don't burn fake_frames strikes (0 to 1000; 0 turns it off).
+min_unlock_sharpness = 12.0
 
 [gestures]
 # Whole-arm gestures the camera can see. Each has to be held a moment.
@@ -130,7 +133,7 @@ cooldown_seconds = 3.0
 # Wrists and elbows count from this score (lower than the rest: they're harder to see).
 min_arm_score = 0.2
 # A hand or shoulder that drops out of view for up to this long still counts.
-grace_seconds = 0.4
+grace_seconds = 0.5
 # Also count a hand moving back and forth beside your head as a wave, for when the camera
 # can't make out your wrist (it often can't when it looks up at you). Uses the camera's
 # picture in memory while you're in view; nothing is saved.
@@ -147,16 +150,16 @@ motion_wave = true
 hand_tracking = true
 hand_python = "/opt/desk-presence/hands-venv/bin/python"
 hand_model = "/opt/desk-presence/models/gesture_recognizer.task"
-hand_fps = 10.0
-# Longest side in pixels sent to MediaPipe (256 shrinks 640x480 to 256x192 for faster Pi 4 tracking).
-hand_input_size = 256
+hand_fps = 15.0
+# Longest side in pixels sent to MediaPipe (320 shrinks 640x480 to 320x240 for sharper Pi 4 tracking).
+hand_input_size = 320
 # Only run hand tracking at full speed when body pose shows a raised wrist (or right after a hand was seen).
 hand_pose_gate = true
 # What to do when body pose can't see your wrists (common when the camera looks up from the desk):
 #   "probe" checks slowly at hand_idle_fps and speeds up as soon as a hand appears (default),
 #   "allow" runs at full hand_fps, "skip" waits for a raised wrist.
 hand_missing_wrist_mode = "probe"
-hand_idle_fps = 2.0
+hand_idle_fps = 6.0
 # Keep running at full hand_fps for this long after a hand was last seen.
 hand_gate_grace_seconds = 2.0
 # Crop around the last detected hand between frames for faster inference; checks the full picture
@@ -165,8 +168,8 @@ hand_roi_enabled = true
 hand_roi_padding = 0.5
 hand_roi_refresh_frames = 10
 # Frames used for majority smoothing of hand signs and finger counts (1 turns smoothing off).
-hand_smooth_window = 5
-min_sign_score = 0.6
+hand_smooth_window = 3
+min_sign_score = 0.50
 palm_hold_seconds = 1.5
 # Switch single gestures off (waving can't be: it does nothing but say hello).
 lock = true
@@ -175,6 +178,7 @@ lock = true
 phone = false
 hands_up = true
 thumbs_up = true
+thumbs_down = true
 palm = true
 point = true
 victory = true
@@ -261,6 +265,9 @@ fail_open_if_unavailable = true
 # Pictures stay in memory and are never saved.
 dual_stream = false
 highres_size = [2028, 1520]
+# Optional low-light ISP tuning for dim rooms (exposure boost in EV stops, 0.0 to 2.0).
+low_light_isp = true
+low_light_ev_boost = 0.75
 
 [lighting]
 # Automatically dim or brighten the OLED screen from the camera's free room-light
@@ -299,7 +306,7 @@ hold_seconds = 1.2
 # Quiet period after any macro or built-in gesture fires (seconds).
 cooldown_seconds = 3.0
 # Brief single-frame flickers or dropouts up to this long won't reset a hold (seconds).
-grace_seconds = 0.25
+grace_seconds = 0.45
 # How far above the bottom of the picture (the desk, 0 to 1) your hand must be raised.
 # 0.30 ignores hands resting near the desk or keyboard (upper 70% of the picture only).
 min_hand_y_above_desk = 0.30
@@ -375,17 +382,17 @@ first_to = 3
 # memory and only a few numbers come back (how shut each eye is, how much you smile,
 # which way your head faces). Needs sudo /opt/desk-presence/setup/get-hands.sh.
 enabled = true
-fps = 6.0
+fps = 10.0
 input_size = 192
 # How straight on you must face Buddy (0 = straight, 0.5 = side on), and the
 # up and down range of your head (about 0.5 is level).
-max_turn = 0.14
-min_nod = 0.35
-max_nod = 0.68
-look_seconds = 0.5
-wink_seconds = 0.2
-smile_seconds = 0.6
-cooldown_seconds = 2.5
+max_turn = 0.22
+min_nod = 0.28
+max_nod = 0.74
+look_seconds = 0.25
+wink_seconds = 0.22
+smile_seconds = 0.35
+cooldown_seconds = 1.5
 wink = true
 smile = true
 look_back = true
@@ -439,7 +446,7 @@ model = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
 fps = 1.5
 # Between face checks it only looks in a short burst this often, for the drink reminder.
 # 0 keeps it looking all the time (about half a processor core more).
-idle_seconds = 30.0
+idle_seconds = 10.0
 # CPU threads for OpenCV DNN inside the object worker process (1 to 8).
 threads = 2
 # How sure the detector must be for each object class (0 to 1).
@@ -588,3 +595,38 @@ volume = 0.4
 # stops a lock.
 enabled = false
 pin = 27
+
+[mind]
+# Buddy's inner life behind the eyes: greets you by how long you were gone, dozes
+# while you're away, glances at new things on the desk, slow-blinks back when you look
+# at it, daydreams and does small idle quirks. Only changes the eyes: it never presses
+# a key or changes a lock. false: the older eyes.
+enabled = true
+greet_by_absence = true
+# Gone less than this: just a soft look back.
+notice_seconds = 45.0
+# First arrival of the day this many minutes before or after your usual time (learned
+# from the habit history): "EARLY TODAY!" or "THERE YOU ARE!".
+early_minutes = 45.0
+# While you're away: sleepy after this many minutes, asleep after the second (0 = off).
+doze_after_minutes = 3.0
+sleep_after_minutes = 20.0
+# Glance at a phone, cup, bottle or book when it turns up (needs [objects]). Gone this
+# many seconds counts as new again.
+glance_at_things = true
+forget_seconds = 120.0
+# Slow-blink back when you look straight at Buddy for a few seconds.
+slow_blink = true
+# After this many quiet minutes at the desk, gaze off for a moment (0 = off).
+daydream_after_minutes = 8.0
+# About this many seconds between small idle quirks: a grin, a tilt, a look down (0 = off).
+quirk_seconds = 45.0
+
+# [schedule]
+# Optional quiet-hours schedule (disabled by default). During quiet hours Buddy dims the
+# OLED, sleeps peacefully, skips non-essential CPU vision workers (hands, expressions,
+# objects, cards), and pauses break/posture nudges. Lock safety still stays active.
+# enabled = false
+# quiet_start = "23:00"
+# quiet_end = "07:00"
+# oled_contrast = 4

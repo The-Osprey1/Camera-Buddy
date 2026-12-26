@@ -46,6 +46,20 @@ class Snapshot:
     step_seconds: float | None = None
     # Where your head is in the picture (0 to 1), for the eyes to look at.
     look_x: float | None = None
+    look_y: float | None = None
+    # Primary person's bounding-box area, and second person's horizontal center (0 to 1).
+    person_area: float | None = None
+    second_person_x: float | None = None
+    # User head gaze offset (turn_offset, nod_offset) from face expressions.
+    user_gaze: tuple[float, float] | None = None
+    # Monotonic time when the user corrected posture after a nudge.
+    posture_fixed_at: float = 0.0
+    # Active air-macro hold caption and normalized progress (0 to 1).
+    macro_holding: str = ""
+    macro_progress: float = 0.0
+    # Highest raised hand position (0 to 1) for immediate early eye tracking.
+    hand_x: float | None = None
+    hand_y: float | None = None
     # A gesture pose being held ("hands_up", "phone", "lock"), and how far along (0 to 1).
     holding: str = ""
     hold: float = 0.0
@@ -64,6 +78,20 @@ class Snapshot:
     # A daily summary (habits.Card: numbers only) to show until card_until.
     card: object = None
     card_until: float = 0.0
+    # For Buddy's mind (mind.py), numbers and short labels only.
+    things: tuple = ()
+    usual_arrival: float | None = None
+    today_minutes: float | None = None
+    # Quiet-hours and early quiet posture warning flags (display-safe booleans only).
+    quiet_hours: bool = False
+    posture_warning: bool = False
+
+
+def _unit_float(value) -> float | None:
+    """Return a finite number clamped to [0.0, 1.0], or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return max(0.0, min(1.0, float(value)))
 
 
 def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
@@ -72,16 +100,32 @@ def observed(frame, obs, tracker, *, practice=True, **status) -> Snapshot:
     score = tracker.p.min_keypoint_score
     points = bodies[0].upper_body_points(score) if bodies else 0
     look_x = None
+    look_y = None
+    person_area = None
+    second_person_x = None
     if bodies:
         you = bodies[0]
         if you.visible(0, score):  # the nose
             look_x = you.keypoints[0][0]
+            look_y = _unit_float(you.keypoints[0][1])
         elif (middle := you.middle(score)) is not None:
             look_x = middle[0]
+            look_y = _unit_float(middle[1])
+        raw_area = you.area(score)
+        if (not isinstance(raw_area, bool) and isinstance(raw_area, (int, float))
+                and math.isfinite(raw_area) and raw_area >= 0.0):
+            person_area = float(raw_area)
+    if len(bodies) >= 2:
+        other = bodies[1]
+        if other.visible(0, score):
+            second_person_x = _unit_float(other.keypoints[0][0])
+        elif (other_middle := other.middle(score)) is not None:
+            second_person_x = _unit_float(other_middle[0])
     return Snapshot(
         practice=practice, phase="watching", frame_time=frame.time, state=obs.state,
         people=len(bodies), upper_points=points, lux=frame.lux,
-        second_person=obs.second_person, look_x=look_x, **status,
+        second_person=obs.second_person, look_x=look_x, look_y=look_y,
+        person_area=person_area, second_person_x=second_person_x, **status,
     )
 
 
@@ -161,6 +205,10 @@ _FONT = {
         "9": "0E11110F01010E", " ": "00000000000000", ":": "00040400040400",
         "/": "01010204081010", ".": "00000000000C0C", "?": "0E110102040004", "!": "04040404040004",
         "-": "0000001F000000", "+": "0004041F040400", "%": "18190204081303",
+        "'": "04040800000000", ",": "00000000040408",
+        "(": "02040808080402", ")": "08040202020408",
+        "*": "0004150E150400", "_": "0000000000001F",
+        "=": "00001F001F0000",
     }.items()
 }
 
@@ -269,47 +317,144 @@ def layout(snapshot: Snapshot, now: float) -> Layout:
                   emphasis=emphasis, progress=progress, on_air=s.webcam_live)
 
 
+@dataclass(frozen=True)
+class RecentCard:
+    """Compact timeline of recent user-facing moments ('HH:MM' and short uppercase label)."""
+
+    title: str
+    items: tuple[tuple[str, str], ...] = ()
+
+
 def card_showing(s: Snapshot, now: float) -> bool:
-    """A daily summary is up, and nothing more urgent (a lock countdown, someone behind
-    you, a problem) needs the screen."""
+    """A daily summary or recent-events card is up, and nothing more urgent needs the screen."""
     return (s.card is not None and now < s.card_until and s.phase == "watching"
             and s.lock_seconds is None and not s.second_person and not s.instruction)
 
 
-def render_card(card, now: float = 0.0):
-    """A daily summary on the 128x64 screen: time at the desk, breaks, longest stretch,
-    posture, and a bar for each hour of the day."""
+def render_recent_card(card: RecentCard, now: float = 0.0):
+    """Decluttered recent-event card: one bold latest moment + one quiet previous line."""
     from PIL import Image, ImageDraw
 
+    image = Image.new("1", (128, 64))
+    draw = ImageDraw.Draw(image)
+
+    title_text = str(card.title).upper()
+    max_title_w = 72
+    title_w = min(max_title_w, text_width(title_text))
+    pill_x0, pill_y0 = 6, 2
+    pill_x1, pill_y1 = min(121, pill_x0 + title_w + 5), 11
+    draw.rectangle((pill_x0, pill_y0, pill_x1, pill_y1), fill=1)
+    for corner in ((pill_x0, pill_y0), (pill_x1, pill_y0), (pill_x0, pill_y1), (pill_x1, pill_y1)):
+        draw.point(corner, fill=0)
+    _text(draw, title_text, pill_x0 + 3, 3, fill=0, width=max_title_w)
+
+    rows = tuple(card.items)[:2]
+    if not rows:
+        empty = "NO EVENTS"
+        _text(draw, empty, max(4, (128 - text_width(empty, scale=2)) // 2), 28, scale=2, width=120)
+        return image
+
+    latest_stamp, latest_label = str(rows[0][0])[:5], str(rows[0][1]).upper()
+    _text(draw, latest_stamp, 122 - text_width(latest_stamp), 3, width=32)
+
+    scale = 2 if len(latest_label) <= 10 else 1
+    hero_w = text_width(latest_label, scale=scale)
+    _text(draw, latest_label, max(4, (128 - hero_w) // 2), 24 if scale == 2 else 28, scale=scale, width=120)
+
+    if len(rows) >= 2:
+        prev_stamp, prev_label = str(rows[1][0])[:5], str(rows[1][1]).upper()
+        prev_txt = f"PREV {prev_stamp} {prev_label}"
+        _text(draw, prev_txt, 6, 51, width=116)
+    return image
+
+
+def render_card(card, now: float = 0.0):
+    """A daily summary, recent-events timeline, or modular HUD screen on the 128x64 screen."""
+    if isinstance(card, RecentCard):
+        return render_recent_card(card, now)
+    from . import oled_screens
+
+    if isinstance(card, oled_screens.ScreenCard):
+        return oled_screens.render_screen(card.kind, card.data, now)
+    from PIL import Image, ImageDraw
+
+    from . import oled_art
     from .habits import minutes_text
 
     image = Image.new("1", (128, 64))
     draw = ImageDraw.Draw(image)
-    _text(draw, card.title, 4, 1)
+
+    # Top row: inverted rounded title pill on the left, clean "AT DESK" label on the right.
+    title_text = str(card.title).upper()
+    max_title_w = 64
+    title_w = min(max_title_w, text_width(title_text))
+    pill_x0, pill_y0 = 4, 1
+    pill_x1, pill_y1 = min(123, pill_x0 + title_w + 5), 9
+    draw.rectangle((pill_x0, pill_y0, pill_x1, pill_y1), fill=1)
+    for corner in ((pill_x0, pill_y0), (pill_x1, pill_y0), (pill_x0, pill_y1), (pill_x1, pill_y1)):
+        draw.point(corner, fill=0)
+    _text(draw, title_text, pill_x0 + 3, 2, fill=0, width=max_title_w)
     label = "AT DESK"
-    if text_width(card.title) + text_width(label) + 8 <= 120:
-        _text(draw, label, 124 - text_width(label), 1)
-    draw.line((4, 10, 123, 10), fill=1)
-    _text(draw, minutes_text(card.desk_minutes), 4, 14, scale=2)
-    right = f"{card.breaks} BREAK{'' if card.breaks == 1 else 'S'}"
-    _text(draw, right, 124 - text_width(right), 18)
-    _text(draw, f"LONGEST {minutes_text(card.longest_minutes)}", 4, 31)
-    posture = "UPRIGHT -" if card.upright is None else f"UPRIGHT {card.upright}%"
-    _text(draw, posture, 4, 40)
-    if card.upright is not None:  # a small gauge beside the number
-        x0 = 8 + text_width(posture)
-        draw.rectangle((x0, 41, 123, 45), outline=1)
-        draw.rectangle((x0, 41, x0 + round((123 - x0) * card.upright / 100), 45), fill=1)
-    # Hour by hour from the start of the day: 24 bars, 5 pixels apart, up to 12 high.
-    base = 63
-    draw.line((4, base, 123, base), fill=1)
-    for i, minutes in enumerate(card.hours[:24]):
-        h = round(12 * min(60, max(0, minutes)) / 60)
+    if pill_x1 + 6 + text_width(label) <= 123:
+        _text(draw, label, 124 - text_width(label), 2)
+    draw.line((4, 11, 123, 11), fill=1)
+
+    # Hero desk-time readout on the left, coffee icon + breaks on the right.
+    hero = minutes_text(card.desk_minutes)
+    hero_w = min(80, text_width(hero, scale=2))
+    _text(draw, hero, 4, 14, scale=2, width=80)
+    hero_end = 4 + hero_w
+    breaks_full = f"{card.breaks} BREAK{'' if card.breaks == 1 else 'S'}"
+    breaks_short = f"{card.breaks} BRK"
+    if hero_end + 18 + text_width(breaks_full) <= 124:
+        bx = 124 - text_width(breaks_full)
+        oled_art.draw_icon(draw, bx - 12, 15, "coffee")
+        _text(draw, breaks_full, bx, 17)
+    elif hero_end + 18 + text_width(breaks_short) <= 124:
+        bx = 124 - text_width(breaks_short)
+        oled_art.draw_icon(draw, bx - 12, 15, "coffee")
+        _text(draw, breaks_short, bx, 17)
+    else:
+        avail = max(0, 124 - hero_end - 4)
+        _text(draw, breaks_short, max(hero_end + 4, 124 - text_width(breaks_short)), 17, width=avail)
+
+    # Longest continuous stretch row with clock icon.
+    oled_art.draw_icon(draw, 4, 30, "clock")
+    _text(draw, "LONGEST", 16, 31)
+    longest = minutes_text(card.longest_minutes)
+    _text(draw, longest, 124 - text_width(longest), 31)
+
+    # Posture row with posture icon and rounded progress gauge.
+    oled_art.draw_icon(draw, 4, 40, "posture")
+    if card.upright is None:
+        _text(draw, "UPRIGHT -", 16, 41)
+    else:
+        pct = max(0, min(100, round(card.upright)))
+        posture = f"UPRIGHT {pct}%"
+        _text(draw, posture, 16, 41)
+        bar_x0 = 20 + text_width(posture)
+        bar_w = 124 - bar_x0
+        if bar_w >= 8:
+            oled_art.draw_progress_bar(draw, bar_x0, 41, bar_w, 7, pct / 100.0)
+
+    # Hour-by-hour activity histogram: 24 bars (4px wide, 5px stride), row 63 kept clear.
+    base = 62
+    draw.line((4, base, 122, base), fill=1)
+    max_bar_h = 11
+    for i, raw_minutes in enumerate(card.hours[:24]):
+        try:
+            minutes = float(raw_minutes)
+        except (TypeError, ValueError, OverflowError):
+            minutes = 0.0
+        if not math.isfinite(minutes) or minutes <= 0.0:
+            h = 0
+        else:
+            h = max(1, round(max_bar_h * min(60.0, minutes) / 60.0))
+        x = 4 + i * 5
         if h:
-            x = 4 + i * 5
             draw.rectangle((x, base - h, x + 3, base - 1), fill=1)
         elif i % 6 == 0:
-            draw.point((4 + i * 5 + 1, base - 1), fill=1)  # a tick every 6 hours
+            draw.point((x + 1, base - 1), fill=1)  # subtle 6-hour tick
     return image
 
 
@@ -364,6 +509,18 @@ def render(snapshot: Snapshot, now: float):
         draw.line((77, 46, 77, 52), fill=1)
     elif view.detail:
         _text(draw, view.detail, 4, 46)
+    elif snapshot.phase == "starting":
+        from . import oled_art
+
+        oled_art.draw_icon(draw, 4, 45, "camera")
+        for dot in range(3):
+            dx = 18 + dot * 6
+            draw.rectangle((dx, 48, dx + 1, 49), fill=1)
+    elif snapshot.phase == "camera_error":
+        from . import oled_art
+
+        oled_art.draw_icon(draw, 4, 45, "warning")
+        oled_art.draw_icon(draw, 17, 45, "camera")
     _text(draw, view.footer, 4, 56, width=88 if view.progress else 120)
     if view.progress:
         count, target = view.progress
@@ -427,8 +584,9 @@ class Display:
     """One latest-value mailbox; publish never performs rendering or I2C work."""
 
     def __init__(self, settings: DisplaySettings, practice=True, *, clock=time.monotonic,
-                 backend=SSD1306Backend):
+                 backend=SSD1306Backend, mind=None):
         self.settings = settings
+        self.mind = mind
         self.clock = clock
         self.backend_factory = backend
         self._latest = Snapshot(practice=practice)
@@ -445,6 +603,12 @@ class Display:
         self._clear = True
         self._eyes = None
         self.refresh = 1.0 / settings.fps if settings.style == "eyes" else REFRESH_SECONDS
+
+    def configure_mind(self, mind) -> None:
+        """Attach or update MindSettings safely (keeps Display(settings, practice) 2-arg call compatible)."""
+        with self._lock:
+            self.mind = mind
+            self._eyes = None
 
     def publish(self, snapshot: Snapshot) -> None:
         with self._lock:
@@ -518,7 +682,10 @@ class Display:
             if self._eyes is None:
                 from .eyes import EyeAnimator
 
-                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror, mouth=self.settings.mouth)
+                with self._lock:
+                    mind = self.mind
+                self._eyes = EyeAnimator(mirror=self.settings.eyes_mirror, mouth=self.settings.mouth,
+                                         mind=mind)
             return self._eyes.render(snapshot, now)
         return render(snapshot, now)
 
@@ -567,6 +734,68 @@ def oled_test(settings: DisplaySettings, *, sleep=time.sleep) -> int:
         return 0
     except Exception as e:
         print(f"OLED test failed: {e}. Check installation, I2C permissions, wiring and address.")
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if device is not None:
+            try:
+                device.close()
+            except Exception:
+                pass
+
+
+def oled_showcase(
+    settings: DisplaySettings,
+    *,
+    screens=None,
+    seconds_per_screen: float = 3.5,
+    loops: int = 1,
+    fps: int = 10,
+    backend=SSD1306Backend,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> int:
+    """Cycle through all modular OLED screens (plus RecentCard) with live animation."""
+    from . import oled_screens
+
+    if screens:
+        order = [s.strip().lower() for s in screens if s.strip()]
+    else:
+        order = list(oled_screens.ALL_SCREENS) + ["recent"]
+    recent_sample = RecentCard(
+        title="RECENT",
+        items=(
+            ("23:28", "WAVE"),
+            ("23:19", "SIT UP"),
+            ("23:02", "BREAK DUE"),
+            ("22:45", "WOULD LOCK"),
+        ),
+    )
+    frame_dt = 1.0 / max(1, int(fps))
+    hold = max(0.2, float(seconds_per_screen))
+    total_loops = max(1, int(loops))
+    device = None
+    try:
+        device = backend(settings)
+        for loop_idx in range(total_loops):
+            for idx, kind in enumerate(order, 1):
+                print(f"[{loop_idx + 1}/{total_loops}] {idx}/{len(order)} screen: {kind}", flush=True)
+                start = clock()
+                data = oled_screens.sample_data(kind)
+                while True:
+                    elapsed = max(0.0, clock() - start)
+                    if kind == "recent":
+                        img = render_recent_card(recent_sample, elapsed)
+                    else:
+                        img = oled_screens.render_screen(kind, data, elapsed)
+                    device.show(img)
+                    if elapsed >= hold:
+                        break
+                    sleep(min(frame_dt, max(0.01, hold - elapsed)))
+        return 0
+    except Exception as e:
+        print(f"OLED showcase failed: {e}")
         return 1
     except KeyboardInterrupt:
         return 130

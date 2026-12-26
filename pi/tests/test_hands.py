@@ -1137,18 +1137,18 @@ def test_new_hand_config_backward_compat_and_validation(tmp_path):
     old.write_text("[gestures]\nhand_tracking = true\nhand_fps = 1.0\n")
     loaded = config.load(old)
     assert loaded.gestures.hand_fps == 1.0
-    assert loaded.gestures.hand_input_size == 256
+    assert loaded.gestures.hand_input_size == 320
     assert loaded.gestures.hand_pose_gate is True
     assert loaded.gestures.hand_missing_wrist_mode == "probe"
     assert loaded.gestures.hand_roi_refresh_frames == 10
-    assert loaded.gestures.hand_smooth_window == 5
+    assert loaded.gestures.hand_smooth_window == 3
 
     # build() passes all configured options into HandTracker.
     tracker = hands.build(loaded.gestures, min_pose_score=0.35)
     assert tracker is not None
-    assert tracker.input_size == 256 and tracker.min_pose_score == 0.35
+    assert tracker.input_size == 320 and tracker.min_pose_score == 0.35
     assert tracker.pose_gate is True and tracker.missing_wrist_mode == "probe"
-    assert tracker.roi_refresh_frames == 10 and tracker.smooth_window == 5
+    assert tracker.roi_refresh_frames == 10 and tracker.smooth_window == 3
 
     # Reject bool, nan, inf, bad enums, and out-of-range values.
     bad_configs = (
@@ -1236,3 +1236,209 @@ def test_hands_raw_returns_unsmoothed_hands_with_freshness(tmp_path):
     finally:
         tracker.stop()
     assert tracker.hands_raw(now[0]) is None
+
+
+# --- Low-light reliability & repeatability ---
+
+
+def test_enhance_low_light_boosts_dim_frames_and_leaves_bright_or_flat_untouched():
+    from desk_presence.worker import enhance_low_light
+
+    rng = np.random.default_rng(7)
+    dim = np.full((192, 256, 3), 22, dtype=np.int16)
+    dim[60:140, 100:170] = 48  # dim hand patch
+    dim += rng.integers(-2, 3, dim.shape, dtype=np.int16)
+    dim_u8 = np.clip(dim, 0, 255).astype(np.uint8)
+
+    lit = enhance_low_light(dim_u8)
+    assert lit.shape == dim_u8.shape and lit.dtype == np.uint8
+    assert 90.0 <= float(lit.mean()) <= 145.0
+    bg_lit = float(lit[10:40, 10:40].mean())
+    hand_lit = float(lit[80:120, 120:150].mean())
+    assert hand_lit - bg_lit > 48 - 22  # contrast separation preserved and expanded
+
+    # 2D grayscale support.
+    grey_lit = enhance_low_light(dim_u8[:, :, 0])
+    assert grey_lit.shape == (192, 256) and grey_lit.dtype == np.uint8
+    assert float(grey_lit.mean()) > float(dim_u8[:, :, 0].mean()) * 2.5
+
+    # No-ops: bright frame, all-black frame, uniform flat frame, empty frame.
+    bright = np.full((64, 64, 3), 130, dtype=np.uint8)
+    bright[:32] = 100
+    assert enhance_low_light(bright) is bright
+
+    black = np.zeros((64, 64, 3), dtype=np.uint8)
+    assert enhance_low_light(black) is black
+
+    flat_dim = np.full((64, 64, 3), 30, dtype=np.uint8)
+    assert enhance_low_light(flat_dim) is flat_dim
+
+    empty = np.zeros((0, 0, 3), dtype=np.uint8)
+    assert enhance_low_light(empty) is empty
+
+
+def test_low_light_hand_worker_thresholds_and_sign_score():
+    assert (hand_worker.MIN_HAND, hand_worker.MIN_TRACK, hand_worker.MIN_SIGN) == (0.35, 0.35, 0.40)
+    # Default GestureSettings accepts dim-confidence sign (0.52) and still rejects 0.40.
+    assert [g for _, g in play(detector(), [[hand(sign="thumbs_up", score=0.52)]] * 12)] == ["thumbs_up"]
+    assert play(detector(), [[hand(sign="thumbs_up", score=0.40)]] * 12) == []
+
+
+def test_dim_light_shoulder_dropout_preserves_hand_sign_hold_and_wave():
+    d = detector()
+    no_body_pts = Person([(0.0, 0.0, 0.0)] * 17)
+
+    # First frames establish valid body geometry, then shoulders/ears vanish during dim flicker.
+    fired = []
+    for i in range(12):
+        t = round(i * 0.1, 3)
+        p = no_wrists() if i < 2 else no_body_pts
+        g = d.update(p, t, None, [hand(sign="thumbs_up", score=0.65)])
+        if g:
+            fired.append((t, g))
+    assert [g for _, g in fired] == ["thumbs_up"]
+
+    # Same resilience for "love" and hand-based waves when body pose briefly drops out.
+    d_love = detector()
+    fired_love = []
+    for i in range(10):
+        t = round(i * 0.1, 3)
+        p = no_wrists() if i < 2 else no_body_pts
+        g = d_love.update(p, t, None, [hand(sign="love", score=0.65)])
+        if g:
+            fired_love.append((t, g))
+    assert [g for _, g in fired_love] == ["love"]
+
+    d_wave = detector()
+    fired_wave = []
+    for i in range(18):
+        t = round(i * 0.1, 3)
+        p = no_wrists() if i < 2 else no_body_pts
+        hx = 0.75 + 0.1 * math.sin(2 * math.pi * 1.5 * t)
+        g = d_wave.update(p, t, None, [hand(x=hx)])
+        if g:
+            fired_wave.append(g)
+    assert fired_wave == ["wave"]
+
+    # Once person is None past grace_seconds, cached geometry clears so stale signs cannot fire.
+    d_wave.update(None, 5.0, None, None)
+    assert d_wave._last_measure is None
+    assert d_wave.update(no_body_pts, 5.1, None, [hand(sign="thumbs_up", score=0.9)]) is None
+
+
+def test_classify_landmarks_sign_all_signs_and_air_macro_safety():
+    assert hands.DEFAULT_INPUT_SIZE == 320
+
+    # All 6 unambiguous signs across right & left hands (and moderate tilt where upright).
+    cases = [
+        (("thumbs_up", 0.65), dict(thumb=True, thumb_style="upright")),
+        (("thumbs_up", 0.65), dict(thumb=True, angle_deg=90), dict(thumb=True, angle_deg=-90)),
+        (("point", 0.65), dict(index=True)),
+        (("victory", 0.65), dict(index=True, middle=True)),
+        (("love", 0.68), dict(thumb=True, index=True, pinky=True)),
+        (("palm", 0.65), dict(thumb=True, index=True, middle=True, ring=True, pinky=True)),
+        (("fist", 0.65), dict()),
+        (("fist", 0.65), dict(thumb_style="side_fist")),
+    ]
+    for case in cases:
+        expected = case[0]
+        right_kw = case[1]
+        left_kw = case[2] if len(case) > 2 else right_kw
+        for mirror_x, side, kw in ((False, "right", right_kw), (True, "left", left_kw)):
+            pts = make_hand_landmarks(mirror_x=mirror_x, **kw)
+            assert hands.classify_landmarks_sign(pts, handedness=side) == expected, (expected, side, kw)
+            if "angle_deg" not in kw:
+                tilted = make_hand_landmarks(mirror_x=mirror_x, angle_deg=20, **kw)
+                assert hands.classify_landmarks_sign(tilted, handedness=side) == expected
+                as_tuples = [(p.x, p.y) for p in pts]
+                assert hands.classify_landmarks_sign(as_tuples, handedness=side) == expected
+
+    # Thumbs down (pointing downward) must not trigger thumbs_up.
+    assert hands.classify_landmarks_sign(
+        make_hand_landmarks(thumb=True, angle_deg=-90), handedness="right"
+    ) == (None, 0.0)
+    assert hands.classify_landmarks_sign(
+        make_hand_landmarks(thumb=True, mirror_x=True, angle_deg=90), handedness="left"
+    ) == (None, 0.0)
+
+    # Unspread index+middle (tips close together) must not trigger victory.
+    parallel_two = make_hand_landmarks(index=True, middle=True)
+    scale = 0.15
+    parallel_two[8] = _pt(parallel_two[12].x - 0.10 * scale, parallel_two[8].y)
+    assert hands.classify_landmarks_sign(parallel_two, handedness="right") == (None, 0.0)
+
+    # Air Macro poses MUST return (None, 0.0) so 3f=mic_mute and 4f=media_next stay unblocked.
+    three_f = make_hand_landmarks(index=True, middle=True, ring=True)
+    four_f = make_hand_landmarks(index=True, middle=True, ring=True, pinky=True)
+    three_f_thumb = make_hand_landmarks(thumb=True, index=True, middle=True)
+    for pose in (three_f, four_f, three_f_thumb):
+        assert hands.classify_landmarks_sign(pose, handedness="right") == (None, 0.0)
+        assert hands.classify_landmarks_sign(
+            make_hand_landmarks(mirror_x=True, index=True, middle=True, ring=True), handedness="left"
+        ) == (None, 0.0)
+        assert hands.classify_landmarks_sign(
+            make_hand_landmarks(mirror_x=True, index=True, middle=True, ring=True, pinky=True), handedness="left"
+        ) == (None, 0.0)
+
+    # Invalid / incomplete / collapsed landmarks safely return (None, 0.0).
+    assert hands.classify_landmarks_sign(None) == (None, 0.0)
+    assert hands.classify_landmarks_sign([_pt(0.5, 0.5)] * 10) == (None, 0.0)
+    assert hands.classify_landmarks_sign([_pt(0.5, 0.5)] * 21) == (None, 0.0)
+    bad = make_hand_landmarks(index=True)
+    bad[8] = _pt(float("nan"), 0.2)
+    assert hands.classify_landmarks_sign(bad) == (None, 0.0)
+
+
+def test_hand_worker_hands_from_landmark_fallback():
+    love_pts = make_hand_landmarks(thumb=True, index=True, pinky=True)
+    palm_pts = make_hand_landmarks(thumb=True, index=True, middle=True, ring=True, pinky=True)
+    three_pts = make_hand_landmarks(index=True, middle=True, ring=True)
+    four_pts = make_hand_landmarks(index=True, middle=True, ring=True, pinky=True)
+
+    # 1. Empty gestures -> landmark fallback supplies ("love", 0.68).
+    res_empty = SimpleNamespace(
+        hand_landmarks=[love_pts],
+        gestures=[[]],
+        handedness=[[SimpleNamespace(category_name="Right")]],
+    )
+    found_empty = hand_worker.hands_from(res_empty)
+    assert len(found_empty) == 1
+    assert found_empty[0].sign == "love"
+    assert math.isclose(found_empty[0].score, 0.68)
+    assert found_empty[0].fingers == 3
+
+    # 2. Low-confidence canned gesture (0.3 < 0.45) -> landmark fallback overrides.
+    res_low = SimpleNamespace(
+        hand_landmarks=[palm_pts],
+        gestures=[[SimpleNamespace(category_name="Pointing_Up", score=0.3)]],
+        handedness=[[SimpleNamespace(category_name="Left")]],
+    )
+    found_low = hand_worker.hands_from(res_low)
+    assert len(found_low) == 1
+    assert found_low[0].sign == "palm"
+    assert math.isclose(found_low[0].score, 0.65)
+    assert found_low[0].fingers == 5
+
+    # 3. Confident canned gesture (>= 0.45) is preserved without fallback override.
+    res_ok = SimpleNamespace(
+        hand_landmarks=[palm_pts],
+        gestures=[[SimpleNamespace(category_name="Pointing_Up", score=0.5)]],
+        handedness=[[SimpleNamespace(category_name="Right")]],
+    )
+    found_ok = hand_worker.hands_from(res_ok)
+    assert found_ok[0].sign == "point" and math.isclose(found_ok[0].score, 0.5)
+
+    # 4. 3f and 4f with empty gestures stay (None, 0.0) so Air Macros work unimpeded.
+    res_macros = SimpleNamespace(
+        hand_landmarks=[three_pts, four_pts],
+        gestures=[[], []],
+        handedness=[
+            [SimpleNamespace(category_name="Right")],
+            [SimpleNamespace(category_name="Left")],
+        ],
+    )
+    found_macros = hand_worker.hands_from(res_macros)
+    assert [(h.sign, h.score, h.fingers) for h in found_macros] == [
+        (None, 0.0, 3),
+        (None, 0.0, 4),
+    ]

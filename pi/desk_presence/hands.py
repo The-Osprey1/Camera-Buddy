@@ -47,6 +47,20 @@ from typing import BinaryIO, Sequence
 
 import numpy as np
 
+from . import worker as _worker
+from .worker import (
+    FPS_WINDOW_SECONDS,
+    HEADER,
+    ILLEGAL_INSTRUCTION,
+    MAX_EARLY_DEATHS,
+    MAX_FRAME_BYTES,
+    MAX_STARTS,
+    RESTART_SECONDS,
+    RollingFps,
+    SubprocessWorker,
+    downscale,
+)
+
 log = logging.getLogger(__name__)
 
 # MediaPipe's names for the signs, and ours.
@@ -60,27 +74,14 @@ SIGNS = {
     "ILoveYou": "love",
 }
 
-# Each picture sent to the worker starts with this: a marker, its height, width and
-# number of colours, and a time in milliseconds.
-HEADER = struct.Struct("<2sHHBxQ")
 MAGIC = b"HF"
+_CODEC = _worker.FrameCodec(MAGIC, "hand worker")
 # Legacy constant kept for callers/tests; HandTracker now downscales to `input_size`.
 SHRINK = 2
-# Default maximum width/height sent to MediaPipe (640 x 480 -> 256 x 192).
-DEFAULT_INPUT_SIZE = 256
+# Default maximum width/height sent to MediaPipe (640 x 480 -> 320 x 240).
+DEFAULT_INPUT_SIZE = 320
 # Results older than this are stale (the worker fell behind or stopped).
-FRESH_SECONDS = 0.5
-# Window used to estimate live worker FPS.
-FPS_WINDOW_SECONDS = 3.0
-# After the worker stops on its own, wait this long before starting it again (twice
-# as long after each further stop), and give up after this many tries, or after it
-# has died twice before it was ready (it won't start on this Pi). The log says why.
-RESTART_SECONDS = 30.0
-MAX_STARTS = 5
-MAX_EARLY_DEATHS = 2
-# A worker killed by an illegal instruction: a MediaPipe build for newer processors
-# (the Pi 4 has no Arm encryption instructions, which MediaPipe 1.x needs).
-ILLEGAL_INSTRUCTION = (132, -4)
+FRESH_SECONDS = 0.7
 MISSING_WRIST_MODES = ("probe", "allow", "skip")
 
 # COCO 17-keypoint indices (kept local so hands.py stays standalone for the worker).
@@ -166,29 +167,8 @@ def _xy(point) -> tuple[float, float] | None:
 
 
 def downscale(image: np.ndarray, max_size: int = DEFAULT_INPUT_SIZE) -> np.ndarray:
-    """Shrink an image in memory so its longest side is at most `max_size` pixels.
-
-    Preserves aspect ratio, drops any alpha channel, and never upscales smaller crops.
-    Uses pure numpy so it works inside both the host process and the hand worker.
-    """
-    if image.ndim == 3 and image.shape[2] > 3:
-        image = image[:, :, :3]
-    if image.ndim < 2:
-        return image
-    h, w = image.shape[:2]
-    if h == 0 or w == 0 or max_size <= 0:
-        return image
-    longest = max(h, w)
-    if longest <= max_size:
-        return image
-    scale = max_size / longest
-    out_h = max(1, round(h * scale))
-    out_w = max(1, round(w * scale))
-    if h % out_h == 0 and w % out_w == 0:
-        return image[:: h // out_h, :: w // out_w]
-    ys = (np.arange(out_h, dtype=np.intp) * h) // out_h
-    xs = (np.arange(out_w, dtype=np.intp) * w) // out_w
-    return image[ys][:, xs]
+    """Shrink an image in memory so its longest side is at most `max_size` pixels."""
+    return _worker.downscale(image, max_size)
 
 
 def _cosine(ax: float, ay: float, bx: float, by: float) -> float:
@@ -199,12 +179,18 @@ def _cosine(ax: float, ay: float, bx: float, by: float) -> float:
     return (ax * bx + ay * by) / (na * nb)
 
 
-def count_fingers(points: Sequence, handedness: str | None = None) -> int | None:
-    """Count raised fingers (0 to 5) from MediaPipe's 21 hand landmarks.
+_FINGER_NAMES = ("index", "middle", "ring", "pinky")
 
-    Geometry-aware (works on upright frames after `camera_rotate = 180`, left or right
-    hands, palm or back of hand, thumbs up/down, and moderately tilted hands). Returns
-    None when fewer than 21 valid landmarks are provided.
+
+def _finger_states(
+    points: Sequence,
+    handedness: str | None = None,
+) -> tuple[list[tuple[float, float]], float, dict[str, bool]] | None:
+    """Return `(coords, palm_size, states)` for MediaPipe's 21 hand landmarks.
+
+    `states` maps each finger name (`"thumb"`, `"index"`, `"middle"`, `"ring"`,
+    `"pinky"`) to True when raised. Returns None when fewer than 21 valid landmarks
+    are provided or the palm is collapsed.
     """
     if points is None or len(points) < 21:
         return None
@@ -222,11 +208,17 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
     if palm_size < 1e-6:
         return None
 
-    raised = 0
+    states: dict[str, bool] = {
+        "thumb": False,
+        "index": False,
+        "middle": False,
+        "ring": False,
+        "pinky": False,
+    }
 
     # Four fingers (index, middle, ring, pinky): radially extended beyond PIP & DIP,
     # and straight enough at PIP (not hooked/curled into the palm).
-    for mcp_i, pip_i, dip_i, tip_i in _FINGER_JOINTS:
+    for name, (mcp_i, pip_i, dip_i, tip_i) in zip(_FINGER_NAMES, _FINGER_JOINTS):
         mcp, pip, dip, tip = coords[mcp_i], coords[pip_i], coords[dip_i], coords[tip_i]
         tip_w = math.dist(tip, wrist)
         pip_w = math.dist(pip, wrist)
@@ -240,7 +232,7 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
             and tip_m > pip_m * 1.20
             and cos_pip > 0.35
         ):
-            raised += 1
+            states[name] = True
 
     # Thumb: compare tip against pinky knuckle and the palm's lateral axis (pinky -> index),
     # which automatically adapts to left/right hands, palm/back-of-hand, and hand tilt.
@@ -265,7 +257,7 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
             and lateral_clear > 0.05 * palm_size
             and thumb_cos > 0.25
         ):
-            raised += 1
+            states["thumb"] = True
     else:
         # Edge-on fallback where index and pinky knuckles overlap in 2D.
         tip_w = math.dist(thumb_tip, wrist)
@@ -279,9 +271,73 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
             and tip_to_index > 0.35 * palm_size
             and thumb_cos > 0.40
         ):
-            raised += 1
+            states["thumb"] = True
 
-    return raised
+    return coords, palm_size, states
+
+
+def count_fingers(points: Sequence, handedness: str | None = None) -> int | None:
+    """Count raised fingers (0 to 5) from MediaPipe's 21 hand landmarks.
+
+    Geometry-aware (works on upright frames after `camera_rotate = 180`, left or right
+    hands, palm or back of hand, thumbs up/down, and moderately tilted hands). Returns
+    None when fewer than 21 valid landmarks are provided.
+    """
+    got = _finger_states(points, handedness=handedness)
+    if got is None:
+        return None
+    _, _, states = got
+    return sum(states.values())
+
+
+def classify_landmarks_sign(
+    points: Sequence,
+    handedness: str | None = None,
+) -> tuple[str | None, float]:
+    """Classify unambiguous hand signs purely from 21 hand landmarks.
+
+    Used as a fallback when MediaPipe's canned gesture classifier misses in dim or
+    angled light. Leaves 3-finger (`index+middle+ring`) and 4-finger
+    (`index+middle+ring+pinky`) poses as `(None, 0.0)` so Air Macros are never blocked.
+    """
+    got = _finger_states(points, handedness=handedness)
+    if got is None:
+        return None, 0.0
+    coords, palm_size, states = got
+    raised = frozenset(name for name, up in states.items() if up)
+    thumb_mcp, thumb_tip = coords[2], coords[4]
+    index_mcp, index_tip = coords[5], coords[8]
+    middle_mcp, middle_tip = coords[9], coords[12]
+
+    if raised == frozenset(("thumb",)):
+        if thumb_tip[1] < thumb_mcp[1] - 0.18 * palm_size and thumb_tip[1] < index_mcp[1]:
+            return "thumbs_up", 0.65
+        return None, 0.0
+
+    if raised == frozenset(("index",)):
+        if index_tip[1] < index_mcp[1] - 0.35 * palm_size:
+            return "point", 0.65
+        return None, 0.0
+
+    if raised == frozenset(("index", "middle")):
+        if (
+            index_tip[1] < index_mcp[1] - 0.30 * palm_size
+            and middle_tip[1] < middle_mcp[1] - 0.30 * palm_size
+            and math.dist(index_tip, middle_tip) >= 0.25 * palm_size
+        ):
+            return "victory", 0.65
+        return None, 0.0
+
+    if raised == frozenset(("thumb", "index", "pinky")):
+        return "love", 0.68
+
+    if len(raised) == 5:
+        return "palm", 0.65
+
+    if not raised:
+        return "fist", 0.65
+
+    return None, 0.0
 
 
 def _pose_point(keypoints: Sequence, index: int, min_score: float) -> tuple[float, float] | None:
@@ -646,37 +702,12 @@ class HandSmoother:
 
 
 def write_frame(out: BinaryIO, image: np.ndarray, millis: int) -> None:
-    h, w = image.shape[:2]
-    channels = 1 if image.ndim == 2 else image.shape[2]
-    out.write(HEADER.pack(MAGIC, h, w, channels, millis))
-    out.write(np.ascontiguousarray(image, dtype=np.uint8).tobytes())
-    out.flush()
+    _CODEC.write(out, image, millis)
 
 
 def read_frame(inp: BinaryIO) -> tuple[np.ndarray, int] | None:
     """The next picture and its time, or None at the end of the stream."""
-    head = _read_exactly(inp, HEADER.size)
-    if head is None:
-        return None
-    magic, h, w, channels, millis = HEADER.unpack(head)
-    if magic != MAGIC:
-        raise ValueError("hand worker: lost track of the pictures")
-    body = _read_exactly(inp, h * w * channels)
-    if body is None:
-        return None
-    image = np.frombuffer(body, dtype=np.uint8).reshape((h, w, channels) if channels > 1 else (h, w))
-    return image, millis
-
-
-def _read_exactly(inp: BinaryIO, n: int) -> bytes | None:
-    chunks, got = [], 0
-    while got < n:
-        chunk = inp.read(n - got)
-        if not chunk:
-            return None
-        chunks.append(chunk)
-        got += len(chunk)
-    return b"".join(chunks)
+    return _CODEC.read(inp)
 
 
 def encode_hands(millis: int, hands: Sequence[Hand]) -> str:
@@ -790,7 +821,7 @@ def _validate_tracker_options(
         raise ValueError("smooth_window must be an int between 1 and 30")
 
 
-class HandTracker:
+class HandTracker(SubprocessWorker):
     """Runs hand_worker.py and keeps its latest result.
 
     show() hands it a picture (at most `fps` a second, gated by body pose when supplied,
@@ -807,23 +838,32 @@ class HandTracker:
         input_size: int = DEFAULT_INPUT_SIZE,
         pose_gate: bool = True,
         missing_wrist_mode: str = "probe",
-        idle_fps: float = 2.0,
+        idle_fps: float = 5.0,
         gate_grace_seconds: float = 2.0,
         min_pose_score: float = 0.3,
         min_arm_score: float = 0.2,
         roi_enabled: bool = True,
         roi_padding: float = 0.5,
         roi_refresh_frames: int = 10,
-        smooth_window: int = 5,
+        smooth_window: int = 3,
     ):
         _validate_tracker_options(
             fps, input_size, pose_gate, missing_wrist_mode, idle_fps,
             gate_grace_seconds, min_pose_score, min_arm_score,
             roi_enabled, roi_padding, roi_refresh_frames, smooth_window,
         )
-        self.command = command
+        super().__init__(
+            command,
+            name="Hand tracking",
+            logger=log,
+            clock=clock,
+            illegal_instruction_msg=(
+                "the hand worker crashed: its MediaPipe build doesn't run on this processor "
+                "(run sudo /opt/desk-presence/setup/get-hands.sh to install one that does)"
+            ),
+            fallback_note="gestures use the body points",
+        )
         self.fps = float(fps)
-        self.clock = clock
         self.input_size = input_size
         self.pose_gate = pose_gate
         self.missing_wrist_mode = missing_wrist_mode
@@ -836,13 +876,6 @@ class HandTracker:
         self.roi_refresh_frames = roi_refresh_frames
         self.smooth_window = smooth_window
 
-        self.proc: subprocess.Popen | None = None
-        self.starts = 0
-        self.stopped_at = float("-inf")
-        self.retry_after = RESTART_SECONDS
-        self.early_deaths = 0
-        self.why_not = ""  # why it isn't running, for the log and desk-check
-        self._lock = threading.Lock()
         self._busy = False
         self._sent_at = float("-inf")
         self._gate_slot_at = float("-inf")
@@ -850,7 +883,6 @@ class HandTracker:
         self._sent: dict[int, _PendingFrame] = {}  # picture time (ms): metadata when sent
         self._result: tuple[float, list[Hand]] = (float("-inf"), [])
         self._raw_result: tuple[float, list[Hand]] = (float("-inf"), [])
-        self._ready = threading.Event()
         self._smoother = HandSmoother(window=smooth_window)
 
         # ROI & pose-gate runtime state (all protected by _lock).
@@ -862,41 +894,21 @@ class HandTracker:
         self._pose_state = ""
 
         # Performance statistics (all protected by _lock).
-        self._result_times: deque[float] = deque(maxlen=64)
+        self._metrics = RollingFps(maxlen=64, window_seconds=FPS_WINDOW_SECONDS)
+        self._result_times = self._metrics._times
         self._frames_processed = 0
         self._roi_attempts = 0
         self._roi_hits = 0
         self._gate_checks = 0
         self._gate_skips = 0
 
-    @property
-    def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
-
-    def start(self) -> bool:
-        if self.running:
-            return True
-        if self.starts >= MAX_STARTS or self.clock() - self.stopped_at < self.retry_after:
-            return False
+    def preflight_check(self) -> str | None:
         program = self.command[0]
         if os.sep in program and not Path(program).exists():
-            self.why_not = f"{program} is missing (run sudo /opt/desk-presence/setup/get-hands.sh)"
-            self.starts = MAX_STARTS
-            log.info("Hand tracking off: %s", self.why_not)
-            return False
-        self.starts += 1
-        package_parent = str(Path(__file__).resolve().parent.parent)
-        env = dict(os.environ, PYTHONPATH=package_parent, PYTHONUNBUFFERED="1")
-        try:
-            self.proc = subprocess.Popen(
-                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, env=env, cwd=package_parent,
-            )
-        except OSError as e:
-            self.why_not = f"couldn't start the hand worker: {e}"
-            log.warning("Hand tracking off: %s", self.why_not)
-            self.stopped_at = self.clock()
-            return False
+            return f"{program} is missing (run sudo /opt/desk-presence/setup/get-hands.sh)"
+        return None
+
+    def on_starting(self) -> None:
         with self._lock:
             self._busy = False
             self._last_millis = -1
@@ -906,10 +918,13 @@ class HandTracker:
             self._roi_streak = 0
             self._last_hand_at = float("-inf")
             self._smoother.reset()
-        self._ready.clear()
-        threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="hands").start()
-        log.info("Hand tracking started (%s)", " ".join(self.command))
-        return True
+
+    def on_stopped(self) -> None:
+        self._busy = False
+        self._active_roi = None
+        self._last_hands_box = None
+        self._roi_streak = 0
+        self._smoother.reset()
 
     def _allow_by_pose_locked(self, person, now: float) -> bool:
         """Pose-gate decision (caller holds self._lock)."""
@@ -1086,110 +1101,50 @@ class HandTracker:
             return []
         return list(hands)
 
-    def _read(self, proc: subprocess.Popen) -> None:
-        became_ready = False
-        for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line:
-                continue
-            if line.startswith("{\"ready\""):
-                self.why_not = ""
-                became_ready = True
-                self._ready.set()
-                log.info("Hand tracking ready")
-                continue
-            if line.startswith("{\"error\""):
-                try:
-                    self.why_not = json.loads(line)["error"]
-                except ValueError:
-                    self.why_not = line
-                log.warning("Hand tracking stopped: %s", self.why_not)
-                continue
-            result = decode_hands(line)
-            if result is None:
-                continue
-            millis, raw_hands = result
-            with self._lock:
-                pending = self._sent.pop(millis, None)
-                sent = pending.sent_at if pending is not None else self.clock()
-                roi = pending.roi if pending is not None else _FULL_ROI
-                used_roi = pending.used_roi if pending is not None else False
-                remapped = [remap_hand(h, roi) for h in raw_hands]
+    def on_line(self, line: str) -> None:
+        result = decode_hands(line)
+        if result is None:
+            return
+        millis, raw_hands = result
+        with self._lock:
+            pending = self._sent.pop(millis, None)
+            sent = pending.sent_at if pending is not None else self.clock()
+            roi = pending.roi if pending is not None else _FULL_ROI
+            used_roi = pending.used_roi if pending is not None else False
+            remapped = [remap_hand(h, roi) for h in raw_hands]
 
-                self._frames_processed += 1
-                self._result_times.append(sent)
-                self._last_used_roi = used_roi
-                boxed = remapped if (remapped and all(h.box is not None for h in remapped)) else []
-                if used_roi:
-                    self._roi_attempts += 1
-                    if remapped:
-                        self._roi_hits += 1
-                        self._roi_streak += 1
-                        self._last_hands_box = union_box(boxed) if boxed else None
-                    else:
-                        self._roi_streak = 0
-                        self._last_hands_box = None
-                        self._active_roi = None
+            self._frames_processed += 1
+            self._result_times.append(sent)
+            self._last_used_roi = used_roi
+            boxed = remapped if (remapped and all(h.box is not None for h in remapped)) else []
+            if used_roi:
+                self._roi_attempts += 1
+                if remapped:
+                    self._roi_hits += 1
+                    self._roi_streak += 1
+                    self._last_hands_box = union_box(boxed) if boxed else None
                 else:
                     self._roi_streak = 0
+                    self._last_hands_box = None
                     self._active_roi = None
-                    self._last_hands_box = union_box(boxed) if boxed else None
-                if remapped:
-                    self._last_hand_at = sent
+            else:
+                self._roi_streak = 0
+                self._active_roi = None
+                self._last_hands_box = union_box(boxed) if boxed else None
+            if remapped:
+                self._last_hand_at = sent
 
-                smoothed = self._smoother.update(remapped, sent)
-                self._raw_result = (sent, remapped)
-                self._result = (sent, smoothed)
-                self._busy = False
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        if proc.returncode in ILLEGAL_INSTRUCTION:
-            self.why_not = (
-                "the hand worker crashed: its MediaPipe build doesn't run on this processor "
-                "(run sudo /opt/desk-presence/setup/get-hands.sh to install one that does)"
-            )
-        elif proc.returncode not in (0, 1) and not self.why_not:
-            self.why_not = f"the hand worker crashed (exit code {proc.returncode})"
-        if not became_ready and proc is self.proc:
-            self.early_deaths += 1
-        self._gone()
+            smoothed = self._smoother.update(remapped, sent)
+            self._raw_result = (sent, remapped)
+            self._result = (sent, smoothed)
+            self._busy = False
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        self._read_loop(proc)
 
     def _gone(self) -> None:
-        with self._lock:
-            if self.proc is not None and self.proc.poll() is None:
-                return
-            if self.proc is not None:
-                self.stopped_at = self.clock()
-                self._ready.clear()
-                self._busy = False
-                self._active_roi = None
-                self._last_hands_box = None
-                self._roi_streak = 0
-                self._smoother.reset()
-                if not self.why_not:
-                    self.why_not = "the hand worker stopped"
-                self.retry_after = RESTART_SECONDS * 2 ** max(0, self.starts - 1)
-                if self.early_deaths >= MAX_EARLY_DEATHS or self.starts >= MAX_STARTS:
-                    self.starts = MAX_STARTS
-                    log.warning("Hand tracking off (%s); gestures use the body points", self.why_not)
-                else:
-                    log.warning("Hand tracking stopped (%s); will try again in %.0f s", self.why_not, self.retry_after)
-
-    def stop(self) -> None:
-        proc, self.proc = self.proc, None
-        if proc is None:
-            return
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        if self.proc is not None:
+            self._handle_exit(self.proc, self._ready.is_set())
 
 
 def build(settings, min_pose_score: float = 0.3) -> HandTracker | None:

@@ -15,7 +15,7 @@ Face unlock is newer, and starts in practice too: see [Face unlock](#face-unlock
 | `pi/desk_presence/` | The program that runs on the Pi |
 | `pi/setup/` | Install script, USB keyboard setup and start-at-boot services |
 | `pi/config.example.toml` | All the settings, with explanations |
-| `pc-helper/desk_helper.py` | A small program for the PC (pause hotkey, lock status, warnings, the PIN box for face unlock). Optional for locking, needed for unlocking |
+| `pc-helper/desk_helper.py` + `pc-helper/buddy_helper/` | A small modular program for the PC (pause hotkey, lock status, warnings, the PIN box for face unlock, sound synthesizer, habits and scorecard). Optional for locking, needed for unlocking |
 
 ## Safeguards against locking by mistake
 
@@ -356,8 +356,9 @@ These came in with the V1 release candidate. Anything that acts (presses a key, 
 | **Meeting guard and focus timer** | The PC helper checks whether an app is using your microphone or webcam (no camera picture is taken) and tells the Pi you're on a call, so a brief slouch out of view doesn't lock. **Ctrl + Alt + F** on the PC starts a 25-minute focus block shown on the OLED, **Ctrl + Alt + Shift + F** stops it | `[focus]` | Call guard in practice |
 | **Media keys** | The Pi also appears to the PC as a media-key device, so it can press Play/Pause by itself, and can pause your music when you walk away | `[media]` | Practice |
 | **Air macros** | Hold up a hand with a set number of fingers for about a second to mute the microphone (3 fingers) or skip a track (4 fingers). Other counts can be set to other media and volume keys | `[air_macros]` | Practice |
-| **Desk cards** | Printable cards (make a sheet with `python docs/make_desk_cards.py`). Hold one up for 2 seconds to pause, resume, or start a focus block. Only Buddy's own card codes are read | `[cards]` | Off |
-| **Phone nearby** | An optional second check for face unlock: your phone must be near the desk over Bluetooth. Pair it once with `pi/setup/desk-ble-pair` | `[ble]` | Off |
+| **Desk cards** | Printable cards (make a sheet with `python docs/make_desk_cards.py`). Hold one up for 2 seconds to pause, resume, start a real 25/45-minute Pomodoro focus block, or pop up today's habit summary card. Only Buddy's own card codes are read | `[cards]` | Off |
+| **Phone nearby** | An optional second check for face unlock: your phone must be near the desk over Bluetooth. Pair it once with `desk-ble-pair`. If raw BlueZ HCI access is needed under systemd, install the optional drop-in `pi/setup/desk-presence-ble.conf` | `[ble]` | Off |
+| **Buddy's inner life** | Small touches behind the OLED eyes: greetings scaled by how long you were away (including early/late arrival notices from habit history), dozing while away, glancing at newly spotted desk objects, slow-blinking when you gaze at Buddy, daydreams and non-repeating idle quirks. Display-only: never presses keys or changes locks | `[mind]` | On (eyes only) |
 | **Sharper face unlock picture** | Keeps the fast 640 × 480 stream for pose and hands, and takes a sharper picture only while face unlock is checking | `[camera]` | Off |
 | **Screen brightness from room light** | Dims or brightens the OLED from the camera's light reading, and logs gentle hints about desk lighting | `[lighting]` | On (display only) |
 | **AI webcam** | Buddy can act as a USB webcam that keeps you framed. It shows ON AIR on the OLED while streaming and a privacy picture when you step away. Enable the webcam USB setup with `sudo /opt/desk-presence/setup/usb-gadget-webcam.sh enable` | `[webcam]` | Off |

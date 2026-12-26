@@ -518,8 +518,9 @@ def test_cli_starts_display_before_camera_and_cleans_up(monkeypatch, outcome):
     camera_module = types.ModuleType("desk_presence.camera")
 
     class Camera:
-        def __init__(self, model, rotate=0):
+        def __init__(self, model, rotate=0, low_light_isp=True, low_light_ev_boost=0.75):
             assert rotate == 180  # Camera Buddy's camera is mounted upside down
+            assert low_light_isp is True and low_light_ev_boost == 0.75
             assert calls == ["display started"]
             calls.append("camera started")
             if outcome == "camera_error":
@@ -627,3 +628,174 @@ def test_integrated_frame_pipeline_matches_without_oled_for_all_hardware_states(
     else:
         assert results[0][0] == ["Windows+L", "Ctrl", "Ctrl", "PIN"]
         assert protocol.LOCKING in results[0][1] and protocol.UNLOCKING in results[0][1]
+
+
+def test_font_punctuation_glyphs_present_and_distinct_from_question_mark():
+    from PIL import Image, ImageDraw
+
+    punctuation = ("'", ",", "(", ")", "*", "_", "=")
+    q_glyph = display._FONT["?"]
+    for ch in punctuation:
+        glyph = display._FONT[ch]
+        assert len(glyph) == 7
+        assert all(byte <= 0x1F for byte in glyph)
+        assert glyph != q_glyph
+
+    def draw_str(text):
+        img = Image.new("1", (128, 16))
+        display._text(ImageDraw.Draw(img), text, 2, 2)
+        return img.tobytes()
+
+    assert draw_str("I DIDN'T SEE") != draw_str("I DIDN?T SEE")
+    assert draw_str("(A,B)*_=1") != draw_str("?A?B????1")
+
+
+def test_status_middle_band_icons_for_starting_and_camera_error():
+    for phase in ("starting", "camera_error"):
+        image = render(Snapshot(phase=phase), 10)
+        assert image.crop((0, 0, 2, 64)).getbbox() is None
+        assert image.crop((126, 0, 128, 64)).getbbox() is None
+        assert image.crop((0, 63, 128, 64)).getbbox() is None
+        assert image.crop((4, 45, 28, 54)).getbbox() is not None
+    cam_err = render(Snapshot(phase="camera_error"), 10)
+    # Alert bar sits at y=34..43, row 44 stays blank, warning+camera icons start at y=45..53,
+    # leaving rows 54..55 blank above "SEE SERVICE LOG" at y=56.
+    assert cam_err.crop((4, 44, 28, 45)).getbbox() is None
+    assert cam_err.crop((4, 45, 28, 46)).getbbox() is not None
+    assert cam_err.crop((4, 54, 28, 56)).getbbox() is None
+    assert cam_err.crop((4, 56, 124, 63)).getbbox() is not None
+
+
+def test_render_card_layout_bounds_and_edge_cases():
+    from desk_presence.habits import Card
+
+    samples = [
+        Card("TODAY", 192, 4, 52, 82, tuple([0] * 4 + [60, 45, 30, 55, 20, 10] + [0] * 14)),
+        Card("TODAY", 45, 1, 45, 100, (15, 0, 0, 0, 0, 0, 60) + (0,) * 17),
+        Card("YESTERDAY", 5000, 99, 900, None, (60,) * 24),
+        Card("TODAY", 0, 0, 0, 0, (0,) * 24),
+        Card("TODAY", 60, 2, 30, 50, (float("nan"), -5, 999, float("inf")) + (0,) * 20),
+    ]
+    for card in samples:
+        image = display.render_card(card)
+        assert image.size == (128, 64) and image.mode == "1"
+        assert image.crop((0, 0, 2, 64)).getbbox() is None
+        assert image.crop((126, 0, 128, 64)).getbbox() is None
+        assert image.crop((0, 63, 128, 64)).getbbox() is None
+        # Inverted title pill leaves corner pixel unlit and body lit.
+        assert not image.getpixel((4, 1))
+        assert image.getpixel((5, 1))
+
+
+def test_snapshot_new_presence_gaze_fields_have_safe_defaults():
+    s = Snapshot()
+    assert s.look_y is None
+    assert s.person_area is None
+    assert s.second_person_x is None
+    assert s.user_gaze is None
+    assert s.posture_fixed_at == 0.0
+    assert s.macro_holding == ""
+    assert s.macro_progress == 0.0
+
+
+def test_observed_extracts_look_y_person_area_and_second_person_x():
+    from desk_presence.pose import Person
+
+    tracker = PresenceTracker(config.PresenceSettings(), config.SecondPersonSettings())
+    # No bodies: all new measurements stay None.
+    empty = frame(1.0, [])
+    snap = observed(empty, tracker.update(empty), tracker)
+    assert snap.look_x is None and snap.look_y is None
+    assert snap.person_area is None and snap.second_person_x is None
+
+    # One body with visible nose.
+    primary = person(x=0.4, shoulder_y=0.6)
+    f1 = frame(2.0, [primary])
+    snap1 = observed(f1, tracker.update(f1), tracker)
+    assert snap1.look_x == pytest.approx(primary.keypoints[0][0])
+    assert snap1.look_y == pytest.approx(primary.keypoints[0][1])
+    assert snap1.person_area == pytest.approx(primary.area(tracker.p.min_keypoint_score))
+    assert snap1.second_person_x is None
+
+    # Two distinct bodies: second_person_x is populated before second_person alarm triggers.
+    other = person(x=0.82, shoulder_y=0.6)
+    f2 = frame(3.0, [primary, other])
+    obs2 = tracker.update(f2)
+    snap2 = observed(f2, obs2, tracker)
+    assert snap2.people == 2
+    assert snap2.second_person_x == pytest.approx(other.keypoints[0][0])
+
+    # Nose hidden on both bodies -> falls back to middle().
+    def hide_nose(p):
+        pts = list(p.keypoints)
+        pts[0] = (0.1, 0.1, 0.0)
+        return Person(pts)
+
+    p_no_nose = hide_nose(person(x=0.35, shoulder_y=0.6))
+    o_no_nose = hide_nose(person(x=0.75, shoulder_y=0.55))
+    score = tracker.p.min_keypoint_score
+    f3 = frame(4.0, [p_no_nose, o_no_nose])
+    snap3 = observed(f3, tracker.update(f3), tracker)
+    assert snap3.look_x == pytest.approx(p_no_nose.middle(score)[0])
+    assert snap3.look_y == pytest.approx(p_no_nose.middle(score)[1])
+    assert snap3.second_person_x == pytest.approx(o_no_nose.middle(score)[0])
+
+    # Clamping out-of-range coordinates to [0.0, 1.0].
+    p_oob = Person([(1.4, -0.3, 0.9)] + list(person(x=0.5).keypoints[1:]))
+    o_oob = Person([(-0.2, 0.5, 0.9)] + list(person(x=0.9).keypoints[1:]))
+    f4 = frame(5.0, [p_oob, o_oob])
+    snap4 = observed(f4, tracker.update(f4), tracker)
+    assert snap4.look_y == 0.0
+    assert snap4.second_person_x == 0.0
+
+    # Non-finite values and negative area are sanitized to None.
+    class BadBody:
+        keypoints = [(0.5, float("nan"), 0.9)] + [(0.5, 0.5, 0.9)] * 16
+
+        def visible(self, idx, min_score):
+            return idx == 0
+
+        def upper_body_points(self, min_score):
+            return 7
+
+        def area(self, min_score):
+            return float("inf")
+
+        def middle(self, min_score):
+            return None
+
+    class FakeTracker:
+        class p:
+            min_keypoint_score = 0.3
+
+        def bodies(self, frm):
+            return frm.people
+
+    class FakeObs:
+        state = State.SEATED
+        second_person = False
+
+    bad_other = BadBody()
+    bad_other.keypoints = [(float("inf"), 0.5, 0.9)] + [(0.5, 0.5, 0.9)] * 16
+    snap_bad = observed(frame(6.0, [BadBody(), bad_other]), FakeObs(), FakeTracker())
+    assert snap_bad.look_y is None
+    assert snap_bad.person_area is None
+    assert snap_bad.second_person_x is None
+
+    class NegativeAreaBody(BadBody):
+        def area(self, min_score):
+            return -0.05
+
+    snap_neg = observed(frame(7.0, [NegativeAreaBody()]), FakeObs(), FakeTracker())
+    assert snap_neg.person_area is None
+
+    # Optional status kwargs pass through observed().
+    snap_extra = observed(
+        f1, tracker.update(f1), tracker,
+        user_gaze=(0.25, -0.1), posture_fixed_at=12.5,
+        macro_holding="HOLD 2F: VOL+", macro_progress=0.6,
+    )
+    assert snap_extra.user_gaze == (0.25, -0.1)
+    assert snap_extra.posture_fixed_at == 12.5
+    assert snap_extra.macro_holding == "HOLD 2F: VOL+"
+    assert snap_extra.macro_progress == 0.6

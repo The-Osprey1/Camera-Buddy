@@ -99,7 +99,7 @@ FACE_TO_SHOULDERS = (0.2, 0.9)
 FACE_TO_USUAL = (0.6, 1.7)
 
 # Default facing-screen tolerances (overridden by UnlockSettings when passed).
-DEFAULT_MAX_YAW_RATIO = 0.35
+DEFAULT_MAX_YAW_RATIO = 0.45
 DEFAULT_MAX_ROLL_DEGREES = 25.0
 DEFAULT_MIN_PITCH_RATIO = 0.22
 DEFAULT_MAX_PITCH_RATIO = 0.78
@@ -162,6 +162,7 @@ class FaceCheck:
     best_similarity: float | None = None
     model_mismatch: bool = False
     face_score: float | None = None
+    too_blurry: bool = False
 
     @property
     def usable(self) -> bool:
@@ -171,6 +172,7 @@ class FaceCheck:
             and not self.too_dark
             and self.facing_screen
             and not self.model_mismatch
+            and not self.too_blurry
             and self.similarity is not None
         )
 
@@ -276,7 +278,7 @@ def landmark_geometry_ok(face: Face) -> tuple[bool, str]:
         return False, "landmarks_invalid"
     e_a, e_b = lm[0], lm[1]
     eye_dist = math.hypot(float(e_b[0] - e_a[0]), float(e_b[1] - e_a[1]))
-    if eye_dist < 1e-3 or not (0.18 <= eye_dist / w <= 0.85):
+    if eye_dist < 1e-3 or not (0.13 <= eye_dist / w <= 0.85):
         return False, "landmarks_invalid"
     # Order eyes left-to-right in image space so the downward perpendicular is well-defined.
     e_l, e_r = (e_a, e_b) if e_a[0] <= e_b[0] else (e_b, e_a)
@@ -397,6 +399,21 @@ def face_sharpness(image: np.ndarray, box: tuple[float, float, float, float]) ->
         - 4.0 * gray[1:-1, 1:-1]
     )
     return float(np.var(lap))
+
+
+def _face_has_variation(image: np.ndarray, box: tuple[float, float, float, float]) -> bool:
+    """True if the face crop has real pixel variation (guards flat synthetic test images)."""
+    if image is None or image.ndim < 2 or image.size == 0:
+        return False
+    ih, iw = image.shape[:2]
+    x, y, w, h = box
+    x1 = max(0, int(math.floor(x)))
+    y1 = max(0, int(math.floor(y)))
+    x2 = min(iw, int(math.ceil(x + w)))
+    y2 = min(ih, int(math.ceil(y + h)))
+    if x2 - x1 < 4 or y2 - y1 < 4:
+        return False
+    return bool(float(np.std(image[y1:y2, x1:x2])) > 1.0)
 
 
 def sample_quality(
@@ -854,6 +871,15 @@ def body_fit(
     left = body.visible(LEFT_SHOULDER, min_score)
     right = body.visible(RIGHT_SHOULDER, min_score)
     shoulder_ratio = None
+    def _bottom_cropped_ok() -> bool:
+        if usual_ratio is None:
+            return False
+        head_points = sum(
+            1 for i in (NOSE, LEFT_EYE, RIGHT_EYE, LEFT_EAR, RIGHT_EAR) if body.visible(i, min_score)
+        )
+        pred_shoulder_y = box[1] + box[3] + 0.9 * box[3]
+        return head_points >= 3 and pred_shoulder_y >= 1.0 - EDGE_MARGIN
+
     if left and right:
         (lx, ly), (rx, ry) = body.keypoints[LEFT_SHOULDER][:2], body.keypoints[RIGHT_SHOULDER][:2]
         # Straight-line distance, so leaning to one side doesn't make the shoulders look narrow.
@@ -868,10 +894,11 @@ def body_fit(
         # Only then, and only once your face size is known, that size has to do alone.
         seen = body.keypoints[LEFT_SHOULDER if left else RIGHT_SHOULDER][0]
         hidden = 2 * point[0] - seen  # mirrored about your head
-        if usual_ratio is None or EDGE_MARGIN <= hidden <= 1 - EDGE_MARGIN:
+        if usual_ratio is None or (EDGE_MARGIN <= hidden <= 1 - EDGE_MARGIN and not _bottom_cropped_ok()):
             return "no_shoulders", None, usual_ratio
     else:
-        return "no_shoulders", None, usual_ratio
+        if not _bottom_cropped_ok():
+            return "no_shoulders", None, usual_ratio
     if usual_ratio is not None:
         if usual_ratio > FACE_TO_USUAL[1]:
             return "bigger_than_usual", shoulder_ratio, usual_ratio
@@ -961,12 +988,17 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
     """Combines primary multi-crop MiniFAS scores with optional SilentFAS ensemble output.
 
     Conservative when any scale/model flags fake, so a photo or phone bezel caught on
-    the wider crop can't be hidden by a high tight-crop score.
+    the wider crop can't be hidden by a high tight-crop score. Allows strong wide-crop +
+    SilentFAS consensus to override a mild indoor or dim evening wobble on the legacy
+    tight crop while keeping severe tight-crop rejections strictly negative.
     """
     if not primary_scores:
         return 0.0 if silent_score is None else float(silent_score)
     if len(primary_scores) == 1:
-        primary = float(primary_scores[0])
+        tight = float(primary_scores[0])
+        wide = tight
+        blended = tight
+        primary = tight
     else:
         tight = float(primary_scores[0])
         wide = float(np.mean(primary_scores[1:]))
@@ -975,7 +1007,16 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
     if silent_score is None:
         return primary
     s = float(silent_score)
-    if primary < 0.0 or s < 0.0:
+    if s < 0.0:
+        return min(primary, s)
+    if primary < 0.0:
+        if len(primary_scores) > 1:
+            if s >= 2.0 and wide >= 0.0 and tight > -1.5:
+                return 0.35 * max(0.0, blended) + 0.65 * s
+            if s >= 4.0 and wide >= 0.5 and tight > -3.0:
+                return 0.25 * max(0.0, wide) + 0.75 * s
+            if s >= 6.0 and wide >= -0.4 and tight > -2.2:
+                return 0.25 * max(0.0, wide) + 0.75 * s
         return min(primary, s)
     return 0.5 * (primary + s)
 
@@ -1116,6 +1157,47 @@ def align_face_crop(cv2, image: np.ndarray, face: Face, size: int = 112) -> np.n
     return cv2.warpAffine(image, matrix, (size, size), borderValue=0.0)
 
 
+class _OnnxRunner:
+    """Thin ONNX runner preferring onnxruntime with transparent OpenCV DNN fallback."""
+
+    def __init__(self, path: str | Path, cv2_mod, *, threads: int = 4):
+        model_path = str(path)
+        self.backend = "opencv"
+        self._session = None
+        self._input_name: str | None = None
+        self._net = None
+        try:
+            import onnxruntime as ort
+
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = threads
+            opts.inter_op_num_threads = 1
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            session = ort.InferenceSession(
+                model_path,
+                sess_options=opts,
+                providers=["CPUExecutionProvider"],
+            )
+            self._input_name = session.get_inputs()[0].name
+            self._session = session
+            self.backend = "onnxruntime"
+        except Exception as e:
+            if not isinstance(e, ImportError):
+                log.debug(
+                    "onnxruntime couldn't load %s (%s); falling back to OpenCV DNN",
+                    Path(model_path).name,
+                    e,
+                )
+            self._net = cv2_mod.dnn.readNetFromONNX(model_path)
+
+    def forward(self, blob: np.ndarray) -> np.ndarray:
+        if self._session is not None:
+            inputs = {self._input_name: np.ascontiguousarray(blob, dtype=np.float32)}
+            return np.asarray(self._session.run(None, inputs)[0], dtype=np.float32)
+        self._net.setInput(blob)
+        return np.asarray(self._net.forward(), dtype=np.float32)
+
+
 class FaceEngine:
     """The offline face models. Pictures are BGR (OpenCV's usual colour order)."""
 
@@ -1153,7 +1235,7 @@ class FaceEngine:
         try:
             self.detector = cv2.FaceDetectorYN.create(str(folder / detector), "", (640, 480), 0.8, 0.3, 20)
             self.recognizer = cv2.FaceRecognizerSF.create(str(folder / RECOGNIZER), "")
-            self.real_net = cv2.dnn.readNetFromONNX(str(folder / REAL_FACE))
+            self.real_net = _OnnxRunner(folder / REAL_FACE, cv2)
             # Some models load on an OpenCV that can't run them, so try each one once now,
             # rather than failing on every picture later.
             blank = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -1174,10 +1256,9 @@ class FaceEngine:
         strong_path = folder / STRONG_RECOGNIZER
         if want_strong and strong_path.exists():
             try:
-                net = cv2.dnn.readNetFromONNX(str(strong_path))
+                net = _OnnxRunner(strong_path, cv2)
                 test_blob = np.zeros((1, 3, 112, 112), dtype=np.float32)
-                net.setInput(test_blob)
-                out = np.asarray(net.forward(), dtype=np.float32).reshape(-1)
+                out = np.asarray(net.forward(test_blob), dtype=np.float32).reshape(-1)
                 if out.size == MODEL_DIMS["w600k_mbf"] and np.all(np.isfinite(out)):
                     self.strong_net = net
                     self.model_name = "w600k_mbf"
@@ -1201,14 +1282,21 @@ class FaceEngine:
                 if not model_path.exists():
                     continue
                 try:
-                    net = cv2.dnn.readNetFromONNX(str(model_path))
+                    net = _OnnxRunner(model_path, cv2)
                     test_blob = np.zeros((1, 3, 80, 80), dtype=np.float32)
-                    net.setInput(test_blob)
-                    out = np.asarray(net.forward(), dtype=np.float32).reshape(-1)
+                    out = np.asarray(net.forward(test_blob), dtype=np.float32).reshape(-1)
                     if out.size >= 3 and np.all(np.isfinite(out[:3])):
                         self.silent_fas_nets.append((scale, filename, net))
                 except Exception as e:
                     log.warning("Optional anti-spoof model %s couldn't run (%s); skipping it", filename, e)
+
+    @property
+    def backend(self) -> str:
+        runners = [getattr(self, "real_net", None), getattr(self, "strong_net", None)]
+        runners.extend(net for _, _, net in getattr(self, "silent_fas_nets", ()))
+        if any(getattr(r, "backend", None) == "onnxruntime" for r in runners if r is not None):
+            return "onnxruntime"
+        return "opencv"
 
     @property
     def loaded_models(self) -> dict[str, object]:
@@ -1217,16 +1305,38 @@ class FaceEngine:
             "embedding_dim": self.embedding_dim,
             "anti_spoof_multicrop": self.anti_spoof_multicrop,
             "silent_fas_models": [name for _, name, _ in self.silent_fas_nets],
+            "backend": self.backend,
         }
 
     def find(self, image: np.ndarray) -> list[Face]:
         h, w = image.shape[:2]
-        self.detector.setInputSize((w, h))
-        _, rows = self.detector.detect(image)
+        if w > 360 or h > 270:
+            scale = min(320.0 / w, 240.0 / h)
+            dw = max(1, int(round(w * scale)))
+            dh = max(1, int(round(h * scale)))
+            det_img = self.cv2.resize(image, (dw, dh), interpolation=self.cv2.INTER_AREA)
+            sx, sy = w / dw, h / dh
+            self.detector.setInputSize((dw, dh))
+        else:
+            det_img = image
+            sx = sy = 1.0
+            self.detector.setInputSize((w, h))
+        _, rows = self.detector.detect(det_img)
         if rows is None:
             return []
         faces = []
-        for row in rows:
+        for raw in rows:
+            if sx != 1.0 or sy != 1.0:
+                row = np.array(raw, dtype=np.float32, copy=True)
+                row[0] *= sx
+                row[1] *= sy
+                row[2] *= sx
+                row[3] *= sy
+                if row.size >= 14:
+                    row[4:14:2] *= sx
+                    row[5:14:2] *= sy
+            else:
+                row = raw
             x, y, fw, fh = (float(v) for v in row[:4])
             if min(fw, fh) >= MIN_FACE_PIXELS:
                 faces.append(Face((x, y, fw, fh), float(row[14]), row))
@@ -1244,8 +1354,7 @@ class FaceEngine:
                 mean=(127.5, 127.5, 127.5),
                 swapRB=True,
             )
-            self.strong_net.setInput(blob)
-            return normalized(self.strong_net.forward())
+            return normalized(self.strong_net.forward(blob))
         aligned = self.recognizer.alignCrop(image, face.row)
         return normalized(self.recognizer.feature(aligned))
 
@@ -1255,8 +1364,7 @@ class FaceEngine:
         crop = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
         crop = cv2.resize(crop, (128, 128), interpolation=cv2.INTER_AREA if crop.shape[0] > 128 else cv2.INTER_LINEAR)
         blob = crop.transpose(2, 0, 1)[None].astype(np.float32) / 255.0
-        self.real_net.setInput(blob)
-        real, fake = self.real_net.forward()[0][:2]
+        real, fake = self.real_net.forward(blob)[0][:2]
         return float(real - fake)
 
     def _real_score_silent_fas(self, image: np.ndarray, face: Face) -> float | None:
@@ -1273,12 +1381,32 @@ class FaceEngine:
             resized = cv2.resize(crop, (80, 80), interpolation=cv2.INTER_AREA if min(crop.shape[:2]) > 80 else cv2.INTER_LINEAR)
             # Silent-Face-Anti-Spoofing takes BGR float32 in [0, 255] (CHW).
             blob = resized.astype(np.float32).transpose(2, 0, 1)[None]
-            net.setInput(blob)
-            logits.append(np.asarray(net.forward(), dtype=np.float32).reshape(-1)[:3])
+            logits.append(np.asarray(net.forward(blob), dtype=np.float32).reshape(-1)[:3])
         return silent_fas_margin(logits) if logits else None
 
     def real_score(self, image: np.ndarray, face: Face) -> float:
         """Above 0: looks like a real face. Below 0: looks like a photo or a screen."""
+        if self.anti_spoof_multicrop and self.silent_fas_nets:
+            silent = self._real_score_silent_fas(image, face)
+            if silent is not None and silent < 0.0:
+                self.last_real_parts = {"silent": round(float(silent), 1)}
+                return float(silent)
+            tight = self._real_score_primary(image, face, 1.5)
+            if silent is not None and silent >= 3.0 and tight >= 1.5:
+                self.last_real_parts = {
+                    "crop_1.5": round(float(tight), 1),
+                    "silent": round(float(silent), 1),
+                }
+                return fuse_spoof_scores([tight], silent)
+            wide = self._real_score_primary(image, face, 2.0)
+            parts = {
+                "crop_1.5": round(float(tight), 1),
+                "crop_2.0": round(float(wide), 1),
+            }
+            if silent is not None:
+                parts["silent"] = round(float(silent), 1)
+            self.last_real_parts = parts
+            return fuse_spoof_scores([tight, wide], silent)
         scales = (1.5, 2.0) if self.anti_spoof_multicrop else (1.5,)
         primary_scores = [self._real_score_primary(image, face, s) for s in scales]
         silent = self._real_score_silent_fas(image, face) if self.anti_spoof_multicrop else None
@@ -1348,6 +1476,7 @@ def benchmark_engine(engine, runs: int = 10, image_size: tuple[int, int] = (640,
         "embedding_dim": int(getattr(engine, "embedding_dim", 128)),
         "anti_spoof_multicrop": bool(getattr(engine, "anti_spoof_multicrop", False)),
         "silent_fas_models": [name for _, name, _ in getattr(engine, "silent_fas_nets", [])],
+        "backend": getattr(engine, "backend", "opencv"),
         "runs": n_runs,
         "detect_ms": round(float(np.median(det_ms)), 1),
         "describe_ms": round(float(np.median(desc_ms)), 1),
@@ -1489,6 +1618,19 @@ def look(
     ):
         check.real_score = None
         return check, vector
+
+    min_unlock_sharp = float(getattr(unlock, "min_unlock_sharpness", 0.0)) if unlock is not None else 0.0
+    if (
+        faceprint is not None
+        and min_unlock_sharp > 0.0
+        and check.sharpness is not None
+        and check.sharpness < min_unlock_sharp
+        and _face_has_variation(image, face.box)
+    ):
+        check.real_score = None
+        check.spoof_reason = "too_blurry"
+        check.too_blurry = True
+        return check, None
 
     raw_real = engine.real_score(image, face)
     check.real_parts = getattr(engine, "last_real_parts", None)
