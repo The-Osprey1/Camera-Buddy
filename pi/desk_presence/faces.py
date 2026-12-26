@@ -989,7 +989,8 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
 
     Conservative when any scale/model flags fake, so a photo or phone bezel caught on
     the wider crop can't be hidden by a high tight-crop score. Allows strong wide-crop +
-    SilentFAS consensus to override a mild indoor wobble on the legacy tight crop.
+    SilentFAS consensus to override a mild indoor or dim evening wobble on the legacy
+    tight crop while keeping severe tight-crop rejections strictly negative.
     """
     if not primary_scores:
         return 0.0 if silent_score is None else float(silent_score)
@@ -1009,8 +1010,11 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
     if s < 0.0:
         return min(primary, s)
     if primary < 0.0:
-        if len(primary_scores) > 1 and s >= 2.0 and wide >= 0.0 and tight > -1.5:
-            return 0.35 * max(0.0, blended) + 0.65 * s
+        if len(primary_scores) > 1:
+            if s >= 2.0 and wide >= 0.0 and tight > -1.5:
+                return 0.35 * max(0.0, blended) + 0.65 * s
+            if s >= 4.0 and wide >= 0.5 and tight > -3.0:
+                return 0.25 * max(0.0, wide) + 0.75 * s
         return min(primary, s)
     return 0.5 * (primary + s)
 

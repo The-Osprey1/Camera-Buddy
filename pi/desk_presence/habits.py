@@ -408,6 +408,9 @@ class HabitTracker:
         baseline = self._load_baseline()
         self.judge = PostureJudge(settings, baseline, slouch_drop=self._calibrated_slouch_drop)
         self.posture: str | None = None
+        self.last_height_pct: float = 100.0
+        self.last_tilt_deg: float = 0.0
+        self._weekly_cache: tuple[str, bool, tuple[float, ...], float, float, int] | None = None
 
     @property
     def posture_warning(self) -> bool:
@@ -472,6 +475,7 @@ class HabitTracker:
                     posture_data["slouch_drop"] = round(self.judge.slouch_drop, 4)
                 self._write(self.folder / "posture.json", posture_data)
             self.dirty = False
+            self._weekly_cache = None
         except OSError as e:
             log.warning("Could not save the habit history: %s", e)
 
@@ -501,6 +505,7 @@ class HabitTracker:
         self.today.add(self.pending)
         self.pending = DayStats()
         self.dirty = True
+        self._weekly_cache = None
         self.prune(day)
 
     # ----- each frame -----
@@ -601,7 +606,14 @@ class HabitTracker:
                 self.posture_tier = 0
                 self._slouch_nudges = 0
             return []
-        self.posture = self.judge.judge(posture_reading(person, self.min_score), t)
+        reading = posture_reading(person, self.min_score)
+        self.posture = self.judge.judge(reading, t)
+        if reading is not None and self.judge.baseline is not None and self.judge.baseline > 0:
+            height, tilt = reading
+            if _valid_height(height) is not None and math.isfinite(tilt):
+                pct = (height / self.judge.baseline) * 100.0
+                self.last_height_pct = max(0.0, min(150.0, pct))
+                self.last_tilt_deg = max(0.0, tilt)
         if self.posture is None:
             return []
         setattr(stats, f"{self.posture}_seconds", getattr(stats, f"{self.posture}_seconds") + dt)
@@ -651,6 +663,86 @@ class HabitTracker:
         before = (date.fromisoformat(self.today.date) - timedelta(days=1)).isoformat()
         stats = self.load_day(before)
         return stats if stats is not None and stats.desk_seconds >= 60 else None
+
+    def weekly_summary(self, today_str: str | None = None) -> tuple[tuple[float, ...], int | None, int]:
+        """Last 7 calendar days mapped to Mon..Sun (minutes), weekly weighted upright %, and streak.
+
+        Uses live ``self.current()`` for today so today's bar, upright %, and streak update
+        in real time while historical days stay cached in memory (invalidated on ``save()``
+        or day change).
+        """
+        if today_str is not None:
+            anchor_str = today_str
+            use_live_today = self.today is not None and self.today.date == anchor_str
+        elif self.today is not None and self.today.date:
+            anchor_str = self.today.date
+            use_live_today = True
+        else:
+            saved = self.days()
+            if not saved:
+                cur = self.current()
+                return (0.0,) * 7, cur.upright_percent, 0
+            anchor_str = saved[-1]
+            use_live_today = False
+
+        try:
+            anchor = date.fromisoformat(anchor_str)
+        except ValueError:
+            return (0.0,) * 7, None, 0
+
+        cache = self._weekly_cache
+        if cache is None or cache[0] != anchor_str or cache[1] != use_live_today:
+            mins = [0.0] * 7
+            upright_s = 0.0
+            posture_s = 0.0
+            loaded_by_date: dict[str, DayStats | None] = {}
+            start_offset = 1 if use_live_today else 0
+            for offset in range(start_offset, 7):
+                d = anchor - timedelta(days=offset)
+                d_str = d.isoformat()
+                st = self.load_day(d_str)
+                loaded_by_date[d_str] = st
+                if st is not None:
+                    mins[d.weekday()] = st.desk_seconds / 60.0
+                    upright_s += st.upright_seconds
+                    posture_s += st.posture_seconds
+
+            saved_set = set(self.days())
+            streak = 0
+            offset = 1 if use_live_today else 0
+            while True:
+                d_str = (anchor - timedelta(days=offset)).isoformat()
+                if d_str not in saved_set:
+                    break
+                if d_str in loaded_by_date:
+                    st = loaded_by_date[d_str]
+                else:
+                    st = self.load_day(d_str)
+                if st is None or st.desk_seconds < 60:
+                    break
+                streak += 1
+                offset += 1
+
+            cache = (anchor_str, use_live_today, tuple(mins), upright_s, posture_s, streak)
+            self._weekly_cache = cache
+
+        _, _, hist_mins, hist_upright_s, hist_posture_s, hist_streak = cache
+        if use_live_today:
+            cur = self.current()
+            mins_out = list(hist_mins)
+            mins_out[anchor.weekday()] = cur.desk_seconds / 60.0
+            total_upright = hist_upright_s + cur.upright_seconds
+            total_posture = hist_posture_s + cur.posture_seconds
+            streak_out = (1 + hist_streak) if cur.desk_seconds >= 60 else 0
+            week_mins = tuple(mins_out)
+        else:
+            week_mins = hist_mins
+            total_upright = hist_upright_s
+            total_posture = hist_posture_s
+            streak_out = hist_streak
+
+        week_upright = round(100 * total_upright / total_posture) if total_posture >= 60 else None
+        return week_mins, week_upright, streak_out
 
     def card(self, title: str, stats: DayStats | None = None) -> Card:
         stats = stats if stats is not None else self.current()

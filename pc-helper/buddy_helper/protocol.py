@@ -12,6 +12,12 @@ MAX_LINE = 32
 FOCUS_MIN_MINUTES = 1
 FOCUS_MAX_MINUTES = 240
 FOCUS_MINUTES_PATTERN = re.compile(r"[1-9][0-9]{0,2}")
+VITALS_PREFIX = "VITALS "
+VITALS_PATTERN = re.compile(
+    r"VITALS (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2}|-) (0|[1-9][0-9]{0,2}|-)"
+)
+VITALS_MIN_TEMP = 0
+VITALS_MAX_TEMP = 150
 DAY_PATTERN = re.compile(r"DAY (\d{8}) (\d{1,4}) (\d{1,3}) (\d{1,3}|-) (\d{1,4})")
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
 
@@ -118,3 +124,64 @@ def validate_focus_command(line: str) -> str | None:
             if FOCUS_MIN_MINUTES <= minutes <= FOCUS_MAX_MINUTES:
                 return f"FOCUS START {minutes}"
     return None
+
+
+def _decode_ascii_line(line: bytes | str) -> str | None:
+    if isinstance(line, bytes):
+        if len(line) > MAX_LINE + 2:
+            return None
+        try:
+            line = line.decode("ascii")
+        except UnicodeDecodeError:
+            return None
+    elif isinstance(line, str):
+        if len(line) > MAX_LINE + 2 or not line.isascii():
+            return None
+    else:
+        return None
+    text = line.strip()
+    if len(text) > MAX_LINE or "\r" in text or "\n" in text:
+        return None
+    return text
+
+
+def _clamp_int(value: int, low: int, high: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an int")
+    return max(low, min(high, value))
+
+
+def format_vitals(
+    cpu: int,
+    ram: int,
+    gpu: int | None = None,
+    temp: int | None = None,
+) -> str:
+    """Format a validated VITALS line, clamping integer readings into protocol bounds."""
+    c = _clamp_int(cpu, 0, 100, "cpu")
+    r = _clamp_int(ram, 0, 100, "ram")
+    g = "-" if gpu is None else str(_clamp_int(gpu, 0, 100, "gpu"))
+    t = "-" if temp is None else str(_clamp_int(temp, VITALS_MIN_TEMP, VITALS_MAX_TEMP, "temp"))
+    return f"{VITALS_PREFIX}{c} {r} {g} {t}"
+
+
+def parse_vitals(line: bytes | str) -> tuple[int, int, int | None, int | None] | None:
+    """Parse "VITALS <cpu> <ram> <gpu|-> <temp|->" or return None if invalid."""
+    text = _decode_ascii_line(line)
+    if text is None or not text.startswith(VITALS_PREFIX):
+        return None
+    match = VITALS_PATTERN.fullmatch(text)
+    if match is None:
+        return None
+    raw_cpu, raw_ram, raw_gpu, raw_temp = match.groups()
+    cpu = int(raw_cpu)
+    ram = int(raw_ram)
+    if not (0 <= cpu <= 100 and 0 <= ram <= 100):
+        return None
+    gpu = None if raw_gpu == "-" else int(raw_gpu)
+    if gpu is not None and not (0 <= gpu <= 100):
+        return None
+    temp = None if raw_temp == "-" else int(raw_temp)
+    if temp is not None and not (VITALS_MIN_TEMP <= temp <= VITALS_MAX_TEMP):
+        return None
+    return (cpu, ram, gpu, temp)

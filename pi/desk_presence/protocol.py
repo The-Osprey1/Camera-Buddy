@@ -35,6 +35,14 @@ FOCUS_MINUTES_PATTERN = re.compile(r"[1-9][0-9]{0,2}")
 # network and no clock battery, so its habit history takes the date from this.
 TIME_PREFIX = "TIME "
 TIME_PATTERN = re.compile(r"(\d{4})(\d{2})(\d{2}) (\d{2})(\d{2})(\d{2})")
+# "VITALS 42 61 - -": the PC's CPU%, RAM%, optional GPU% (0..100 or "-"), and optional
+# temp C (0..150 or "-"), sent periodically while connected.
+VITALS_PREFIX = "VITALS "
+VITALS_PATTERN = re.compile(
+    r"VITALS (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2}|-) (0|[1-9][0-9]{0,2}|-)"
+)
+VITALS_MIN_TEMP = 0
+VITALS_MAX_TEMP = 150
 # "PIN 1234": your Windows PIN, typed into the helper's prompt. The Pi keeps it in memory only.
 PIN_PREFIX = "PIN "
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
@@ -164,3 +172,45 @@ def parse_time(line: bytes | str):
         return datetime(*(int(g) for g in match.groups()))
     except ValueError:
         return None
+
+
+def _clamp_int(value: int, low: int, high: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an int")
+    return max(low, min(high, value))
+
+
+def format_vitals(
+    cpu: int,
+    ram: int,
+    gpu: int | None = None,
+    temp: int | None = None,
+) -> str:
+    """Format a validated VITALS line, clamping integer readings into protocol bounds."""
+    c = _clamp_int(cpu, 0, 100, "cpu")
+    r = _clamp_int(ram, 0, 100, "ram")
+    g = "-" if gpu is None else str(_clamp_int(gpu, 0, 100, "gpu"))
+    t = "-" if temp is None else str(_clamp_int(temp, VITALS_MIN_TEMP, VITALS_MAX_TEMP, "temp"))
+    return f"{VITALS_PREFIX}{c} {r} {g} {t}"
+
+
+def parse_vitals(line: bytes | str) -> tuple[int, int, int | None, int | None] | None:
+    """Parse "VITALS <cpu> <ram> <gpu|-> <temp|->" or return None if invalid."""
+    text = _decode(line)
+    if text is None or not text.startswith(VITALS_PREFIX):
+        return None
+    match = VITALS_PATTERN.fullmatch(text)
+    if match is None:
+        return None
+    raw_cpu, raw_ram, raw_gpu, raw_temp = match.groups()
+    cpu = int(raw_cpu)
+    ram = int(raw_ram)
+    if not (0 <= cpu <= 100 and 0 <= ram <= 100):
+        return None
+    gpu = None if raw_gpu == "-" else int(raw_gpu)
+    if gpu is not None and not (0 <= gpu <= 100):
+        return None
+    temp = None if raw_temp == "-" else int(raw_temp)
+    if temp is not None and not (VITALS_MIN_TEMP <= temp <= VITALS_MAX_TEMP):
+        return None
+    return (cpu, ram, gpu, temp)

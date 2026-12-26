@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 # The helper sends the lock status every 2 seconds. If it goes quiet for this
 # long, the Pi treats the lock status as unknown.
 STALE_SECONDS = 10.0
+# The helper sends PC vitals every 5 seconds. Expire them after 15 seconds.
+VITALS_STALE_SECONDS = 15.0
 # The helper refreshes CALL ON while a call is active. If it goes quiet for this
 # long (helper stopped or cable unplugged), the Pi clears "on call" safely.
 CALL_STALE_SECONDS = 30.0
@@ -50,6 +52,7 @@ class HelperLink:
         self._call_active = False
         self._call_at: float | None = None
         self._pc_time: tuple[datetime, float] | None = None
+        self._pc_vitals: tuple[tuple[int, int, int | None, int | None], float] | None = None
         self._port = None
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
@@ -93,6 +96,17 @@ class HelperLink:
                 return False
             return self.clock() - self._call_at <= self.call_timeout
 
+    @property
+    def pc_vitals(self) -> tuple[int, int, int | None, int | None] | None:
+        """Latest PC vitals (cpu%, ram%, gpu%|None, tempC|None), or None if missing/stale."""
+        with self._lock:
+            if self._pc_vitals is None:
+                return None
+            vitals, at = self._pc_vitals
+            if self.clock() - at > VITALS_STALE_SECONDS:
+                return None
+            return vitals
+
     def local_time(self) -> datetime | None:
         """The PC's local date and time now, or None if the helper hasn't said yet. Counted
         on from the last TIME message with the Pi's steady clock, so it stays right while
@@ -108,6 +122,11 @@ class HelperLink:
         if told is not None:
             with self._lock:
                 self._pc_time = (told, self.clock())
+            return
+        vitals = protocol.parse_vitals(line)
+        if vitals is not None:
+            with self._lock:
+                self._pc_vitals = (vitals, self.clock())
             return
         pin = protocol.parse_pin(line)
         if pin is not None:

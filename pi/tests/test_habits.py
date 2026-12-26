@@ -656,3 +656,127 @@ def test_run_posture_calibration_with_fake_camera(tmp_path):
     assert rc_bad == 1
     assert not (tmp_path / "empty_habits" / "posture.json").exists()
     assert any("Calibration failed" in line for line in bad_lines)
+
+
+def test_weekly_summary_history_streak_weighting_and_cache(tmp_path):
+    empty_t, _ = tracker_for(tmp_path / "empty")
+    assert empty_t.weekly_summary() == ((0.0,) * 7, None, 0)
+    assert empty_t.weekly_summary("not-a-date") == ((0.0,) * 7, None, 0)
+
+    folder = tmp_path / "habits"
+    folder.mkdir()
+    # Anchor today is Monday 2026-12-21 (weekday() == 0).
+    # 2026-12-16 (Wed, 2): active, 100u/0s (100%)
+    (folder / "2026-12-16.json").write_text(json.dumps({
+        "desk_seconds": 3600, "upright_seconds": 100, "slouched_seconds": 0,
+    }))
+    # 2026-12-17 (Thu, 3): < 60s, breaks streak
+    (folder / "2026-12-17.json").write_text(json.dumps({"desk_seconds": 30}))
+    # 2026-12-18 (Fri, 4): active, 100u/100s
+    (folder / "2026-12-18.json").write_text(json.dumps({
+        "desk_seconds": 1800, "upright_seconds": 100, "slouched_seconds": 100,
+    }))
+    # 2026-12-19 (Sat, 5): active, 300u/100s
+    (folder / "2026-12-19.json").write_text(json.dumps({
+        "desk_seconds": 3600, "upright_seconds": 300, "slouched_seconds": 100,
+    }))
+    # 2026-12-20 (Sun, 6): active, 200u/0s
+    (folder / "2026-12-20.json").write_text(json.dumps({
+        "desk_seconds": 7200, "upright_seconds": 200, "slouched_seconds": 0,
+    }))
+
+    t, clock = tracker_for(tmp_path)
+    # Before opening today, falls back to latest saved day (Sun 2026-12-20).
+    mins_saved, up_saved, streak_saved = t.weekly_summary()
+    assert mins_saved[6] == pytest.approx(120.0)
+    assert streak_saved == 3
+    assert up_saved == round(100 * 700 / 900)
+
+    # Start live today (Mon 2026-12-21) with 120s (< 60s first -> streak 0, then >= 60s -> streak 4).
+    run(t, clock, SEATED, 30)
+    mins_early, _, streak_early = t.weekly_summary()
+    assert mins_early[0] == pytest.approx(0.5, abs=0.05)
+    assert streak_early == 0
+
+    # Cross t=121s so the 60s autosave runs before we start counting cache hits.
+    run(t, clock, SEATED, 91)
+    orig_load = t.load_day
+    calls = []
+
+    def counting_load(day):
+        calls.append(day)
+        return orig_load(day)
+
+    t.load_day = counting_load
+    mins, up, streak = t.weekly_summary()
+    assert mins[0] == pytest.approx(2.0, abs=0.05)
+    assert mins[2] == pytest.approx(60.0)
+    assert mins[3] == pytest.approx(0.5)
+    assert mins[4] == pytest.approx(30.0)
+    assert mins[5] == pytest.approx(60.0)
+    assert mins[6] == pytest.approx(120.0)
+    assert streak == 4
+    assert up == round(100 * 700 / 900)
+    first_calls = len(calls)
+    assert first_calls > 0
+
+    # Live today updates in real time without re-reading historical JSON files
+    # (step stays within SAVE_EVERY=60s so no save invalidates the cache).
+    run(t, clock, SEATED, 30)
+    mins2, _, streak2 = t.weekly_summary()
+    assert mins2[0] == pytest.approx(2.5, abs=0.05)
+    assert streak2 == 4
+    assert len(calls) == first_calls
+
+    # save() invalidates cache so next call reloads history.
+    t.save()
+    t.weekly_summary()
+    assert len(calls) > first_calls
+
+    # Under 60s total posture measured returns None upright %.
+    low_t, low_clock = tracker_for(tmp_path / "low_posture")
+    run(low_t, low_clock, SEATED, 120)
+    _, low_up, low_streak = low_t.weekly_summary()
+    assert low_up is None
+    assert low_streak == 1
+
+
+def test_last_height_pct_and_last_tilt_deg(tmp_path):
+    t, clock = tracker_for(tmp_path)
+    assert t.last_height_pct == 100.0
+    assert t.last_tilt_deg == 0.0
+
+    # Before baseline is learned, values stay at defaults.
+    run(t, clock, SEATED, 10, person=slouched(drop=0.08))
+    assert t.judge.baseline is None
+    assert t.last_height_pct == 100.0
+    assert t.last_tilt_deg == 0.0
+
+    # Learn upright baseline (60+ samples).
+    run(t, clock, SEATED, 70, person=person())
+    assert t.judge.baseline is not None
+    assert t.last_height_pct == pytest.approx(100.0, abs=2.0)
+    assert t.last_tilt_deg == pytest.approx(0.0, abs=0.5)
+
+    # Slouched frame lowers height pct below 100%.
+    slouch_p = slouched(drop=0.08)
+    expected_h, _ = posture_reading(slouch_p, 0.3)
+    run(t, clock, SEATED, 1, person=slouch_p)
+    assert t.last_height_pct == pytest.approx(
+        max(0.0, min(150.0, expected_h / t.judge.baseline * 100.0)), abs=1.0
+    )
+    assert t.last_height_pct < 75.0
+
+    # Tilted frame records tilt in degrees.
+    tilt_p = slouched(tilt=0.15)
+    _, expected_tilt = posture_reading(tilt_p, 0.3)
+    run(t, clock, SEATED, 1, person=tilt_p)
+    assert t.last_tilt_deg == pytest.approx(expected_tilt, abs=0.5)
+    assert t.last_tilt_deg > 15.0
+
+    # Very tall posture height clamps to 150%.
+    tall = person(shoulder_y=0.6)
+    pts = list(tall.keypoints)
+    pts[0] = (pts[0][0], 0.01, pts[0][2])
+    run(t, clock, SEATED, 1, person=Person(pts))
+    assert t.last_height_pct == pytest.approx(150.0)

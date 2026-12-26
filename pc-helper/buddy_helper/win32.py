@@ -215,6 +215,53 @@ if sys.platform == "win32":
             return None
         return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
 
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", wintypes.DWORD),
+            ("dwMemoryLoad", wintypes.DWORD),
+            ("ullTotalPhys", ctypes.c_uint64),
+            ("ullAvailPhys", ctypes.c_uint64),
+            ("ullTotalPageFile", ctypes.c_uint64),
+            ("ullAvailPageFile", ctypes.c_uint64),
+            ("ullTotalVirtual", ctypes.c_uint64),
+            ("ullAvailVirtual", ctypes.c_uint64),
+            ("ullAvailExtendedVirtual", ctypes.c_uint64),
+        ]
+
+    kernel32.GetSystemTimes.restype = wintypes.BOOL
+    kernel32.GetSystemTimes.argtypes = [
+        ctypes.POINTER(FILETIME),
+        ctypes.POINTER(FILETIME),
+        ctypes.POINTER(FILETIME),
+    ]
+    kernel32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+    kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MEMORYSTATUSEX)]
+
+    def _filetime_to_int(ft: FILETIME) -> int:
+        return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+
+    def _read_system_times() -> tuple[int, int, int] | None:
+        try:
+            idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
+            if not kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None
+            return (_filetime_to_int(idle), _filetime_to_int(kernel), _filetime_to_int(user))
+        except (OSError, AttributeError):
+            return None
+
+    def _read_memory_load() -> int | None:
+        try:
+            status = MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if not kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return max(0, min(100, int(status.dwMemoryLoad)))
+        except (OSError, AttributeError):
+            return None
+
     class StopSignal:
         def __init__(self):
             ctypes.set_last_error(0)
@@ -356,6 +403,12 @@ else:
     def seconds_since_input() -> float | None:
         return None
 
+    def _read_system_times() -> tuple[int, int, int] | None:
+        return None
+
+    def _read_memory_load() -> int | None:
+        return None
+
     class StopSignal:  # type: ignore[no-redef]
         other_copy_running = False
 
@@ -394,3 +447,48 @@ else:
 
     def start_in_background(program: Path, script: Path) -> None:
         raise OSError("Only supported on Windows")
+
+
+class PcVitalsSampler:
+    """Pure-stdlib Windows CPU% (GetSystemTimes delta) and RAM% (GlobalMemoryStatusEx) sampler."""
+
+    def __init__(self, times_reader=None, memory_reader=None):
+        self._times_reader = times_reader
+        self._memory_reader = memory_reader
+        self._prev_times: tuple[int, int, int] | None = None
+
+    def sample(self) -> tuple[int, int, int | None, int | None] | None:
+        times_fn = self._times_reader if self._times_reader is not None else _read_system_times
+        mem_fn = self._memory_reader if self._memory_reader is not None else _read_memory_load
+        try:
+            times = times_fn()
+        except Exception:
+            return None
+        if not isinstance(times, tuple) or len(times) != 3:
+            return None
+        idle, kernel, user = times
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (idle, kernel, user)):
+            return None
+        if self._prev_times is None:
+            self._prev_times = (idle, kernel, user)
+            return None
+        prev_idle, prev_kernel, prev_user = self._prev_times
+        self._prev_times = (idle, kernel, user)
+        d_idle = idle - prev_idle
+        d_kernel = kernel - prev_kernel
+        d_user = user - prev_user
+        total = d_kernel + d_user
+        if total <= 0 or d_idle < 0 or d_kernel < 0 or d_user < 0:
+            return None
+        busy = total - d_idle
+        if busy < 0:
+            return None
+        cpu = max(0, min(100, int(round((busy * 100.0) / total))))
+        try:
+            ram = mem_fn()
+        except Exception:
+            return None
+        if ram is None or isinstance(ram, bool) or not isinstance(ram, int):
+            return None
+        ram_clamped = max(0, min(100, ram))
+        return (cpu, ram_clamped, None, None)

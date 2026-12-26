@@ -184,3 +184,137 @@ def test_oled_showcase_runs_with_fake_backend(capsys):
     assert shown and all(sz == (128, 64) for sz in shown)
     out = capsys.readouterr().out
     assert "clock" in out and "hud" in out and "recent" in out
+
+
+def test_build_screen_data_live_telemetry_and_pc_vitals(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime
+
+    from desk_presence import linux_runtime
+    from desk_presence.habits import HabitTracker
+    from desk_presence.presence import Observation, State
+
+    samples = iter([37.5, 48.0])
+
+    class FakeCpuSampler:
+        def sample(self):
+            return next(samples)
+
+    temp_calls = [0]
+
+    def fake_temp():
+        temp_calls[0] += 1
+        return 58.2
+
+    monkeypatch.setattr(linux_runtime, "CpuPercentSampler", FakeCpuSampler, raising=False)
+    monkeypatch.setattr(linux_runtime, "read_cpu_temp_c", fake_temp)
+
+    settings = Settings(event_log=str(tmp_path / "events.jsonl"))
+    settings.habits.folder = str(tmp_path / "habits")
+    (tmp_path / "habits").mkdir()
+    (tmp_path / "habits" / "2026-12-20.json").write_text(json.dumps({
+        "desk_seconds": 3600, "upright_seconds": 90, "slouched_seconds": 10,
+    }))
+    habits = HabitTracker(settings.habits, wall=lambda: datetime(2026, 12, 21, 12, 0))
+    for i in range(1, 121):
+        habits.update(State.SEATED, float(i))
+    habits.last_height_pct = 86.5
+    habits.last_tilt_deg = 7.2
+    habits.posture = "upright"
+
+    helper = FakeHelper()
+    helper.status = "UNLOCKED"
+    helper.pc_vitals = (42, 68, 73, 61)
+    app = DeskPresence(
+        settings, PracticeKeyboard(), helper, EventLog(settings.event_log),
+        clock=lambda: 120.0, habits=habits,
+    )
+    obs = Observation(State.SEATED, 120.0)
+    f = Frame(120.0, [], image=None, lux=180.0, colour_temperature=4200.0)
+    app.handle_lighting(f, obs)
+    app.wellness_monitor.screen_stare_seconds = 300.0
+    monkeypatch.setattr(app.wellness_monitor, "blinks_per_minute", lambda _now: 14.5)
+
+    data = app._build_screen_data(120.0)
+    assert data.week_minutes[6] == pytest.approx(60.0)
+    assert data.week_minutes[0] == pytest.approx(2.0, abs=0.05)
+    assert data.week_upright_pct == 90
+    assert data.streak_days == 2
+    assert data.posture_height_pct == pytest.approx(86.5)
+    assert data.posture_tilt_deg == pytest.approx(7.2)
+    assert data.lux == pytest.approx(180.0)
+    assert data.colour_temp_k == pytest.approx(4200.0)
+    assert data.blinks_per_min == pytest.approx(14.5)
+    assert data.eye_rest_in_min == 15
+    assert data.pi_cpu_pct == pytest.approx(37.5)
+    assert data.pi_temp_c == pytest.approx(58.2)
+    assert data.pi_throttled is False
+    assert data.pc_connected is True
+    assert data.pc_cpu_pct == pytest.approx(42.0)
+    assert data.pc_ram_pct == pytest.approx(68.0)
+    assert data.pc_gpu_pct == pytest.approx(73.0)
+    assert data.pc_temp_c == pytest.approx(61.0)
+    assert data.pet_level == 3
+    assert data.pet_posture == 90
+    assert 0 <= data.pet_focus <= 100
+    assert 0 <= data.pet_breaks <= 100
+    assert temp_calls[0] == 1
+
+    # Cache holds within 2.0s and refreshes at >= 2.0s.
+    helper.pc_vitals = (50, 70, None, None)
+    cached = app._build_screen_data(121.0)
+    assert cached.pi_cpu_pct == pytest.approx(37.5)
+    assert temp_calls[0] == 1
+    assert cached.pc_gpu_pct == 0.0
+    assert cached.pc_temp_c == 0.0
+
+    refreshed = app._build_screen_data(122.5)
+    assert refreshed.pi_cpu_pct == pytest.approx(48.0)
+    assert temp_calls[0] == 2
+
+
+def test_eye_rest_due_shows_contextual_breathe_card(tmp_path, monkeypatch):
+    from desk_presence.presence import Observation, State
+    from desk_presence.wellness import WellnessDecision
+
+    class FakeExpressions:
+        running = True
+        active = True
+        starts = 1
+        why_not = ""
+
+        def show(self, image, box, now):
+            pass
+
+        def reading(self, now):
+            return None
+
+        def stop(self):
+            pass
+
+    settings = Settings(event_log=str(tmp_path / "events.jsonl"))
+    helper = FakeHelper()
+    app = DeskPresence(
+        settings, PracticeKeyboard(), helper, EventLog(settings.event_log),
+        clock=lambda: 50.0, expressions=FakeExpressions(),
+    )
+    monkeypatch.setattr(
+        app.wellness_monitor,
+        "step",
+        lambda *a, **kw: (False, [WellnessDecision("eye_rest_due", {"stare_minutes": 20.0})]),
+    )
+    obs = Observation(State.SEATED, 50.0)
+    app.handle_expressions(Frame(50.0, [body()], None), obs, paused=False, pc_locked=False)
+
+    action, _ = app._display_action
+    assert action == "REST EYES 20S"
+    card, start, until = app._card
+    assert isinstance(card, ScreenCard)
+    assert card.kind == "breathe"
+    assert card.data is not None
+    assert card.data.breathe_is_eye_rest is True
+    assert card.data.eye_rest_remaining_s == 20
+    assert start == pytest.approx(50.0)
+    assert until == pytest.approx(70.0)
+    events = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    assert "eye_rest_due" in events

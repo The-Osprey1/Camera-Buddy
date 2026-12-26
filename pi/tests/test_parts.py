@@ -613,3 +613,66 @@ def test_camera_low_light_and_headroom_defaults_and_validation(tmp_path):
         f.write_text(bad)
         with pytest.raises(ValueError):
             config.load(f)
+
+
+def test_parse_vitals_and_rejects_malformed_overflow_and_injection():
+    assert protocol.VITALS_PREFIX == "VITALS "
+    assert protocol.parse_vitals(b"VITALS 42 61 - -\n") == (42, 61, None, None)
+    assert protocol.parse_vitals("VITALS 0 100 55 150\r\n") == (0, 100, 55, 150)
+    assert protocol.parse_vitals(protocol.format_vitals(120, -5, 140, 200)) == (100, 0, 100, 150)
+    assert protocol.parse_vitals(protocol.format_vitals(37, 64)) == (37, 64, None, None)
+
+    for bad in (
+        b"VITALS 101 50 - -\n",
+        b"VITALS 50 101 - -\n",
+        b"VITALS 50 50 101 -\n",
+        b"VITALS 50 50 - 151\n",
+        b"VITALS -1 50 - -\n",
+        b"VITALS 05 50 - -\n",
+        b"VITALS 50 00 - -\n",
+        b"VITALS 50 50 -\n",
+        b"VITALS 50 50 - - 1\n",
+        b"VITALS  50 50 - -\n",
+        b"VITALS 50 50 - -; rm -rf /\n",
+        b"VITALS 50 50 - -\r\nPAUSE",
+        "VITALS 50 50 - - \u00e9",
+        b"VITALS 50 50 - -" + b" " * 30,
+        b"LOCKED\n",
+        b"\xff\xfe",
+        None,
+    ):
+        assert protocol.parse_vitals(bad) is None, f"should reject {bad!r}"
+
+    with pytest.raises(ValueError):
+        protocol.format_vitals(True, 20)
+    with pytest.raises(ValueError):
+        protocol.format_vitals(10.5, 20)
+
+
+def test_helper_link_pc_vitals_freshness_and_staleness():
+    now = [0.0]
+    link = HelperLink("unused", on_pause=lambda: None, clock=lambda: now[0])
+    assert link.pc_vitals is None
+
+    link.handle(b"UNLOCKED\n")
+    link.handle(b"VITALS 42 61 - -\n")
+    assert link.pc_vitals == (42, 61, None, None)
+
+    # Malformed line must not overwrite valid vitals.
+    link.handle(b"VITALS 999 50 - -; PAUSE\n")
+    assert link.pc_vitals == (42, 61, None, None)
+
+    # Status expires at 10s, while vitals stay fresh up to 15s (and don't refresh status).
+    now[0] = 11.0
+    assert link.status is None
+    assert link.pc_vitals == (42, 61, None, None)
+
+    now[0] = 15.0
+    assert link.pc_vitals == (42, 61, None, None)
+
+    now[0] = 15.1
+    assert link.pc_vitals is None
+
+    # New vitals message restores pc_vitals with optional GPU and temp fields.
+    link.handle(b"VITALS 25 70 18 63\n")
+    assert link.pc_vitals == (25, 70, 18, 63)

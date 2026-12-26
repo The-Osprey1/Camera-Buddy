@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -181,7 +182,11 @@ class DeskPresence:
         self._quiet_hours = False
         self._recent_events: deque[tuple[str, str]] = deque(maxlen=8)
         self._screen_index: int = 0
-        self._pi_health_cache: tuple[float, float | None, bool] = (float("-inf"), None, False)
+        cpu_cls = getattr(linux_runtime, "CpuPercentSampler", None)
+        self._cpu_sampler = cpu_cls() if cpu_cls is not None else None
+        self._last_lux: float | None = None
+        self._last_kelvin: float | None = None
+        self._pi_health_cache: tuple[float, float | None, float | None, bool] = (float("-inf"), None, None, False)
 
     # ---- Compatibility properties backed by thread-safe UiState ----
 
@@ -416,22 +421,44 @@ class DeskPresence:
         focus_rem = max(0, round(focus_total * (1.0 - (focus_st.progress or 0.0)))) if focus_active else focus_total
 
         week_mins = (0.0,) * 7
-        week_up = None
+        week_up: int | None = None
+        streak_days = 0
+        cur_habits = None
         if self.habits is not None:
-            cur = self.habits.current()
-            week_up = cur.upright_percent
-            week_mins = tuple(
-                float(getattr(cur, "desk_seconds", 0.0) / 60.0) if i == 6 else 0.0 for i in range(7)
-            )
+            cur_habits = self.habits.current()
+            weekly_fn = getattr(self.habits, "weekly_summary", None)
+            if callable(weekly_fn):
+                week_mins, week_up, streak_days = weekly_fn()
+            else:
+                week_up = cur_habits.upright_percent
+                week_mins = tuple(
+                    float(getattr(cur_habits, "desk_seconds", 0.0) / 60.0) if i == 6 else 0.0
+                    for i in range(7)
+                )
 
         posture_state = (self.habits.posture.upper() if (self.habits is not None and self.habits.posture) else "UPRIGHT")
-        posture_pct = 100.0 if posture_state == "UPRIGHT" else 78.0
-        posture_tilt = 14.0 if posture_state == "LEAN" else 0.0
+        posture_pct = float(getattr(self.habits, "last_height_pct", 100.0)) if self.habits is not None else 100.0
+        posture_tilt = float(getattr(self.habits, "last_tilt_deg", 0.0)) if self.habits is not None else 0.0
 
-        obs = self.last_obs
-        lux = self.lighting.last_lux if hasattr(self.lighting, "last_lux") else None
-        if lux is None and obs is not None and getattr(self, "_last_lux", None) is not None:
-            lux = self._last_lux
+        lux = self._last_lux
+        kelvin = self._last_kelvin
+
+        blinks_per_min: float | None = None
+        eye_rest_in_min: int | None = None
+        wm = getattr(self, "wellness_monitor", None)
+        if wm is not None:
+            bpm_fn = getattr(wm, "blinks_per_minute", None)
+            if callable(bpm_fn):
+                blinks_per_min = bpm_fn(now)
+            interval_min = float(getattr(self.settings.wellness, "eye_rest_interval_minutes", 0.0))
+            stare_s = getattr(wm, "screen_stare_seconds", None)
+            if (
+                interval_min > 0.0
+                and isinstance(stare_s, (int, float))
+                and not isinstance(stare_s, bool)
+                and math.isfinite(stare_s)
+            ):
+                eye_rest_in_min = max(0, round(interval_min - stare_s / 60.0))
 
         hand_fps = 0.0
         hand_sign = ""
@@ -447,11 +474,36 @@ class DeskPresence:
                     hand_score = float(h0.score)
                     hand_fingers = h0.fingers
 
-        cache_at, pi_temp, pi_throt = self._pi_health_cache
+        cache_at, pi_cpu, pi_temp, pi_throt = self._pi_health_cache
         if now - cache_at >= 2.0:
+            pi_cpu = self._cpu_sampler.sample() if self._cpu_sampler is not None else None
             pi_temp = linux_runtime.read_cpu_temp_c()
             pi_throt = False
-            self._pi_health_cache = (now, pi_temp, pi_throt)
+            self._pi_health_cache = (now, pi_cpu, pi_temp, pi_throt)
+
+        pc_vitals = getattr(self.helper, "pc_vitals", None)
+        pc_connected = getattr(self.helper, "status", None) is not None or pc_vitals is not None
+        pc_cpu_pct = float(pc_vitals[0]) if pc_vitals is not None else 0.0
+        pc_ram_pct = float(pc_vitals[1]) if pc_vitals is not None else 0.0
+        pc_gpu_pct = float(pc_vitals[2]) if (pc_vitals is not None and pc_vitals[2] is not None) else 0.0
+        pc_temp_c = float(pc_vitals[3]) if (pc_vitals is not None and pc_vitals[3] is not None) else 0.0
+
+        pet_level = 1 + max(0, int(streak_days))
+        if cur_habits is not None:
+            desk_min = max(0.0, float(getattr(cur_habits, "desk_seconds", 0.0)) / 60.0)
+            breaks_today = max(0, int(getattr(cur_habits, "breaks", 0)))
+            pet_focus = min(100, round(100.0 * min(1.0, desk_min / 240.0) + (20.0 if focus_active else 0.0)))
+            today_up = getattr(cur_habits, "upright_percent", None)
+            pet_posture = today_up if today_up is not None else (week_up if week_up is not None else 50)
+            expected_breaks = max(1.0, desk_min / max(1.0, float(stretch_lim)))
+            if breaks_today > 0:
+                pet_breaks = min(100, round(100.0 * breaks_today / expected_breaks))
+            else:
+                pet_breaks = max(0, min(100, round(100.0 * (1.0 - min(1.0, stretch_min / max(1.0, float(stretch_lim)))))))
+        else:
+            pet_focus = 80 if focus_active else 55
+            pet_posture = 50
+            pet_breaks = 50
 
         return oled_screens.ScreenData(
             date_label=date_label,
@@ -465,22 +517,32 @@ class DeskPresence:
             focus_total_seconds=max(1, focus_total),
             week_minutes=week_mins,
             week_upright_pct=week_up,
+            streak_days=streak_days,
             posture_state=posture_state,
             posture_height_pct=posture_pct,
             posture_tilt_deg=posture_tilt,
             lux=lux,
+            colour_temp_k=kelvin,
+            blinks_per_min=blinks_per_min,
+            eye_rest_in_min=eye_rest_in_min,
             hand_fps=hand_fps,
             hand_sign=hand_sign,
             hand_score=hand_score,
             hand_fingers=hand_fingers,
+            pi_cpu_pct=pi_cpu,
             pi_temp_c=pi_temp,
             pi_throttled=pi_throt,
             on_call=focus_st.on_call,
-            pc_connected=getattr(self.helper, "status", None) is not None,
-            pet_mood="focused" if focus_active else "happy",
-            pet_focus=80 if focus_active else 55,
-            pet_posture=week_up if week_up is not None else 70,
-            pet_breaks=65,
+            pc_connected=pc_connected,
+            pc_cpu_pct=pc_cpu_pct,
+            pc_ram_pct=pc_ram_pct,
+            pc_gpu_pct=pc_gpu_pct,
+            pc_temp_c=pc_temp_c,
+            pet_mood="focused" if focus_active else ("sleepy" if self._quiet_hours else "happy"),
+            pet_level=pet_level,
+            pet_focus=pet_focus,
+            pet_posture=pet_posture,
+            pet_breaks=pet_breaks,
         )
 
     def show_screen(self, kind: str, now: float, seconds: float = 12.0) -> None:
@@ -961,6 +1023,20 @@ class DeskPresence:
                 self.ui.set_action("BREAK TIME", now + RESULT_SECONDS)
             elif decision.action == "eye_rest_due":
                 self.ui.set_action("REST EYES 20S", now + RESULT_SECONDS)
+                from . import oled_screens
+
+                self.ui.set_card(
+                    oled_screens.ScreenCard(
+                        "breathe",
+                        replace(
+                            self._build_screen_data(now),
+                            breathe_is_eye_rest=True,
+                            eye_rest_remaining_s=20,
+                        ),
+                    ),
+                    now,
+                    now + 20.0,
+                )
         return blink_blocks_unlock
 
     def _note_expressions(self) -> None:
@@ -1191,6 +1267,10 @@ class DeskPresence:
             colour_temperature=frame.colour_temperature,
             present=obs.state in (State.SEATED, State.STOOD_UP),
         )
+        if self.lighting.smoothed_lux is not None:
+            self._last_lux = self.lighting.smoothed_lux
+        if self.lighting.smoothed_kelvin is not None:
+            self._last_kelvin = self.lighting.smoothed_kelvin
         contrast = self.settings.schedule.oled_contrast if self._quiet_hours else update.contrast
         if contrast is not None and self.display is not None:
             setter = getattr(self.display, "set_contrast", None)

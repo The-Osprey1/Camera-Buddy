@@ -20,6 +20,7 @@ from .protocol import (
     NOTES,
     TO_PI,
     format_focus_start,
+    format_vitals,
     parse_from_pi,
     valid_pin,
     validate_focus_command,
@@ -41,6 +42,7 @@ from .ui import ScreenDimmer, ask_for_pin, show_note
 log = logging.getLogger("desk_helper")
 
 STATUS_EVERY = 2.0
+VITALS_EVERY = 5.0
 WRITE_TIMEOUT = 1.0
 LONG_IDLE = 120.0
 TIME_EVERY = 60.0
@@ -69,6 +71,7 @@ class Helper:
         mono_clock=None,
         command_file: Path | None = None,
         call_monitor: win32.CallMonitor | None = None,
+        vitals_sampler: win32.PcVitalsSampler | None = None,
     ):
         self.port_name = port_name
         self.stop = stop or win32.StopSignal()
@@ -94,6 +97,7 @@ class Helper:
         self.history = history
         self.command_file = command_file
         self.call_monitor = call_monitor if call_monitor is not None else win32.CallMonitor()
+        self.vitals_sampler = vitals_sampler if vitals_sampler is not None else win32.PcVitalsSampler()
         self.habits = habits
         self.note = note if note is not None else show_note
         self.summary_shown_for = read_summary_shown(habits) if habits is not None else ""
@@ -119,6 +123,13 @@ class Helper:
         if idle is None:
             return
         self._write(f"INPUT {min(int(idle), 999999)}")
+
+    def send_vitals(self, vitals: tuple[int, int, int | None, int | None] | None) -> bool:
+        if vitals is None:
+            return False
+        cpu, ram, gpu, temp = vitals
+        self._write(format_vitals(cpu, ram, gpu, temp))
+        return True
 
     def send_call(self, active: bool) -> None:
         self.send("CALL ON" if active else "CALL OFF")
@@ -461,6 +472,7 @@ class Helper:
     def talk(self, port, write_timeout: type[Exception]) -> None:
         self.awake_since = self.mono_clock()
         last_sent, last_state, time_sent = 0.0, None, None
+        vitals_sent: float | None = None
         last_call_sent_at, last_call_sent_state = float("-inf"), None
         while not self.stop.is_set():
             status = self.pc_status()
@@ -481,6 +493,12 @@ class Helper:
                         pass
                 last_sent, last_state = now, status
             if not self.pi_not_reading:
+                if vitals_sent is None or now - vitals_sent >= VITALS_EVERY:
+                    vitals_sent = now
+                    try:
+                        self.send_vitals(self.vitals_sampler.sample())
+                    except write_timeout:
+                        pass
                 now_clock = self.clock()
                 on_call = self.on_call
                 if on_call != last_call_sent_state:
