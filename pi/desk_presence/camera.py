@@ -28,6 +28,15 @@ MODEL_SIZE_H_W = (480, 640)
 LORES_SIZE_W_H = (MODEL_SIZE_H_W[1], MODEL_SIZE_H_W[0])
 HIGHRES_SIZE_W_H = (2028, 1520)
 SINGLE_STREAM_BUFFER_COUNT = 12
+# How long to wait for a picture before calling the camera stopped. The first can take
+# minutes while the model uploads. Without a limit a camera that never woke up at
+# power-on leaves Buddy waiting forever, looking fine but blind.
+FIRST_PICTURE_SECONDS = 180.0
+PICTURE_SECONDS = 20.0
+
+
+class CameraStopped(RuntimeError):
+    """The camera is there but sends no pictures."""
 # Dual-stream 2028x1520 buffers are ~9 MB each; 6 fits comfortably inside Pi 4B CMA memory.
 DUAL_STREAM_BUFFER_COUNT = 6
 
@@ -332,11 +341,22 @@ class PoseCamera:
             people.append(Person([(x / w, y / h, s) for x, y, s in rows.tolist()]))
         return people
 
+    @staticmethod
+    def _next_picture(capture: Callable[..., Any], limit: float) -> Any:
+        try:
+            return capture(wait=limit)
+        except TimeoutError as e:
+            raise CameraStopped(
+                f"no picture from the camera for {limit:.0f} seconds. If this repeats, "
+                "unplug the Pi for ten seconds and plug it in again"
+            ) from e
+
     def frames(
         self,
         wants_images: Callable[[], bool] = lambda: False,
         wants_highres: Callable[[], bool] = lambda: False,
     ) -> Iterator[Frame]:
+        limit = FIRST_PICTURE_SECONDS
         while True:
             need_image = bool(wants_images())
             need_highres = bool(wants_highres())
@@ -344,7 +364,7 @@ class PoseCamera:
             image = None
             highres_image = None
             if need_image or need_highres:
-                request = self.picam2.capture_request()
+                request = self._next_picture(self.picam2.capture_request, limit)
                 try:
                     metadata = request.get_metadata()
                     if self.dual_stream_active:
@@ -357,7 +377,8 @@ class PoseCamera:
                 finally:
                     request.release()
             else:
-                metadata = self.picam2.capture_metadata()
+                metadata = self._next_picture(self.picam2.capture_metadata, limit)
+            limit = PICTURE_SECONDS
             people = self._people(metadata)
             if people is None:
                 continue
