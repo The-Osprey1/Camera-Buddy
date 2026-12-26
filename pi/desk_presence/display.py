@@ -332,7 +332,7 @@ def card_showing(s: Snapshot, now: float) -> bool:
 
 
 def render_recent_card(card: RecentCard, now: float = 0.0):
-    """Render up to 4 recent events on the 128x64 OLED (no top-level PIL import)."""
+    """Decluttered recent-event card: one bold latest moment + one quiet previous line."""
     from PIL import Image, ImageDraw
 
     image = Image.new("1", (128, 64))
@@ -341,27 +341,30 @@ def render_recent_card(card: RecentCard, now: float = 0.0):
     title_text = str(card.title).upper()
     max_title_w = 72
     title_w = min(max_title_w, text_width(title_text))
-    pill_x0, pill_y0 = 4, 1
-    pill_x1, pill_y1 = min(123, pill_x0 + title_w + 5), 9
+    pill_x0, pill_y0 = 6, 2
+    pill_x1, pill_y1 = min(121, pill_x0 + title_w + 5), 11
     draw.rectangle((pill_x0, pill_y0, pill_x1, pill_y1), fill=1)
     for corner in ((pill_x0, pill_y0), (pill_x1, pill_y0), (pill_x0, pill_y1), (pill_x1, pill_y1)):
         draw.point(corner, fill=0)
-    _text(draw, title_text, pill_x0 + 3, 2, fill=0, width=max_title_w)
-    label = "EVENTS"
-    if pill_x1 + 6 + text_width(label) <= 123:
-        _text(draw, label, 124 - text_width(label), 2)
-    draw.line((4, 11, 123, 11), fill=1)
+    _text(draw, title_text, pill_x0 + 3, 3, fill=0, width=max_title_w)
 
-    rows = tuple(card.items)[:4]
+    rows = tuple(card.items)[:2]
     if not rows:
-        empty = "NO RECENT EVENTS"
-        _text(draw, empty, max(4, (128 - text_width(empty)) // 2), 32, width=120)
+        empty = "NO EVENTS"
+        _text(draw, empty, max(4, (128 - text_width(empty, scale=2)) // 2), 28, scale=2, width=120)
         return image
 
-    for i, (stamp, event_label) in enumerate(rows):
-        y = 16 + i * 12
-        _text(draw, str(stamp)[:5], 4, y, width=30)
-        _text(draw, str(event_label).upper(), 38, y, width=86)
+    latest_stamp, latest_label = str(rows[0][0])[:5], str(rows[0][1]).upper()
+    _text(draw, latest_stamp, 122 - text_width(latest_stamp), 3, width=32)
+
+    scale = 2 if len(latest_label) <= 10 else 1
+    hero_w = text_width(latest_label, scale=scale)
+    _text(draw, latest_label, max(4, (128 - hero_w) // 2), 24 if scale == 2 else 28, scale=scale, width=120)
+
+    if len(rows) >= 2:
+        prev_stamp, prev_label = str(rows[1][0])[:5], str(rows[1][1]).upper()
+        prev_txt = f"PREV {prev_stamp} {prev_label}"
+        _text(draw, prev_txt, 6, 51, width=116)
     return image
 
 

@@ -1,5 +1,9 @@
 """Modular 128x64 1-bit OLED desk HUD screens beyond animated eyes.
 
+Designed specifically for a real 0.96" monochrome SSD1306 viewed at arm's length:
+one bold hero element per screen (scale=2/3 type or chunky graphics), max 2-3 visual
+elements total, and generous black breathing room.
+
 Pure Python stdlib at import time (no top-level Pillow, luma, or network imports).
 All screens take a ``ScreenData`` snapshot containing numbers and short labels only
 (never camera pictures, faceprints, or credentials) and handle ``None`` / ``NaN`` /
@@ -30,20 +34,14 @@ ALL_SCREENS: tuple[str, ...] = (
 
 _DAY_LETTERS = ("M", "T", "W", "T", "F", "S", "S")
 _STAR_SEEDS: tuple[tuple[int, int, int, int], ...] = (
-    (7, 9, 3, 1),
-    (21, 5, 5, 2),
-    (38, 17, 2, 1),
-    (54, 8, 4, 2),
-    (71, 14, 3, 1),
-    (93, 6, 6, 2),
-    (112, 11, 2, 1),
-    (12, 46, 4, 1),
-    (29, 55, 3, 2),
-    (49, 49, 5, 1),
-    (68, 57, 2, 2),
-    (87, 47, 4, 1),
-    (104, 54, 3, 2),
-    (119, 43, 5, 1),
+    (11, 10, 3, 1),
+    (36, 7, 5, 2),
+    (68, 12, 4, 1),
+    (108, 9, 6, 2),
+    (15, 50, 4, 1),
+    (52, 56, 3, 2),
+    (89, 51, 5, 1),
+    (116, 44, 4, 2),
 )
 
 
@@ -140,6 +138,12 @@ def _safe_text(value: object, default: str = "") -> str:
     return str(value).strip().upper()
 
 
+def _center_x(text: str, scale: int = 1) -> int:
+    from .display import text_width
+
+    return max(2, (SCREEN_W - text_width(text, scale=scale)) // 2)
+
+
 def sample_data(kind: str | None = None) -> ScreenData:
     """Realistic sample values for previews and ``oled-showcase``."""
     return ScreenData(
@@ -180,7 +184,7 @@ def sample_data(kind: str | None = None) -> ScreenData:
         pc_gpu_pct=62.0,
         pc_ram_pct=54.0,
         pc_temp_c=61.0,
-        media_track="LOFI STUDY BEATS",
+        media_track="LOFI BEATS",
         media_volume=65,
         pet_mood="happy",
         pet_level=4,
@@ -198,135 +202,108 @@ def _new_canvas():
 
 
 def _draw_clock(d, data: ScreenData, now: float) -> None:
+    """Huge centered clock + single stretch progress bar."""
     from . import oled_art
-    from .display import _text, text_width
+    from .display import _text
 
     t_now = _fin(now, 0.0)
-    date_txt = _safe_text(data.date_label, "TODAY")
-    oled_art.draw_icon(d, 4, 2, "clock")
-    _text(d, date_txt, 17, 3, width=106)
-    d.line((4, 13, 123, 13), fill=1)
-
     hh = _safe_int(data.hour, 0) % 24
     mm = _safe_int(data.minute, 0) % 60
     sep = ":" if int(abs(t_now)) % 2 == 0 else " "
     time_txt = f"{hh:02d}{sep}{mm:02d}"
-    tw = text_width(time_txt, scale=3)
-    _text(d, time_txt, max(4, (SCREEN_W - tw) // 2), 19, scale=3, width=124)
+    _text(d, time_txt, _center_x(time_txt, scale=3), 8, scale=3, width=124)
 
     limit = max(1, _safe_int(data.stretch_limit_minutes, 50))
     stretch = max(0, _safe_int(data.stretch_minutes, 0))
     label = f"DESK {stretch}/{limit}M"
-    _text(d, label, 4, 46, width=120)
-    oled_art.draw_progress_bar(d, 4, 56, 120, 6, stretch / limit)
+    _text(d, label, _center_x(label), 38, width=120)
+    oled_art.draw_progress_bar(d, 8, 50, 112, 9, stretch / limit)
 
 
-def _draw_pomodoro(d, data: ScreenData, now: float) -> None:
+def _draw_pomodoro(d, data: ScreenData, _now: float) -> None:
+    """Bold pill + huge MM:SS timer + chunky bottom bar."""
     from . import oled_art
     from .display import _text, text_width
 
-    t_now = _fin(now, 0.0)
     rem = max(0, _safe_int(data.focus_remaining_seconds, 0))
     total = max(1, _safe_int(data.focus_total_seconds, 1))
     cycle = max(1, _safe_int(data.focus_cycle, 1))
 
-    # Left animated hourglass framed nicely
-    d.rectangle((4, 4, 31, 47), outline=1)
-    oled_art.draw_hourglass(d, 13, 18, t_now)
-
     pill = "BREAK" if data.focus_is_break else "FOCUS"
-    pw = text_width(pill) + 6
-    d.rectangle((38, 4, 38 + pw, 14), fill=1)
-    _text(d, pill, 41, 6, fill=0, width=pw)
+    pw = text_width(pill) + 8
+    d.rectangle((8, 2, 8 + pw, 12), fill=1)
+    _text(d, pill, 12, 4, fill=0, width=pw)
 
     cycle_txt = f"R{cycle}"
-    _text(d, cycle_txt, 124 - text_width(cycle_txt), 6, width=28)
+    _text(d, cycle_txt, 120 - text_width(cycle_txt), 4, width=28)
 
     mins, secs = divmod(rem, 60)
     mins = min(999, mins)
     clock_txt = f"{mins:02d}:{secs:02d}"
-    _text(d, clock_txt, 38, 22, scale=2, width=88)
-
-    status = "RESTING" if data.focus_is_break else ("ACTIVE" if data.focus_active else "READY")
-    _text(d, status, 38, 40, width=86)
+    scale = 3 if len(clock_txt) <= 5 else 2
+    _text(d, clock_txt, _center_x(clock_txt, scale=scale), 19, scale=scale, width=124)
 
     done = _clamp((total - rem) / total, 0.0, 1.0, 0.0)
-    oled_art.draw_progress_bar(d, 4, 54, 120, 7, done)
+    oled_art.draw_progress_bar(d, 8, 49, 112, 10, done)
 
 
 def _draw_week(d, data: ScreenData, _now: float) -> None:
+    """Full-width chunky 7-day bar chart with total hours."""
     from .display import _text, text_width
-
-    _text(d, "WEEKLY", 4, 2, width=56)
-    streak = max(0, _safe_int(data.streak_days, 0))
-    st_txt = f"{streak}D STRK"
-    _text(d, st_txt, 124 - text_width(st_txt), 2, width=64)
-    d.line((4, 11, 123, 11), fill=1)
 
     raw_days = tuple(data.week_minutes) if data.week_minutes else ()
     days = [_clamp(raw_days[i] if i < len(raw_days) else 0.0, 0.0, 1440.0, 0.0) for i in range(7)]
     peak = max(max(days), 60.0)
 
-    base = 52
-    d.line((4, base, 78, base), fill=1)
-    max_h = 34
-    for i, mins in enumerate(days):
-        x = 6 + i * 10
-        h = 0 if mins <= 0.0 else max(2, round(max_h * mins / peak))
-        if h:
-            d.rectangle((x, base - h, x + 6, base - 1), fill=1)
-        _text(d, _DAY_LETTERS[i], x + 1, 55, width=6)
-
-    d.line((83, 16, 83, 60), fill=1)
+    _text(d, "WEEK", 8, 2, width=48)
     total_h = sum(days) / 60.0
     hrs_txt = f"{total_h:.1f}H" if total_h < 100.0 else f"{round(total_h)}H"
-    _text(d, "TOTAL", 88, 17, width=38)
-    _text(d, hrs_txt, 88, 27, width=38)
-    _text(d, "UPRGHT", 88, 41, width=38)
-    up_txt = "--" if data.week_upright_pct is None else f"{int(_clamp(data.week_upright_pct, 0, 100))}%"
-    _text(d, up_txt, 88, 51, width=38)
+    _text(d, hrs_txt, 120 - text_width(hrs_txt), 2, width=48)
+
+    base = 52
+    d.line((8, base, 119, base), fill=1)
+    max_h = 34
+    for i, mins in enumerate(days):
+        x = 10 + i * 16
+        h = 0 if mins <= 0.0 else max(3, round(max_h * mins / peak))
+        if h:
+            d.rectangle((x, base - h, x + 11, base - 1), fill=1)
+        _text(d, _DAY_LETTERS[i], x + 3, 55, width=8)
 
 
 def _draw_posture(d, data: ScreenData, _now: float) -> None:
-    from . import oled_art
-    from .display import _text, text_width
+    """Huge posture status + chunky spirit-level bubble tube."""
+    from .display import _text
 
-    _text(d, "POSTURE", 4, 2, width=54)
     state = _safe_text(data.posture_state, "UPRIGHT")
-    if len(state) > 8:
-        state = state[:8]
-    sw = text_width(state) + 6
-    if state in ("SLOUCH", "LEAN"):
-        d.rectangle((124 - sw, 1, 124, 10), fill=1)
-        _text(d, state, 127 - sw, 2, fill=0, width=sw)
+    if state in ("SLOUCH", "SLOUCHED"):
+        hero, invert = "SLOUCH!", True
+    elif state in ("LEAN", "LEANING"):
+        hero, invert = "LEANING", True
+    elif state == "CALIBRATING":
+        hero, invert = "CALIB.", False
     else:
-        _text(d, state, 124 - text_width(state), 2, width=60)
-    d.line((4, 12, 123, 12), fill=1)
+        hero, invert = "UPRIGHT", False
 
-    # Spirit-level bubble gauge (-20 deg .. +20 deg)
+    if invert:
+        d.rectangle((6, 4, 121, 26), fill=1)
+        _text(d, hero, _center_x(hero, scale=2), 8, scale=2, fill=0, width=116)
+    else:
+        _text(d, hero, _center_x(hero, scale=2), 8, scale=2, width=120)
+
+    # Big chunky spirit-level tube (-20 deg .. +20 deg)
     tilt = _clamp(data.posture_tilt_deg, -20.0, 20.0, 0.0)
-    d.rounded_rectangle((10, 18, 117, 32), radius=5, outline=1)
+    d.rounded_rectangle((8, 34, 119, 54), radius=8, outline=1)
     cx = 64
-    d.line((cx - 8, 18, cx - 8, 32), fill=1)
-    d.line((cx + 8, 18, cx + 8, 32), fill=1)
+    d.line((cx - 11, 34, cx - 11, 54), fill=1)
+    d.line((cx + 11, 34, cx + 11, 54), fill=1)
     bx = round(cx + (tilt / 20.0) * 44.0)
-    bx = max(16, min(111, bx))
-    d.ellipse((bx - 4, 21, bx + 4, 29), fill=1)
-
-    tilt_txt = f"TILT {abs(round(tilt))} DEG"
-    _text(d, tilt_txt, max(4, (SCREEN_W - text_width(tilt_txt)) // 2), 36, width=120)
-
-    pct = _clamp(data.posture_height_pct, 0.0, 150.0, 100.0)
-    _text(d, f"HT {round(pct)}%", 4, 45, width=60)
-    _text(d, "GOAL", 92, 45, width=28)
-    oled_art.draw_progress_bar(d, 4, 55, 120, 7, min(1.0, pct / 120.0))
-    # Upright reference tick at 100 / 120
-    tick_x = 4 + round(120 * (100.0 / 120.0))
-    d.line((tick_x, 54, tick_x, 63), fill=1)
+    bx = max(18, min(109, bx))
+    d.ellipse((bx - 6, 38, bx + 6, 50), fill=1)
 
 
 def _draw_breathe(d, data: ScreenData, now: float) -> None:
-    from . import oled_art
+    """Big expanding ring + single bold cue & huge countdown."""
     from .display import _text
 
     t_now = _fin(now, 0.0)
@@ -334,213 +311,158 @@ def _draw_breathe(d, data: ScreenData, now: float) -> None:
     if phase_t < 4.0:
         phase = "INHALE"
         frac = phase_t / 4.0
-        radius = 8 + round(15 * frac)
+        radius = 8 + round(17 * frac)
         secs = 4 - int(phase_t)
     elif phase_t < 8.0:
         phase = "HOLD"
-        frac = (phase_t - 4.0) / 4.0
-        radius = 23
+        radius = 25
         secs = 4 - int(phase_t - 4.0)
     else:
         phase = "EXHALE"
         frac = 1.0 - (phase_t - 8.0) / 4.0
-        radius = 8 + round(15 * frac)
+        radius = 8 + round(17 * frac)
         secs = 4 - int(phase_t - 8.0)
 
-    cx, cy = 32, 29
-    d.ellipse((cx - 24, cy - 24, cx + 24, cy + 24), outline=1)
+    cx, cy = 32, 32
+    d.ellipse((cx - 26, cy - 26, cx + 26, cy + 26), outline=1)
     d.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=1)
     if radius > 12:
-        d.ellipse((cx - radius + 3, cy - radius + 3, cx + radius - 3, cy + radius - 3), fill=0)
+        d.ellipse((cx - radius + 4, cy - radius + 4, cx + radius - 4, cy + radius - 4), fill=0)
 
     if data.breathe_is_eye_rest:
-        _text(d, "EYE REST", 64, 6, width=60)
-        _text(d, "LOOK 20FT", 64, 18, width=60)
+        _text(d, "LOOK AWAY", 66, 12, width=58)
         rem = max(0, _safe_int(data.eye_rest_remaining_s, 20))
-        _text(d, f"{rem}S", 64, 32, scale=2, width=60)
-        oled_art.draw_progress_bar(d, 64, 54, 60, 6, min(1.0, (20 - min(20, rem)) / 20.0))
+        _text(d, f"{rem}S", 66, 28, scale=2, width=58)
     else:
-        _text(d, "BREATHE", 64, 6, width=60)
-        _text(d, phase, 64, 19, width=60)
-        _text(d, f"{max(1, secs)}S", 64, 32, scale=2, width=60)
-        oled_art.draw_progress_bar(d, 64, 54, 60, 6, phase_t / 12.0)
+        _text(d, phase, 66, 11, width=58)
+        _text(d, f"{max(1, secs)}S", 66, 26, scale=3, width=58)
 
 
 def _draw_environment(d, data: ScreenData, _now: float) -> None:
+    """Room brightness band pill + huge LUX readout + single bar."""
     from . import oled_art
     from .display import _text, text_width
 
-    _text(d, "DESK LIGHT", 4, 2, width=72)
+    _text(d, "LIGHT", 8, 4, width=42)
     lux = None if data.lux is None else _clamp(data.lux, 0.0, 99999.0, 0.0)
     if lux is None:
-        band, lux_txt, lux_frac = "?", "? LUX", 0.0
+        band, hero, frac = "?", "? LUX", 0.0
     else:
         band = "DIM" if lux < 35.0 else ("GLARE" if lux > 900.0 else "GOOD")
-        lux_txt = f"{round(lux)} LUX"
-        lux_frac = min(1.0, lux / 400.0)
-    _text(d, band, 124 - text_width(band), 2, width=40)
-    d.line((4, 11, 123, 11), fill=1)
+        hero = f"{round(lux)} LUX"
+        frac = min(1.0, lux / 400.0)
 
-    _text(d, lux_txt, 4, 15, width=64)
-    if data.colour_temp_k is not None:
-        k = _clamp(data.colour_temp_k, 1000.0, 12000.0, 4500.0)
-        tone = "WARM" if k < 3400 else ("COOL" if k > 5400 else "NEUT")
-        kt_txt = f"{round(k)}K {tone}"
-        _text(d, kt_txt, 124 - text_width(kt_txt), 15, width=66)
-    oled_art.draw_progress_bar(d, 4, 25, 120, 7, lux_frac)
+    bw = text_width(band) + 8
+    d.rectangle((120 - bw, 2, 120, 12), fill=1)
+    _text(d, band, 124 - bw, 4, fill=0, width=bw)
 
-    d.line((4, 38, 123, 38), fill=1)
-    blinks = "--" if data.blinks_per_min is None else f"{round(_clamp(data.blinks_per_min, 0.0, 120.0))}"
-    _text(d, f"BLINKS/M: {blinks}", 4, 43, width=120)
-    rest = "--" if data.eye_rest_in_min is None else f"{max(0, _safe_int(data.eye_rest_in_min, 0))}M"
-    _text(d, f"EYE REST: {rest}", 4, 54, width=120)
+    scale = 2 if len(hero) <= 9 else 1
+    _text(d, hero, _center_x(hero, scale=scale), 22 if scale == 2 else 28, scale=scale, width=124)
+    oled_art.draw_progress_bar(d, 8, 48, 112, 10, frac)
 
 
 def _draw_hud(d, data: ScreenData, _now: float) -> None:
-    from .display import _text, text_width
+    """Big live hand sign hero + bold Pi temp & power status."""
+    from .display import _text
 
-    _text(d, "LIVE HUD", 4, 2, width=56)
-    fps = _clamp(data.hand_fps, 0.0, 999.0, 0.0)
-    fps_txt = f"{fps:.1f} FPS"
-    _text(d, fps_txt, 124 - text_width(fps_txt), 2, width=58)
-    d.line((4, 11, 123, 11), fill=1)
-
-    d.rectangle((4, 15, 123, 38), outline=1)
     sign = _safe_text(data.hand_sign)
     if sign:
-        sc = _clamp(data.hand_score, 0.0, 1.0, 0.0)
-        _text(d, f"SIGN:{sign}", 8, 18, width=112)
-        f_txt = "-" if data.hand_fingers is None else str(int(_clamp(data.hand_fingers, 0, 5)))
-        _text(d, f"F:{f_txt}  CONF:{sc:.2f}", 8, 28, width=112)
+        hero = sign[:10]
+    elif data.hand_fingers is not None:
+        f = int(_clamp(data.hand_fingers, 0, 5))
+        hero = f"{f} FINGERS" if f != 1 else "1 FINGER"
     else:
-        _text(d, "HAND: NONE", 8, 18, width=112)
-        f_txt = "-" if data.hand_fingers is None else str(int(_clamp(data.hand_fingers, 0, 5)))
-        _text(d, f"FINGERS: {f_txt}", 8, 28, width=112)
+        hero = "NO HAND"
 
-    cpu_txt = "--" if data.pi_cpu_pct is None else f"{round(_clamp(data.pi_cpu_pct, 0, 100))}%"
+    scale = 2 if len(hero) <= 10 else 1
+    _text(d, hero, _center_x(hero, scale=scale), 10 if scale == 2 else 16, scale=scale, width=124)
+
+    d.line((12, 34, 115, 34), fill=1)
+
     tmp_txt = "--" if data.pi_temp_c is None else f"{round(_clamp(data.pi_temp_c, 0, 120))}C"
-    lux_txt = "--" if data.lux is None else f"{round(_clamp(data.lux, 0, 99999))}"
-    pwr_txt = "THROT!" if data.pi_throttled else "PWR OK"
-    _text(d, f"CPU:{cpu_txt} TMP:{tmp_txt}", 4, 43, width=120)
-    _text(d, f"LUX:{lux_txt}  {pwr_txt}", 4, 54, width=120)
+    pwr_txt = "THROT" if data.pi_throttled else "OK"
+    bottom = f"{tmp_txt} {pwr_txt}"
+    _text(d, bottom, _center_x(bottom, scale=2), 42, scale=2, width=124)
 
 
 def _draw_on_call(d, data: ScreenData, now: float) -> None:
-    from .display import _text, text_width
+    """Doorway-readable inverted ON CALL banner + huge MIC status."""
+    from .display import _text
 
     t_now = _fin(now, 0.0)
-    d.rectangle((0, 0, 127, 29), fill=1)
-    # Animated recording dot
+    d.rectangle((0, 0, 127, 30), fill=1)
     if int(t_now * 2.0) % 2 == 0:
-        d.ellipse((5, 9, 15, 19), fill=0)
+        d.ellipse((6, 9, 17, 20), fill=0)
     else:
-        d.ellipse((5, 9, 15, 19), outline=0)
-    title = "ON CALL"
-    _text(d, title, 22, 8, scale=2, fill=0, width=102)
+        d.ellipse((6, 9, 17, 20), outline=0)
+    _text(d, "ON CALL", 24, 8, scale=2, fill=0, width=100)
 
-    mic_txt = "MIC MUTED" if data.mic_muted else "MIC LIVE"
-    if data.mic_muted:
-        d.rectangle((6, 36, 121, 47), outline=1)
-        _text(d, mic_txt, max(8, (SCREEN_W - text_width(mic_txt)) // 2), 38, width=112)
-    else:
-        _text(d, mic_txt, max(4, (SCREEN_W - text_width(mic_txt)) // 2), 38, width=120)
-
-    mins = max(0, _safe_int(data.call_minutes, 0))
-    foot = f"DO NOT DISTURB {mins}M"
-    _text(d, foot, max(4, (SCREEN_W - text_width(foot)) // 2), 54, width=120)
+    mic_txt = "MUTED" if data.mic_muted else "MIC LIVE"
+    _text(d, mic_txt, _center_x(mic_txt, scale=2), 40, scale=2, width=124)
 
 
-def _draw_pc_vitals(d, data: ScreenData, now: float) -> None:
+def _draw_pc_vitals(d, data: ScreenData, _now: float) -> None:
+    """Just 2 roomy chunky bars (CPU & GPU) or big link-wait notice."""
     from . import oled_art
     from .display import _text, text_width
 
-    t_now = _fin(now, 0.0)
-    _text(d, "PC VITALS", 4, 2, width=68)
-    status = "LINKED" if data.pc_connected else "WAIT"
-    _text(d, status, 124 - text_width(status), 2, width=48)
-    d.line((4, 11, 123, 11), fill=1)
-
     if not data.pc_connected:
-        _text(d, "PC LINK WAIT", 28, 22, width=96)
-        _text(d, "CONNECT USB-C DATA", 10, 35, width=112)
-        _text(d, "SPLITTER FOR STATS", 10, 46, width=112)
+        _text(d, "NO PC LINK", _center_x("NO PC LINK", scale=2), 14, scale=2, width=124)
+        _text(d, "USB-C WAIT", _center_x("USB-C WAIT"), 44, width=120)
         return
 
-    rows = (
-        ("CPU", _clamp(data.pc_cpu_pct, 0, 100, 0)),
-        ("GPU", _clamp(data.pc_gpu_pct, 0, 100, 0)),
-        ("RAM", _clamp(data.pc_ram_pct, 0, 100, 0)),
-        ("TMP", _clamp(data.pc_temp_c, 0, 100, 0)),
-    )
-    for idx, (label, val) in enumerate(rows):
-        y = 14 + idx * 9
-        _text(d, label, 4, y, width=22)
-        oled_art.draw_progress_bar(d, 26, y + 1, 70, 5, val / 100.0)
-        suffix = "C" if label == "TMP" else "%"
-        val_txt = f"{round(val)}{suffix}"
-        _text(d, val_txt, 124 - text_width(val_txt), y, width=26)
+    cpu = _clamp(data.pc_cpu_pct, 0, 100, 0)
+    gpu = _clamp(data.pc_gpu_pct, 0, 100, 0)
 
-    d.line((4, 51, 123, 51), fill=1)
-    # Crisp 4x5 play triangle icon (no '>' glyph in 5x7 _FONT)
-    d.polygon(((4, 55), (4, 61), (9, 58)), fill=1)
-    track = _safe_text(data.media_track, "NO MEDIA")
-    if len(track) > 13:
-        scroll = track + "   "
-        offset = int(max(0.0, t_now) * 2.5) % len(scroll)
-        shown = (scroll + scroll)[offset : offset + 13]
-    else:
-        shown = track
-    _text(d, shown, 12, 55, width=80)
-    vol = _clamp(data.media_volume, 0, 100, 50)
-    oled_art.draw_progress_bar(d, 96, 56, 28, 5, vol / 100.0)
+    _text(d, "CPU", 8, 6, width=32)
+    cpu_txt = f"{round(cpu)}%"
+    _text(d, cpu_txt, 120 - text_width(cpu_txt), 6, width=36)
+    oled_art.draw_progress_bar(d, 8, 17, 112, 9, cpu / 100.0)
+
+    _text(d, "GPU", 8, 36, width=32)
+    gpu_txt = f"{round(gpu)}%"
+    _text(d, gpu_txt, 120 - text_width(gpu_txt), 36, width=36)
+    oled_art.draw_progress_bar(d, 8, 47, 112, 9, gpu / 100.0)
 
 
 def _draw_pet(d, data: ScreenData, now: float) -> None:
+    """Clean Buddy face + big level + single chunky energy bar."""
     from . import oled_art
-    from .display import _text, text_width
+    from .display import _text
 
     t_now = _fin(now, 0.0)
-    # Mini Buddy portrait card on left
-    d.rounded_rectangle((4, 4, 48, 46), radius=5, outline=1)
+    d.rounded_rectangle((6, 8, 54, 56), radius=7, outline=1)
     mood = _safe_text(data.pet_mood, "HAPPY")
     if mood == "SLEEPY":
-        d.line((12, 22, 22, 22), fill=1, width=2)
-        d.line((30, 22, 40, 22), fill=1, width=2)
-        oled_art.draw_zzz(d, 34, 6, t_now)
+        d.line((15, 29, 25, 29), fill=1, width=2)
+        d.line((35, 29, 45, 29), fill=1, width=2)
+        oled_art.draw_zzz(d, 38, 10, t_now)
     elif mood == "FOCUSED":
-        d.rounded_rectangle((12, 18, 22, 28), radius=2, fill=1)
-        d.rounded_rectangle((30, 18, 40, 28), radius=2, fill=1)
-        d.rectangle((10, 15, 42, 19), fill=0)
+        d.rounded_rectangle((15, 24, 25, 34), radius=2, fill=1)
+        d.rounded_rectangle((35, 24, 45, 34), radius=2, fill=1)
+        d.rectangle((13, 21, 47, 25), fill=0)
     else:
-        d.rounded_rectangle((12, 15, 22, 28), radius=3, fill=1)
-        d.rounded_rectangle((30, 15, 40, 28), radius=3, fill=1)
-        d.ellipse((10, 23, 24, 33), fill=0)
-        d.ellipse((28, 23, 42, 33), fill=0)
-        oled_art.draw_sparkle(d, 20, 6, t_now)
-    d.arc((20, 31, 32, 39), start=0, end=180, fill=1, width=2)
+        d.rounded_rectangle((15, 21, 25, 34), radius=3, fill=1)
+        d.rounded_rectangle((35, 21, 45, 34), radius=3, fill=1)
+        d.ellipse((13, 29, 27, 40), fill=0)
+        d.ellipse((33, 29, 47, 40), fill=0)
+    d.arc((23, 37, 37, 47), start=0, end=180, fill=1, width=2)
 
     lvl = max(1, _safe_int(data.pet_level, 1))
-    lvl_txt = f"LV {lvl}"
-    _text(d, lvl_txt, 4 + (44 - text_width(lvl_txt)) // 2, 51, width=44)
+    _text(d, f"LV {lvl}", 64, 12, scale=2, width=60)
 
-    _text(d, "BUDDY STATS", 56, 4, width=68)
-    d.line((56, 13, 123, 13), fill=1)
-    stats = (
-        ("FOC", _clamp(data.pet_focus, 0, 100, 50)),
-        ("POS", _clamp(data.pet_posture, 0, 100, 50)),
-        ("BRK", _clamp(data.pet_breaks, 0, 100, 50)),
-    )
-    for idx, (label, pct) in enumerate(stats):
-        y = 19 + idx * 14
-        _text(d, label, 56, y, width=20)
-        oled_art.draw_progress_bar(d, 77, y + 1, 46, 6, pct / 100.0)
+    avg = (_clamp(data.pet_focus, 0, 100, 50)
+           + _clamp(data.pet_posture, 0, 100, 50)
+           + _clamp(data.pet_breaks, 0, 100, 50)) / 3.0
+    _text(d, f"HP {round(avg)}%", 64, 34, width=60)
+    oled_art.draw_progress_bar(d, 64, 45, 56, 10, avg / 100.0)
 
 
 def _draw_screensaver(d, data: ScreenData, now: float) -> None:
+    """Burn-in-safe sparse drifting stars + slowly wandering clock."""
     from .display import _text, text_width
 
     t_now = _fin(now, 0.0)
-    # Sparse drifting 1-bit starfield (burn-in safe)
     for sx, sy, period, size in _STAR_SEEDS:
         drift_x = (sx + int(t_now * 2.0)) % SCREEN_W
         drift_y = (sy + int(math.sin(t_now * 0.35 + sx) * 2.0)) % SCREEN_H
@@ -556,7 +478,6 @@ def _draw_screensaver(d, data: ScreenData, now: float) -> None:
     sep = ":" if int(abs(t_now)) % 2 == 0 else " "
     time_txt = f"{hh:02d}{sep}{mm:02d}"
     tw = text_width(time_txt, scale=2)
-    # Slowly wander across the entire canvas so no pixel stays lit continuously.
     max_x = max(4, SCREEN_W - tw - 8)
     max_y = max(4, SCREEN_H - 18)
     x = 4 + round((0.5 + 0.5 * math.sin(t_now * 0.23)) * (max_x - 4))
