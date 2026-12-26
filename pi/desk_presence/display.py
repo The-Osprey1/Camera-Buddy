@@ -467,8 +467,8 @@ def render(snapshot: Snapshot, now: float):
     elif snapshot.phase == "camera_error":
         from . import oled_art
 
-        oled_art.draw_icon(draw, 4, 46, "warning")
-        oled_art.draw_icon(draw, 17, 46, "camera")
+        oled_art.draw_icon(draw, 4, 45, "warning")
+        oled_art.draw_icon(draw, 17, 45, "camera")
     _text(draw, view.footer, 4, 56, width=88 if view.progress else 120)
     if view.progress:
         count, target = view.progress

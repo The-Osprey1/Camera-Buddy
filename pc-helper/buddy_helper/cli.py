@@ -22,7 +22,7 @@ from .protocol import (
     format_focus_start,
     validate_focus_command,
 )
-from .records import habits_report, read_habits, read_history, scorecard
+from .records import habits_report, hours_minutes, read_habits, read_history, scorecard
 
 log = logging.getLogger("desk_helper")
 
@@ -49,6 +49,121 @@ def log_file() -> Path:
         folder = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DeskPresence"
         folder.mkdir(parents=True, exist_ok=True)
         return folder / LOG_NAME
+
+
+_DEFAULT_LOG_FILE = log_file
+
+
+def _status_base_path() -> Path:
+    """Return the helper.log path (existing or preferred) without creating files or directories."""
+    if log_file is not _DEFAULT_LOG_FILE:
+        return Path(log_file())
+    hook = get_hook("log_file", log_file)
+    if hook is not _DEFAULT_LOG_FILE:
+        return Path(hook())
+    here = _script_path().with_name(LOG_NAME)
+    try:
+        if here.exists() or here.with_name(HABITS_NAME).exists() or here.with_name(HISTORY_NAME).exists():
+            return here
+        fallback = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DeskPresence" / LOG_NAME
+        if (
+            fallback.exists()
+            or fallback.with_name(HABITS_NAME).exists()
+            or fallback.with_name(HISTORY_NAME).exists()
+        ):
+            return fallback
+    except OSError:
+        pass
+    return here
+
+
+def _non_neg_int(entry: dict, key: str) -> int:
+    value = entry.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def status_report(
+    base_path: Path | None = None,
+    port_name: str | None = None,
+    sound_style: str | None = None,
+    now: float | None = None,
+) -> str:
+    """Return a concise, read-only plain-English status summary without mutating disk or processes."""
+    base = Path(base_path) if base_path is not None else _status_base_path()
+    running = bool(get_hook("helper_is_running", win32.helper_is_running)())
+    style = audio.resolve_sound_style(sound_style)
+    style_desc = audio.SOUND_STYLES[style]["description"]
+
+    if sys.platform == "win32":
+        try:
+            on_call = bool(get_hook("call_in_progress", win32.call_in_progress)())
+        except OSError:
+            on_call = False
+        cues_status = "enabled (routine cues quiet on call; critical alerts active)" if on_call else "enabled"
+    else:
+        cues_status = "unavailable on this OS (Windows only)"
+
+    if port_name is not None:
+        port_status = f"{port_name} (from --port)"
+    else:
+        try:
+            detected_port = get_hook("find_pi_port", win32.find_pi_port)()
+        except ImportError:
+            port_status = "not connected (waiting for USB data link; pyserial not installed)"
+        except OSError:
+            port_status = "not connected (waiting for USB data link)"
+        else:
+            port_status = detected_port if detected_port else "not connected (waiting for USB data link)"
+
+    days = read_habits(base.with_name(HABITS_NAME))
+    if days:
+        latest_day = max(days)
+        entry = days[latest_day]
+        desk = _non_neg_int(entry, "desk_minutes")
+        breaks = _non_neg_int(entry, "breaks")
+        longest = _non_neg_int(entry, "longest_minutes")
+        parts = [
+            f"{hours_minutes(desk)} at desk",
+            f"{breaks} break{'' if breaks == 1 else 's'}",
+            f"longest {hours_minutes(longest)}",
+        ]
+        upright = entry.get("upright")
+        if isinstance(upright, int) and not isinstance(upright, bool) and 0 <= upright <= 100:
+            parts.append(f"{upright}% upright")
+        habits_status = f"{latest_day} ({', '.join(parts)})"
+    else:
+        habits_status = "none yet"
+
+    try:
+        log_exists = base.exists()
+    except OSError:
+        log_exists = False
+
+    if not log_exists:
+        scorecard_status = "no log yet"
+    else:
+        entries = read_history(base.with_name(HISTORY_NAME))
+        card = scorecard(entries, time.time() if now is None else now, days=7)
+        if "Nothing yet:" in card:
+            scorecard_status = "no history entries yet (last 7 days)"
+        else:
+            picked = [
+                " ".join(line.split())
+                for line in card.splitlines()
+                if line.startswith(("Wrong locks", "Missed breaks", "Ready for real locking:"))
+            ]
+            scorecard_status = " | ".join(picked) if picked else card.splitlines()[0]
+
+    lines = [
+        "Camera Buddy PC helper status",
+        f"  Background helper: {'running' if running else 'not running'}",
+        f"  Sound style: {style} ({style_desc})",
+        f"  Audio cues: {cues_status}",
+        f"  Camera Buddy USB: {port_status}",
+        f"  Latest habits: {habits_status}",
+        f"  Scorecard (7d): {scorecard_status}",
+    ]
+    return "\n".join(lines)
 
 
 def follow(path: Path, start: int, timeout: float) -> str:
@@ -175,6 +290,7 @@ def send_focus_cli(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Desk presence PC helper")
     parser.add_argument("--port", help="COM port of the Pi, for example COM5 (found automatically if left out)")
+    parser.add_argument("--status", action="store_true", help="show helper, audio, USB port, habits, and scorecard status")
     parser.add_argument("--install", action="store_true", help="start it in the background now and at every login")
     parser.add_argument("--uninstall", action="store_true", help="stop it, and stop it starting at login")
     parser.add_argument(
@@ -201,6 +317,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.status:
+        print(status_report(port_name=args.port, sound_style=args.sound_style))
+        return 0
     if args.sounds is not None:
         if args.sounds != "all" and args.sounds not in audio.SOUNDS:
             parser.error(f"unknown sound {args.sounds!r}; choose from: {', '.join(audio.SOUNDS)}")

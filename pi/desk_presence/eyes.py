@@ -723,10 +723,11 @@ def _eye(d, box: tuple[float, float, float, float], shape: Shape, side: int) -> 
     lid_clear = max(lid_inner, lid_outer) if has_lid else float(top)
     cheek_top = (bottom - shape.bottom * h) if shape.bottom > 0.02 else float(bottom)
     if shape.closed < 0.2 and shape.top < 0.25 and w >= 14 and (cheek_top - lid_clear) >= 12:
+        hl_size = 1 if w <= 22 else 2  # crisp 2x2 catchlight on narrow/side-turn eyes, 3x3 otherwise
         hl_x = left + 4
         hl_y = round(lid_clear) + 4
-        if hl_x + 2 < right - 3 and hl_y + 2 < cheek_top - 2:
-            d.rectangle((hl_x, hl_y, hl_x + 2, hl_y + 2), fill=0)
+        if hl_x + hl_size < right - 3 and hl_y + hl_size < cheek_top - 2:
+            d.rectangle((hl_x, hl_y, hl_x + hl_size, hl_y + hl_size), fill=0)
 
 
 def _winked(d, box) -> None:
@@ -841,7 +842,7 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
     if look.game is not None:
         _game(d, look.game, now)
     if look.progress is not None and math.isfinite(look.progress):
-        oled_art.draw_progress_bar(d, 14, CAPTION_Y - 5, 100, 4, look.progress)
+        oled_art.draw_progress_bar(d, 14, CAPTION_Y - 6, 100, 4, look.progress)
     if look.caption:
         width = text_width(look.caption)
         left = max(0, (128 - min(width, 124)) // 2)

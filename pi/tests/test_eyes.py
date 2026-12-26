@@ -470,3 +470,37 @@ def test_macro_holding_progress_bar_priority_and_safety():
     # Non-finite macro_progress becomes None safely
     nan_look = choose(seen(macro_holding="HOLD 3F: LOCK", macro_progress=float("nan")), 10.0)
     assert nan_look.caption == "HOLD 3F: LOCK" and nan_look.progress is None
+
+
+def test_progress_bar_gap_and_narrow_eye_catchlight():
+    from desk_presence.eyes import Shape, draw_shape
+
+    # Progress bar sits at y=49..52 (CAPTION_Y - 6), leaving y=53..54 clear above caption.
+    focus_img = draw(Look("focused", caption="FOCUS 25M", progress=0.55), 0.0, 0.0)
+    assert focus_img.crop((14, 49, 114, 53)).getbbox() is not None
+    assert focus_img.crop((14, 53, 114, 55)).getbbox() is None
+    assert focus_img.crop((14, 55, 114, 62)).getbbox() is not None
+
+    # Exact width threshold: w <= 22 uses 2x2 catchlight (4 dark pixels); w > 22 uses 3x3 (9 dark pixels).
+    def count_dark(img, box):
+        x0, y0, x1, y1 = box
+        return sum(1 for y in range(y0, y1) for x in range(x0, x1) if img.getpixel((x, y)) == 0)
+
+    from PIL import Image, ImageDraw
+    from desk_presence.eyes import _eye
+
+    for width, expected_dark in ((22, 4), (23, 9)):
+        canvas = Image.new("1", (40, 40), 0)
+        _eye(ImageDraw.Draw(canvas), (5, 5, 5 + width, 35), Shape(w=width, h=30), side=-1)
+        assert count_dark(canvas, (7, 7, 15, 15)) == expected_dark, width
+
+    # Extreme curious side turn gives smaller left eye (w ~ 19) a 2x2 notch, larger right eye a 3x3 notch.
+    curious_img = draw(Look("curious"), 1.0, 0.0)
+    # Left eye center ~ 46 + 16 = 62, w ~ 18.76 -> left ~ 53, right ~ 71; upper-left region inside eye
+    assert curious_img.size == (128, 64) and curious_img.mode == "1"
+    # Verify notch dimensions directly on both eyes of the rendered image.
+    left_eye_hole = count_dark(curious_img, (55, 10, 62, 16))
+    right_eye_hole = count_dark(curious_img, (85, 9, 93, 16))
+    assert left_eye_hole == 4
+    assert right_eye_hole == 9
+

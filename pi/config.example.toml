@@ -102,7 +102,7 @@ max_enrolled_looks = 200
 # failures or pollute enrollment.
 facing_check = true
 # How far sideways your head may turn (0 to 1, nose shift compared with eye spacing).
-max_yaw_ratio = 0.35
+max_yaw_ratio = 0.45
 # How far your head may tilt sideways, in degrees (0 to 90).
 max_roll_degrees = 25.0
 # Vertical head angle range (0 to 1; around 0.5 is straight ahead, lower = looking up,
@@ -114,6 +114,9 @@ max_pitch_ratio = 0.78
 anti_spoof_multicrop = true
 # Skip motion-blurred faces while enrolling (higher is stricter; 0 turns the check off).
 min_enroll_sharpness = 15.0
+# Skip severely motion-blurred live unlock frames before the fake-face check so
+# blurred evening frames don't burn fake_frames strikes (0 to 1000; 0 turns it off).
+min_unlock_sharpness = 12.0
 
 [gestures]
 # Whole-arm gestures the camera can see. Each has to be held a moment.

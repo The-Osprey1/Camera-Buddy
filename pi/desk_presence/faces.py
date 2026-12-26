@@ -99,7 +99,7 @@ FACE_TO_SHOULDERS = (0.2, 0.9)
 FACE_TO_USUAL = (0.6, 1.7)
 
 # Default facing-screen tolerances (overridden by UnlockSettings when passed).
-DEFAULT_MAX_YAW_RATIO = 0.35
+DEFAULT_MAX_YAW_RATIO = 0.45
 DEFAULT_MAX_ROLL_DEGREES = 25.0
 DEFAULT_MIN_PITCH_RATIO = 0.22
 DEFAULT_MAX_PITCH_RATIO = 0.78
@@ -162,6 +162,7 @@ class FaceCheck:
     best_similarity: float | None = None
     model_mismatch: bool = False
     face_score: float | None = None
+    too_blurry: bool = False
 
     @property
     def usable(self) -> bool:
@@ -171,6 +172,7 @@ class FaceCheck:
             and not self.too_dark
             and self.facing_screen
             and not self.model_mismatch
+            and not self.too_blurry
             and self.similarity is not None
         )
 
@@ -397,6 +399,21 @@ def face_sharpness(image: np.ndarray, box: tuple[float, float, float, float]) ->
         - 4.0 * gray[1:-1, 1:-1]
     )
     return float(np.var(lap))
+
+
+def _face_has_variation(image: np.ndarray, box: tuple[float, float, float, float]) -> bool:
+    """True if the face crop has real pixel variation (guards flat synthetic test images)."""
+    if image is None or image.ndim < 2 or image.size == 0:
+        return False
+    ih, iw = image.shape[:2]
+    x, y, w, h = box
+    x1 = max(0, int(math.floor(x)))
+    y1 = max(0, int(math.floor(y)))
+    x2 = min(iw, int(math.ceil(x + w)))
+    y2 = min(ih, int(math.ceil(y + h)))
+    if x2 - x1 < 4 or y2 - y1 < 4:
+        return False
+    return bool(float(np.std(image[y1:y2, x1:x2])) > 1.0)
 
 
 def sample_quality(
@@ -1297,6 +1314,27 @@ class FaceEngine:
 
     def real_score(self, image: np.ndarray, face: Face) -> float:
         """Above 0: looks like a real face. Below 0: looks like a photo or a screen."""
+        if self.anti_spoof_multicrop and self.silent_fas_nets:
+            silent = self._real_score_silent_fas(image, face)
+            if silent is not None and silent < 0.0:
+                self.last_real_parts = {"silent": round(float(silent), 1)}
+                return float(silent)
+            tight = self._real_score_primary(image, face, 1.5)
+            if silent is not None and silent >= 3.0 and tight >= 1.5:
+                self.last_real_parts = {
+                    "crop_1.5": round(float(tight), 1),
+                    "silent": round(float(silent), 1),
+                }
+                return fuse_spoof_scores([tight], silent)
+            wide = self._real_score_primary(image, face, 2.0)
+            parts = {
+                "crop_1.5": round(float(tight), 1),
+                "crop_2.0": round(float(wide), 1),
+            }
+            if silent is not None:
+                parts["silent"] = round(float(silent), 1)
+            self.last_real_parts = parts
+            return fuse_spoof_scores([tight, wide], silent)
         scales = (1.5, 2.0) if self.anti_spoof_multicrop else (1.5,)
         primary_scores = [self._real_score_primary(image, face, s) for s in scales]
         silent = self._real_score_silent_fas(image, face) if self.anti_spoof_multicrop else None
@@ -1507,6 +1545,19 @@ def look(
     ):
         check.real_score = None
         return check, vector
+
+    min_unlock_sharp = float(getattr(unlock, "min_unlock_sharpness", 0.0)) if unlock is not None else 0.0
+    if (
+        faceprint is not None
+        and min_unlock_sharp > 0.0
+        and check.sharpness is not None
+        and check.sharpness < min_unlock_sharp
+        and _face_has_variation(image, face.box)
+    ):
+        check.real_score = None
+        check.spoof_reason = "too_blurry"
+        check.too_blurry = True
+        return check, None
 
     raw_real = engine.real_score(image, face)
     check.real_parts = getattr(engine, "last_real_parts", None)

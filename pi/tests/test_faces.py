@@ -415,6 +415,12 @@ def test_assess_facing_accepts_frontal_slight_turn_and_rotated_level_pose():
     a_desk = faces.assess_facing(desk)
     assert a_desk.facing and abs(a_desk.yaw_ratio - 0.20) < 0.02 and abs(a_desk.roll_deg - 12.0) < 0.5
 
+    # Desk-offset yaw (0.40) accepted with new 0.45 default; side profile (0.50) rejected.
+    offset = make_face(yaw_shift=0.40, roll_deg=0.0, pitch_ratio=0.50)
+    a_offset = faces.assess_facing(offset)
+    assert a_offset.facing and abs(a_offset.yaw_ratio - 0.40) < 0.02
+    assert faces.assess_facing(make_face(yaw_shift=-0.40)).facing
+
     # Swapped eye order (mirrored) still evaluates cleanly.
     swapped = make_face(yaw_shift=0.0, roll_deg=5.0, pitch_ratio=0.5, swap_eyes=True)
     assert faces.assess_facing(swapped).facing
@@ -680,6 +686,8 @@ def test_unlock_config_backward_compat_and_validation(tmp_path):
     assert s.unlock.match_top_k == 3
     assert s.unlock.facing_check is True
     assert s.unlock.anti_spoof_multicrop is True
+    assert s.unlock.max_yaw_ratio == pytest.approx(0.45)
+    assert s.unlock.min_unlock_sharpness == pytest.approx(12.0)
 
     # Invalid values, bools, nan/inf, and out-of-range settings must be rejected.
     bad_configs = [
@@ -697,6 +705,11 @@ def test_unlock_config_backward_compat_and_validation(tmp_path):
         "[unlock]\nmin_pitch_ratio = 0.8\nmax_pitch_ratio = 0.5\n",
         "[unlock]\nmin_enroll_sharpness = -1.0\n",
         "[unlock]\nmin_enroll_sharpness = inf\n",
+        "[unlock]\nmin_unlock_sharpness = -1.0\n",
+        "[unlock]\nmin_unlock_sharpness = 1000.1\n",
+        "[unlock]\nmin_unlock_sharpness = nan\n",
+        "[unlock]\nmin_unlock_sharpness = inf\n",
+        "[unlock]\nmin_unlock_sharpness = true\n",
         "[unlock]\nreal_face_threshold = nan\n",
         "[unlock]\nmatch_threshold = 0.0\n",
         "[unlock]\nmatch_threshold = 1.5\n",
@@ -851,3 +864,145 @@ def test_look_skips_crop_for_small_image():
     check, vec = faces.look(eng, small_img, person(), 0.3, faceprint())
     assert eng.shapes == [(200, 300)]
     assert check.usable and vec is not None
+
+
+def test_look_skips_blurred_textured_frame_without_burning_fake_strikes():
+    from desk_presence.presence import Observation, State
+    from desk_presence.unlock import UnlockPolicy
+
+    # Smooth gradient face region: real pixel variation (std >> 1) but near-zero sharpness.
+    blurred = np.zeros((H, W, 3), dtype=np.uint8)
+    ramp = np.linspace(40, 200, W, dtype=np.uint8)
+    blurred[:, :, :] = ramp[None, :, None]
+
+    # High-frequency checkerboard face region: sharp (sharpness >> 12).
+    sharp = np.zeros((H, W, 3), dtype=np.uint8)
+    sharp[::2, ::2] = 220
+    sharp[1::2, 1::2] = 40
+
+    class CountingSpoofEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.real_calls = 0
+
+        def real_score(self, _image, _face):
+            self.real_calls += 1
+            return -2.5  # would burn a fake strike if reached
+
+    eng = CountingSpoofEngine()
+    spoof = faces.TemporalAntiSpoof()
+    unlock = UnlockSettings(min_unlock_sharpness=12.0, fake_frames=2)
+    policy = UnlockPolicy(unlock, enrolled=True, live=False)
+    policy.note_lock(0.0)
+
+    # 1. Blurred textured frame is skipped as too_blurry BEFORE anti-spoof and burns 0 strikes.
+    check_blur, vec_blur = faces.look(eng, blurred, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.0)
+    assert check_blur.found and check_blur.too_blurry and not check_blur.usable
+    assert check_blur.spoof_reason == "too_blurry" and check_blur.real_score is None
+    assert vec_blur is None and eng.real_calls == 0
+
+    obs = Observation(time=1.0, state=State.SEATED, second_person=False)
+    decisions = policy.step(obs, check_blur, None, paused=False)
+    assert decisions == [] and policy.fakes == 0 and policy.streak == []
+
+    # 2. Sharp textured frame passes blur gate and reaches anti-spoof normally.
+    check_sharp, vec_sharp = faces.look(eng, sharp, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.2)
+    assert check_sharp.usable and not check_sharp.too_blurry
+    assert check_sharp.real_score == pytest.approx(-2.5) and eng.real_calls == 1 and vec_sharp is not None
+
+    # 3. Blank flat synthetic image (std == 0) remains safe and reaches anti-spoof.
+    check_flat, _ = faces.look(eng, IMAGE, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.4)
+    assert check_flat.usable and not check_flat.too_blurry
+    assert eng.real_calls == 2
+
+    # 4. Setting min_unlock_sharpness=0 disables the blur gate on textured frames too.
+    check_off, _ = faces.look(
+        eng, blurred, person(), 0.3, faceprint(),
+        unlock=UnlockSettings(min_unlock_sharpness=0.0), temporal_spoof=spoof, now=1.6,
+    )
+    assert check_off.usable and eng.real_calls == 3
+
+
+def test_real_score_silent_early_exit_and_multicrop_fast_path(tmp_path, monkeypatch):
+    _seed_base_models(tmp_path)
+    for name in faces.OPTIONAL_MODEL_FILES:
+        (tmp_path / name).write_bytes(b"fake-onnx")
+    _install_fake_cv2(monkeypatch)
+
+    eng = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto", anti_spoof_multicrop=True))
+    assert eng.anti_spoof_multicrop and len(eng.silent_fas_nets) == 2
+    sample = make_face()
+
+    primary_calls: list[float] = []
+    silent_value: list[float | None] = [-2.5]
+    primary_map = {1.5: 2.0, 2.0: 1.8}
+
+    def fake_primary(_image, _face, scale):
+        primary_calls.append(scale)
+        return primary_map[scale]
+
+    def fake_silent(_image, _face):
+        return silent_value[0]
+
+    monkeypatch.setattr(eng, "_real_score_primary", fake_primary)
+    monkeypatch.setattr(eng, "_real_score_silent_fas", fake_silent)
+
+    # a) Negative SilentFAS early-exits with 0 MiniFAS primary calls.
+    score = eng.real_score(IMAGE, sample)
+    assert score == pytest.approx(-2.5)
+    assert primary_calls == []
+    assert eng.last_real_parts == {"silent": -2.5}
+
+    # b) Strong real consensus (silent >= 3.0 and tight >= 1.5) skips crop_2.0.
+    primary_calls.clear()
+    silent_value[0] = 4.0
+    primary_map[1.5] = 2.0
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5]
+    assert eng.last_real_parts == {"crop_1.5": 2.0, "silent": 4.0}
+    assert score == pytest.approx(faces.fuse_spoof_scores([2.0], 4.0))
+
+    # c) Borderline / negative tight crop runs full multi-crop (both 1.5 and 2.0).
+    primary_calls.clear()
+    silent_value[0] = 5.0
+    primary_map[1.5] = -0.3
+    primary_map[2.0] = 2.7
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5, 2.0]
+    assert eng.last_real_parts == {"crop_1.5": -0.3, "crop_2.0": 2.7, "silent": 5.0}
+    assert score == pytest.approx(faces.fuse_spoof_scores([-0.3, 2.7], 5.0))
+
+    # d) Mild positive SilentFAS (< 3.0) also runs full multi-crop.
+    primary_calls.clear()
+    silent_value[0] = 2.2
+    primary_map[1.5] = 2.5
+    primary_map[2.0] = 2.0
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5, 2.0]
+    assert eng.last_real_parts == {"crop_1.5": 2.5, "crop_2.0": 2.0, "silent": 2.2}
+    assert score == pytest.approx(faces.fuse_spoof_scores([2.5, 2.0], 2.2))
+
+    # e) When silent returns None, runs both crops without a "silent" key.
+    primary_calls.clear()
+    silent_value[0] = None
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5, 2.0]
+    assert eng.last_real_parts == {"crop_1.5": 2.5, "crop_2.0": 2.0}
+    assert score == pytest.approx(faces.fuse_spoof_scores([2.5, 2.0], None))
+
+    # f) When anti_spoof_multicrop is False, only runs crop_1.5 and never SilentFAS.
+    eng.anti_spoof_multicrop = False
+    primary_calls.clear()
+    silent_called = False
+
+    def fail_silent(_image, _face):
+        nonlocal silent_called
+        silent_called = True
+        return -5.0
+
+    monkeypatch.setattr(eng, "_real_score_silent_fas", fail_silent)
+    primary_map[1.5] = 1.9
+    score = eng.real_score(IMAGE, sample)
+    assert not silent_called and primary_calls == [1.5]
+    assert eng.last_real_parts == {"crop_1.5": 1.9}
+    assert score == pytest.approx(1.9)

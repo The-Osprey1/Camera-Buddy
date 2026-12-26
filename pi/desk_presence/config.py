@@ -68,12 +68,13 @@ class UnlockSettings:
     match_top_k: int = 3
     max_enrolled_looks: int = 200
     facing_check: bool = True
-    max_yaw_ratio: float = 0.35
+    max_yaw_ratio: float = 0.45
     max_roll_degrees: float = 25.0
     min_pitch_ratio: float = 0.22
     max_pitch_ratio: float = 0.78
     anti_spoof_multicrop: bool = True
     min_enroll_sharpness: float = 15.0
+    min_unlock_sharpness: float = 12.0
 
 
 @dataclass
@@ -549,6 +550,7 @@ def _validate_unlock(u: UnlockSettings) -> None:
         raise ValueError("unlock.min_pitch_ratio must be less than unlock.max_pitch_ratio, both in [0, 1]")
     require_bool("unlock.anti_spoof_multicrop", u.anti_spoof_multicrop)
     require_float("unlock.min_enroll_sharpness", u.min_enroll_sharpness, low=0.0)
+    require_float("unlock.min_unlock_sharpness", u.min_unlock_sharpness, low=0.0, high=1000.0)
 
 
 def _validate_display(d: DisplaySettings) -> None:

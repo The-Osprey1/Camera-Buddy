@@ -408,3 +408,53 @@ def test_raised_hand_position_forwards_to_display_snapshot(tmp_path):
     app.handle(Frame(10.0, [person()], 100.0))
     assert display.published[-1].hand_x == pytest.approx(0.25)
     assert display.published[-1].hand_y == pytest.approx(0.35)
+
+
+def test_helper_link_stop_handles_type_error_from_readline_cleanly(monkeypatch):
+    import sys
+    import types
+
+    entered = threading.Event()
+    closed = threading.Event()
+    unhandled: list[threading.ExceptHookArgs] = []
+    orig_hook = threading.excepthook
+    threading.excepthook = lambda args: unhandled.append(args)
+
+    class _FakeSerialException(Exception):
+        pass
+
+    class _FakeSerialPort:
+        def __init__(self, device, timeout=1, write_timeout=0.1):
+            self.device = device
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.close()
+
+        def readline(self, size):
+            entered.set()
+            closed.wait(timeout=2.0)
+            raise TypeError("'NoneType' object cannot be interpreted as an integer")
+
+        def close(self):
+            closed.set()
+
+    fake_serial = types.ModuleType("serial")
+    fake_serial.Serial = _FakeSerialPort
+    fake_serial.SerialException = _FakeSerialException
+    monkeypatch.setitem(sys.modules, "serial", fake_serial)
+
+    try:
+        link = helper_link.HelperLink("/dev/ttyGS0", on_pause=lambda: None)
+        link.start()
+        assert entered.wait(timeout=2.0), "worker thread did not reach readline()"
+        link.stop()
+        assert closed.is_set()
+        assert link._thread is None
+        assert link._port is None
+        assert not unhandled, f"Unexpected thread traceback: {unhandled}"
+    finally:
+        threading.excepthook = orig_hook
+

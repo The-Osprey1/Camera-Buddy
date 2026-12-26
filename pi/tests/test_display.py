@@ -656,6 +656,13 @@ def test_status_middle_band_icons_for_starting_and_camera_error():
         assert image.crop((126, 0, 128, 64)).getbbox() is None
         assert image.crop((0, 63, 128, 64)).getbbox() is None
         assert image.crop((4, 45, 28, 54)).getbbox() is not None
+    cam_err = render(Snapshot(phase="camera_error"), 10)
+    # Alert bar sits at y=34..43, row 44 stays blank, warning+camera icons start at y=45..53,
+    # leaving rows 54..55 blank above "SEE SERVICE LOG" at y=56.
+    assert cam_err.crop((4, 44, 28, 45)).getbbox() is None
+    assert cam_err.crop((4, 45, 28, 46)).getbbox() is not None
+    assert cam_err.crop((4, 54, 28, 56)).getbbox() is None
+    assert cam_err.crop((4, 56, 124, 63)).getbbox() is not None
 
 
 def test_render_card_layout_bounds_and_edge_cases():

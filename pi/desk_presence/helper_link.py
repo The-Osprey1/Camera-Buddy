@@ -206,7 +206,7 @@ class HelperLink:
                         with self._write_lock:
                             if self._port is port:
                                 self._port = None
-            except (OSError, serial.SerialException) as e:
+            except (OSError, TypeError, ValueError, serial.SerialException) as e:
                 if self._stop.is_set():
                     break
                 log.debug("PC helper link not available (%s); retrying", e)

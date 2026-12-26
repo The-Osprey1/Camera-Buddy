@@ -111,6 +111,7 @@ echo "Installing start-at-boot services..."
 cp "$HERE/setup/desk-presence-gadget.service" /etc/systemd/system/
 sed -e "s|__USER__|$USER_NAME|" -e "s|__HOME__|$USER_HOME|" \
     "$HERE/setup/desk-presence.service" > /etc/systemd/system/desk-presence.service
+chmod 644 /etc/systemd/system/desk-presence-gadget.service /etc/systemd/system/desk-presence.service
 systemctl daemon-reload
 systemctl enable desk-presence-gadget.service desk-presence.service
 # If it's already running, switch it over to the new copy.
