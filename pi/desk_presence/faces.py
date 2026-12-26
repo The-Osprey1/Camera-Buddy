@@ -278,7 +278,7 @@ def landmark_geometry_ok(face: Face) -> tuple[bool, str]:
         return False, "landmarks_invalid"
     e_a, e_b = lm[0], lm[1]
     eye_dist = math.hypot(float(e_b[0] - e_a[0]), float(e_b[1] - e_a[1]))
-    if eye_dist < 1e-3 or not (0.18 <= eye_dist / w <= 0.85):
+    if eye_dist < 1e-3 or not (0.13 <= eye_dist / w <= 0.85):
         return False, "landmarks_invalid"
     # Order eyes left-to-right in image space so the downward perpendicular is well-defined.
     e_l, e_r = (e_a, e_b) if e_a[0] <= e_b[0] else (e_b, e_a)
@@ -1014,6 +1014,8 @@ def fuse_spoof_scores(primary_scores: list[float], silent_score: float | None = 
             if s >= 2.0 and wide >= 0.0 and tight > -1.5:
                 return 0.35 * max(0.0, blended) + 0.65 * s
             if s >= 4.0 and wide >= 0.5 and tight > -3.0:
+                return 0.25 * max(0.0, wide) + 0.75 * s
+            if s >= 6.0 and wide >= -0.4 and tight > -2.2:
                 return 0.25 * max(0.0, wide) + 0.75 * s
         return min(primary, s)
     return 0.5 * (primary + s)

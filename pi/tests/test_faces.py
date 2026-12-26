@@ -510,14 +510,67 @@ def test_silent_fas_box_margin_and_fusion():
     # Strong 3-model evening-light consensus overrides moderate legacy tight-crop wobble.
     assert faces.fuse_spoof_scores([-1.9, 0.9], silent_score=7.1) > 0.0
     assert faces.fuse_spoof_scores([-2.2, 3.3], silent_score=7.9) > 0.0
+    # High-confidence SilentFAS monitor-glare consensus (exact 7.2 lux live frame).
+    assert faces.fuse_spoof_scores([-1.8, -0.2], silent_score=7.0) > 0.0
     # Strict spoof rejection: severe tight spoof, negative wide crop, negative or weak SilentFAS veto.
     assert faces.fuse_spoof_scores([-2.2, -0.3], silent_score=7.1) < 0.0
+    assert faces.fuse_spoof_scores([-1.8, -0.6], silent_score=7.0) < 0.0
+    assert faces.fuse_spoof_scores([-1.8, -0.2], silent_score=5.0) < 0.0
     assert faces.fuse_spoof_scores([-1.9, 2.0], silent_score=-0.5) < 0.0
     assert faces.fuse_spoof_scores([-3.5, 2.0], silent_score=7.1) < 0.0
     assert faces.fuse_spoof_scores([-2.2, 0.2], silent_score=2.5) < 0.0
     assert faces.fuse_spoof_scores([-3.5, 7.0], silent_score=8.0) < 0.0
     assert faces.fuse_spoof_scores([-0.5, -1.0], silent_score=8.0) < 0.0
     assert faces.fuse_spoof_scores([-0.5, 5.0], silent_score=1.5) < 0.0
+
+
+def test_landmark_geometry_allows_foreshortened_desk_angle_and_rejects_collapsed():
+    def with_eye_ratio(ratio: float) -> Face:
+        x, y, w, h = 100.0, 100.0, 100.0, 120.0
+        cx, ey = x + w / 2.0, y + 40.0
+        ed = w * ratio
+        row = np.array(
+            [x, y, w, h, cx - ed / 2.0, ey, cx + ed / 2.0, ey, cx, ey + 25.0, cx - 12.0, ey + 55.0, cx + 12.0, ey + 55.0, 0.95],
+            dtype=np.float32,
+        )
+        return Face((x, y, w, h), 0.95, row)
+
+    assert faces.landmark_geometry_ok(with_eye_ratio(0.15)) == (True, "")
+    assert faces.landmark_geometry_ok(with_eye_ratio(0.08)) == (False, "landmarks_invalid")
+    assert faces.landmark_geometry_ok(with_eye_ratio(0.0)) == (False, "landmarks_invalid")
+
+
+def test_steady_unlock_body_bridges_brief_shoulder_dropout_and_resets_on_shift(tmp_path):
+    from desk_presence.app import DeskPresence
+    from desk_presence.events import EventLog
+    from desk_presence.keyboard import PracticeKeyboard
+    from test_parts import FakeHelper
+
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(settings, PracticeKeyboard(), FakeHelper(), EventLog(settings.event_log), clock=lambda: 0.0)
+    full = person(x=0.5)
+    # Seed valid shoulders at t=1.0
+    out0 = app._steady_unlock_body(full, 1.0, 0.3)
+    assert out0.visible(5, 0.3) and out0.visible(6, 0.3)
+
+    # Drop both shoulders 0.6s later (head steady): cached shoulders fill in cleanly.
+    dropped = person(x=0.5)
+    dropped.keypoints[5] = (0.0, 0.0, 0.0)
+    dropped.keypoints[6] = (0.0, 0.0, 0.0)
+    bridged = app._steady_unlock_body(dropped, 1.6, 0.3)
+    assert bridged.visible(5, 0.3) and bridged.visible(6, 0.3)
+
+    # Past 1.0s expiry: shoulders are no longer substituted.
+    expired = app._steady_unlock_body(dropped, 2.2, 0.3)
+    assert not expired.visible(5, 0.3) and not expired.visible(6, 0.3)
+
+    # Head jump > 0.15 clears cached shoulders immediately.
+    app._steady_unlock_body(full, 3.0, 0.3)
+    shifted = person(x=0.75)
+    shifted.keypoints[5] = (0.0, 0.0, 0.0)
+    shifted.keypoints[6] = (0.0, 0.0, 0.0)
+    cleared = app._steady_unlock_body(shifted, 3.2, 0.3)
+    assert not cleared.visible(5, 0.3) and not cleared.visible(6, 0.3)
 
 
 def test_temporal_anti_spoof_frozen_frames_attacks_and_recovery():

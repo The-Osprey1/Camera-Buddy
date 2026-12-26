@@ -187,6 +187,8 @@ class DeskPresence:
         self._last_lux: float | None = None
         self._last_kelvin: float | None = None
         self._pi_health_cache: tuple[float, float | None, float | None, bool] = (float("-inf"), None, None, False)
+        self._unlock_shoulders: dict[int, tuple[float, float, float]] = {}
+        self._unlock_head_xy: tuple[float, float] | None = None
 
     # ---- Compatibility properties backed by thread-safe UiState ----
 
@@ -1356,6 +1358,11 @@ class DeskPresence:
             self.ui.clear_face_hint_if("BLINK TO UNLOCK")
         if not want_faces:
             self._temporal_spoof.reset()
+            self._unlock_shoulders.clear()
+            self._unlock_head_xy = None
+        if obs.state is not State.SEATED:
+            self._unlock_shoulders.clear()
+            self._unlock_head_xy = None
         if self._executor is not None:
             if not want_faces:
                 with self._state_lock:
@@ -1380,9 +1387,14 @@ class DeskPresence:
                 and want_faces
             ):
                 self.last_look = frame.time
-                body = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
-                if body is not None:
+                if _ctx is not None:
+                    raw_body = _ctx.primary_person or _ctx.body
+                else:
+                    bodies = self.tracker.bodies(frame)
+                    raw_body = bodies[0] if bodies else None
+                if raw_body is not None:
                     score = self.settings.presence.min_keypoint_score
+                    body = self._steady_unlock_body(raw_body, frame.time, score)
                     img = face_image.copy() if hasattr(face_image, "copy") else face_image
                     with self._state_lock:
                         self._pending_gen = self._face_generation
@@ -1394,9 +1406,14 @@ class DeskPresence:
         else:
             if face_image is not None and frame.time - self.last_look >= LOOK_EVERY and want_faces:
                 self.last_look = frame.time
-                body = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
-                if body is not None:
+                if _ctx is not None:
+                    raw_body = _ctx.primary_person or _ctx.body
+                else:
+                    bodies = self.tracker.bodies(frame)
+                    raw_body = bodies[0] if bodies else None
+                if raw_body is not None:
                     score = self.settings.presence.min_keypoint_score
+                    body = self._steady_unlock_body(raw_body, frame.time, score)
                     try:
                         check, _ = faces.look(
                             self.face_engine, face_image, body, score, self.faceprint,
@@ -1507,6 +1524,39 @@ class DeskPresence:
                 self.unlock.unlock_failed()
             self.events.write("unlock_failed", reason="still locked after typing the PIN", **details)
             self.helper.send(protocol.UNLOCK_FAILED)
+
+    def _steady_unlock_body(self, body, now: float, min_score: float):
+        """Bridge brief dim-light shoulder dropouts (<= 1.0s) while the head stays steady."""
+        from .pose import LEFT_SHOULDER, RIGHT_SHOULDER, Person
+
+        head = faces.head_point(body, min_score)
+        if head is None:
+            self._unlock_shoulders.clear()
+            self._unlock_head_xy = None
+            return body
+        if (
+            self._unlock_head_xy is not None
+            and math.hypot(head[0] - self._unlock_head_xy[0], head[1] - self._unlock_head_xy[1]) > 0.15
+        ):
+            self._unlock_shoulders.clear()
+        self._unlock_head_xy = head
+
+        kps = list(body.keypoints)
+        changed = False
+        for idx in (LEFT_SHOULDER, RIGHT_SHOULDER):
+            if idx >= len(kps):
+                continue
+            x, y, s = kps[idx]
+            if s >= min_score:
+                self._unlock_shoulders[idx] = (x, y, now)
+            elif idx in self._unlock_shoulders:
+                cx, cy, seen_at = self._unlock_shoulders[idx]
+                if 0.0 <= now - seen_at <= 1.0:
+                    kps[idx] = (cx, cy, min_score)
+                    changed = True
+                else:
+                    del self._unlock_shoulders[idx]
+        return Person(kps) if changed else body
 
     def _publish_display_locked(self, snapshot: Snapshot) -> None:
         self._display_snapshot = snapshot
