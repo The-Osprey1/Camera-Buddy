@@ -410,6 +410,69 @@ def test_raised_hand_position_forwards_to_display_snapshot(tmp_path):
     assert display.published[-1].hand_y == pytest.approx(0.35)
 
 
+def test_love_gesture_triggers_summary_action_and_habit_card(tmp_path):
+    from desk_presence.habits import HabitTracker
+    from desk_presence.hands import Hand, HandReading
+
+    class _FakeHands:
+        running = True
+        why_not = ""
+        starts = 1
+
+        def show(self, *a, **kw):
+            pass
+
+        def reading(self):
+            return HandReading(hands=(Hand(0.5, 0.35, 0.5, 0.5, 0.1, "love", 0.95, fingers=3),), fingers=(3,))
+
+        def stop(self):
+            pass
+
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    settings.habits.folder = str(tmp_path / "habits")
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        display=display, hands=_FakeHands(), habits=HabitTracker(settings.habits),
+    )
+    app.handle(Frame(1.0, [person()], 100.0))
+    app.handle(Frame(1.3, [person()], 100.0))
+    app.handle(Frame(1.7, [person()], 100.0))  # past 0.6s hold for "love"
+    assert display.published[-1].action == "SUMMARY"
+    app.handle(Frame(3.0, [person()], 100.0))  # after 1.2s SUMMARY lead-in, card appears
+    assert display.published[-1].card is not None
+    assert display.published[-1].card.title == "TODAY"
+
+
+def test_too_blurry_face_sets_hold_still_oled_hint(tmp_path, monkeypatch):
+    import numpy as np
+    from desk_presence import faces
+
+    class _FakeEngine:
+        pass
+
+    display = _CapturingDisplay()
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    fp = faces.Faceprint(vectors=np.ones((1, 4), dtype=np.float32) * 0.5, widths=np.array([0.14], dtype=np.float32))
+    app = DeskPresence(
+        settings, PracticeKeyboard(), _FakeHelper(), events.EventLog(settings.event_log),
+        face_engine=_FakeEngine(), faceprint=fp, display=display,
+    )
+    app.unlock.note_lock(1.0)
+    monkeypatch.setattr(
+        faces, "look",
+        lambda *a, **kw: (faces.FaceCheck(
+            found=True, fits_body=True, too_dark=False, facing_screen=True,
+            similarity=0.8, real_score=None, spoof_reason="too_blurry", too_blurry=True,
+        ), None),
+    )
+    f = Frame(2.0, [person()], 100.0)
+    f.image = np.zeros((480, 640, 3), dtype=np.uint8)
+    app.handle(f)
+    assert app.ui.get_face_hint()[0] == "HOLD STILL"
+    assert app.unlock.fakes == 0
+
+
 def test_helper_link_stop_handles_type_error_from_readline_cleanly(monkeypatch):
     import sys
     import types

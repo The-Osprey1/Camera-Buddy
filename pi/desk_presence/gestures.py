@@ -62,7 +62,7 @@ EARS_TO_SHOULDERS = 2.5
 NOSE_TO_SHOULDERS = 0.67
 # Hand signs that are gestures, and the poses that must be held still (a moving hand
 # may be the start of a wave).
-SIGN_POSES = ("thumbs_up", "palm", "point", "victory")
+SIGN_POSES = ("thumbs_up", "palm", "point", "victory", "love")
 STILL_POSES = ("lock", "palm", "point")
 # A hand (its middle) this far above the head counts as "up" for hands_up, and within
 # this distance of an ear (both in shoulder widths) as at your ear.
@@ -127,7 +127,7 @@ def hand_pose_of(
     ears = [e for e in (_point(p, LEFT_EAR, score), _point(p, RIGHT_EAR, score)) if e is not None]
     at_ear = [
         h for h in hands
-        if h.y < shoulder_y and h.sign in (None, "fist", "love")
+        if h.y < shoulder_y and h.sign in (None, "fist")
         and any(math.dist((h.x, h.y), e) < HAND_EAR_REACH * width for e in ears)
     ]
     if len(at_ear) == 1 and len(hands) == 1:
@@ -228,7 +228,7 @@ class GestureDetector:
         sign_x = None
         if hands:
             hand_pose, hand_raised, sign_x = hand_pose_of(
-                steady, hands, self.score, self.s.min_sign_score, lambda g: getattr(self.s, g, False))
+                steady, hands, self.score, self.s.min_sign_score, lambda g: getattr(self.s, g, True))
             raised = [arm if arm is not None else hand for arm, hand in zip(raised, hand_raised)]
             if pose is None:
                 pose = hand_pose
@@ -271,7 +271,7 @@ class GestureDetector:
                 return None
             if any(self.turns[side] for side in (0, 1)):
                 return None
-        if pose == self.fired_pose or not getattr(self.s, pose):
+        if pose == self.fired_pose or not getattr(self.s, pose, True):
             return None
         if now - self.pose_since >= self._hold(pose):
             self.fired_pose = pose
@@ -292,7 +292,7 @@ class GestureDetector:
         if (
             self.pose is None
             or self.pose == self.fired_pose
-            or not getattr(self.s, self.pose)
+            or not getattr(self.s, self.pose, True)
             or now < self.quiet_until
         ):
             return None
@@ -303,6 +303,8 @@ class GestureDetector:
             return self.s.lock_hold_seconds
         if pose == "palm":
             return self.s.palm_hold_seconds
+        if pose == "love":
+            return 0.6
         return self.s.hold_seconds
 
     def _steady(self, person: Person, now: float) -> Person:

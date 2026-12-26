@@ -45,6 +45,10 @@ class LockPolicy:
         self.dimmed = False  # told the helper to dim, and not yet to undim
         self.dimmed_at: float | None = None
         self.held = False  # said, this absence, that typing held the lock
+        self._present_accum: float = 0.0
+        self._last_time: float | None = None
+        self._last_state: State | None = None
+        self._away_streak_since: float | None = None
 
     def typing(self, input_age: float | None) -> bool:
         """Whether the keyboard or mouse was used recently enough to rule out locking."""
@@ -57,11 +61,16 @@ class LockPolicy:
         """input_age: seconds since a person last used the PC's keyboard or mouse, or None
         if the PC helper doesn't say (an older helper, or none running)."""
         now = obs.time
+        dt = 0.0 if self._last_time is None else max(0.0, now - self._last_time)
 
         if obs.state is State.TOO_DARK:
             self.absent_since = None
             self.present_since = None
             self.second_since = None
+            self._present_accum = 0.0
+            self._away_streak_since = None
+            self._last_time = now
+            self._last_state = obs.state
             return self._undim(pc_locked, paused, input_age)
 
         decisions: list[Decision] = []
@@ -71,12 +80,28 @@ class LockPolicy:
             self.second_since = None
             if self.absent_since is None:
                 self.absent_since = now
+                self._present_accum = 0.0
+            if self._away_streak_since is None:
+                self._away_streak_since = now
+            elif now - self._away_streak_since >= 2.0:
+                self._present_accum = 0.0
         else:
+            self._away_streak_since = None
             if self.present_since is None:
                 self.present_since = now
-            if now - self.present_since >= self.p.return_confirm_seconds:
+            if self.absent_since is not None and self._last_state in (State.SEATED, State.STOOD_UP):
+                self._present_accum += dt
+            confirmed = (
+                now - self.present_since >= self.p.return_confirm_seconds
+                or (
+                    self.p.return_confirm_seconds > 0
+                    and self._present_accum >= 2.0 * self.p.return_confirm_seconds
+                )
+            )
+            if confirmed:
                 self.absent_since = None
                 self.held = False
+                self._present_accum = 0.0
                 if obs.state is State.SEATED and pc_locked is not True:
                     self.armed = True
             decisions += self._second_person(obs, now, pc_locked, paused)
@@ -109,6 +134,8 @@ class LockPolicy:
         elif away_for is not None and away_for >= self.p.away_seconds and pc_locked is True:
             self.armed = False  # you locked it yourself
 
+        self._last_time = now
+        self._last_state = obs.state
         if paused:
             return [d for d in decisions if d.action == "undim"]
         if pc_locked is True:

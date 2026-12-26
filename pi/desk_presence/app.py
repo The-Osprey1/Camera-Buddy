@@ -615,6 +615,10 @@ class DeskPresence:
                 "THUMBS UP", now + RESULT_SECONDS,
                 card, now + RESULT_SECONDS, now + RESULT_SECONDS + self.settings.habits.summary_seconds,
             )
+        elif gesture == "love":
+            self.ui.set_action("SUMMARY", now + 1.5)
+            self.show_card("TODAY", now + 1.2)
+            self.body_moment("hello", now)
         elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
             with self._state_lock:
@@ -1163,6 +1167,8 @@ class DeskPresence:
                 hint = "FACE SCREEN"
             elif check.model_mismatch:
                 hint = "FACE RE-ENROLL"
+            elif getattr(check, "too_blurry", False):
+                hint = "HOLD STILL"
             elif not check.usable:
                 hint = "FACE UNAVAILABLE"
             elif check.similarity < self.settings.unlock.match_threshold:

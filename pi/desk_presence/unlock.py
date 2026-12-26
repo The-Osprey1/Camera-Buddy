@@ -48,6 +48,8 @@ def _skip_reason(check: FaceCheck) -> str:
         return "off_body:" + check.fit_reason if check.fit_reason else "off_body"
     if check.too_dark:
         return "too_dark"
+    if getattr(check, "too_blurry", False):
+        return "too_blurry"
     if not check.facing_screen:
         return check.facing_reason or "not_facing"
     return "other"

@@ -1006,3 +1006,42 @@ def test_real_score_silent_early_exit_and_multicrop_fast_path(tmp_path, monkeypa
     assert not silent_called and primary_calls == [1.5]
     assert eng.last_real_parts == {"crop_1.5": 1.9}
     assert score == pytest.approx(1.9)
+
+
+def test_face_engine_find_downscales_full_frame_and_rescales_box_and_landmarks():
+    seen = {}
+
+    class FakeDetector:
+        def setInputSize(self, size):
+            seen["input_size"] = size
+
+        def detect(self, img):
+            seen["img_shape"] = img.shape[:2]
+            # Box + 5 landmarks in 320x240 space
+            row = np.array([
+                100.0, 60.0, 40.0, 50.0,
+                112.0, 78.0, 128.0, 78.0, 120.0, 90.0, 114.0, 100.0, 126.0, 100.0,
+                0.95,
+            ], dtype=np.float32)
+            return 1, row.reshape(1, 15)
+
+    class FakeCV2:
+        INTER_AREA = 3
+
+        @staticmethod
+        def resize(img, size, interpolation=None):
+            seen["resize"] = size
+            return np.zeros((size[1], size[0], 3), dtype=img.dtype)
+
+    eng = object.__new__(faces.FaceEngine)
+    eng.cv2 = FakeCV2()
+    eng.detector = FakeDetector()
+
+    found = eng.find(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert seen["resize"] == (320, 240)
+    assert seen["input_size"] == (320, 240)
+    assert seen["img_shape"] == (240, 320)
+    assert len(found) == 1
+    assert found[0].box == pytest.approx((200.0, 120.0, 80.0, 100.0))
+    assert found[0].row[4:14:2] == pytest.approx([224.0, 256.0, 240.0, 228.0, 252.0])
+    assert found[0].row[5:14:2] == pytest.approx([156.0, 156.0, 180.0, 200.0, 200.0])

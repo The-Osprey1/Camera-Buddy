@@ -190,7 +190,7 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     if action == "THUMBS UP":
         return Look("happy", you, caption="THANKS!", extra="heart", bounce=True)
     if action == "WINK":
-        return Look("happy", you, caption="WINK!", wink=True)
+        return Look("happy", you, caption="WINK!", wink=True, extra="sparkle")
     if action == "SMILE BACK":
         return Look("happy", you, caption="YOU SMILED!", extra="heart", bounce=True)
     if action == "BREAK TIME":

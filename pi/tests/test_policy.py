@@ -182,3 +182,20 @@ def test_typing_check_can_be_turned_off():
 def test_one_frame_flicker_does_not_undim():
     timeline = [(SEATED, None)] * 4 + [(AWAY, None)] * 7 + [(SEATED, None)] + [(AWAY, None)] * 4
     assert feed(fresh(), timeline) == [(5.0, "dim"), (7.0, "lock")]
+
+
+def test_seated_with_periodic_low_light_dropouts_does_not_falsely_lock():
+    # Reproduces 22:26:25: mostly seated with 1-frame pose dropouts every 0.4s at 0.1s/frame.
+    p = LockPolicy(PresenceSettings(), SecondPersonSettings())
+    timeline = [SEATED] * 4 + ([AWAY] + [SEATED] * 3) * 15
+    actions = []
+    for i, state in enumerate(timeline):
+        obs = Observation(i * 0.1, state, False)
+        actions += [d.action for d in p.step(obs, None, paused=False)]
+    assert "lock" not in actions
+
+
+def test_isolated_ghost_frames_during_walk_away_still_lock():
+    # Single 1-frame and 2-frame isolated ghosts surrounded by AWAY still lock on schedule.
+    timeline = [SEATED] * 4 + [AWAY] * 4 + [SEATED] + [AWAY] * 6 + [SEATED] * 2 + [AWAY] * 6
+    assert [a for _, a in run(timeline)] == ["lock"]

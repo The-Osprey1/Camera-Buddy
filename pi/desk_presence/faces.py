@@ -1256,12 +1256,33 @@ class FaceEngine:
 
     def find(self, image: np.ndarray) -> list[Face]:
         h, w = image.shape[:2]
-        self.detector.setInputSize((w, h))
-        _, rows = self.detector.detect(image)
+        if w > 360 or h > 270:
+            scale = min(320.0 / w, 240.0 / h)
+            dw = max(1, int(round(w * scale)))
+            dh = max(1, int(round(h * scale)))
+            det_img = self.cv2.resize(image, (dw, dh), interpolation=self.cv2.INTER_AREA)
+            sx, sy = w / dw, h / dh
+            self.detector.setInputSize((dw, dh))
+        else:
+            det_img = image
+            sx = sy = 1.0
+            self.detector.setInputSize((w, h))
+        _, rows = self.detector.detect(det_img)
         if rows is None:
             return []
         faces = []
-        for row in rows:
+        for raw in rows:
+            if sx != 1.0 or sy != 1.0:
+                row = np.array(raw, dtype=np.float32, copy=True)
+                row[0] *= sx
+                row[1] *= sy
+                row[2] *= sx
+                row[3] *= sy
+                if row.size >= 14:
+                    row[4:14:2] *= sx
+                    row[5:14:2] *= sy
+            else:
+                row = raw
             x, y, fw, fh = (float(v) for v in row[:4])
             if min(fw, fh) >= MIN_FACE_PIXELS:
                 faces.append(Face((x, y, fw, fh), float(row[14]), row))
