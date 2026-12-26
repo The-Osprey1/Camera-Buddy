@@ -180,6 +180,8 @@ class DeskPresence:
         self.quiet_schedule = QuietSchedule(settings.schedule)
         self._quiet_hours = False
         self._recent_events: deque[tuple[str, str]] = deque(maxlen=8)
+        self._screen_index: int = 0
+        self._pi_health_cache: tuple[float, float | None, bool] = (float("-inf"), None, False)
 
     # ---- Compatibility properties backed by thread-safe UiState ----
 
@@ -389,6 +391,114 @@ class DeskPresence:
 
     def show_recent_card(self, now: float, seconds: float = 10.0) -> None:
         self.ui.set_card(self.recent_card(), now, now + seconds)
+
+    def _build_screen_data(self, now: float):
+        from . import oled_screens
+
+        when = self._local_time(now)
+        if isinstance(when, datetime):
+            hh, mm = when.hour, when.minute
+            date_label = when.strftime("%a %b %d").upper()
+        elif isinstance(when, time.struct_time):
+            hh, mm = when.tm_hour, when.tm_min
+            date_label = time.strftime("%a %b %d", when).upper()
+        else:
+            lt = time.localtime()
+            hh, mm = lt.tm_hour, lt.tm_min
+            date_label = time.strftime("%a %b %d", lt).upper()
+
+        stretch_min = self.habits.stretch_minutes(now) if self.habits is not None else 0
+        stretch_lim = max(1, round(self.settings.habits.remind_after_minutes)) if self.habits is not None else 50
+        focus_st = self.focus.status(now)
+        focus_active = bool(focus_st.label)
+        focus_break = focus_st.label.startswith("BREAK") if focus_st.label else False
+        focus_total = (self.settings.focus.break_minutes if focus_break else self.settings.focus.work_minutes) * 60
+        focus_rem = max(0, round(focus_total * (1.0 - (focus_st.progress or 0.0)))) if focus_active else focus_total
+
+        week_mins = (0.0,) * 7
+        week_up = None
+        if self.habits is not None:
+            cur = self.habits.current()
+            week_up = cur.upright_percent
+            week_mins = tuple(
+                float(getattr(cur, "desk_seconds", 0.0) / 60.0) if i == 6 else 0.0 for i in range(7)
+            )
+
+        posture_state = (self.habits.posture.upper() if (self.habits is not None and self.habits.posture) else "UPRIGHT")
+        posture_pct = 100.0 if posture_state == "UPRIGHT" else 78.0
+        posture_tilt = 14.0 if posture_state == "LEAN" else 0.0
+
+        obs = self.last_obs
+        lux = self.lighting.last_lux if hasattr(self.lighting, "last_lux") else None
+        if lux is None and obs is not None and getattr(self, "_last_lux", None) is not None:
+            lux = self._last_lux
+
+        hand_fps = 0.0
+        hand_sign = ""
+        hand_score = 0.0
+        hand_fingers = None
+        if self.hands is not None and hasattr(self.hands, "reading"):
+            hr = self.hands.reading()
+            if hr is not None:
+                hand_fps = float(getattr(hr, "fps", 0.0))
+                if hr.hands:
+                    h0 = hr.hands[0]
+                    hand_sign = (h0.sign or "").replace("_", " ").upper()
+                    hand_score = float(h0.score)
+                    hand_fingers = h0.fingers
+
+        cache_at, pi_temp, pi_throt = self._pi_health_cache
+        if now - cache_at >= 2.0:
+            pi_temp = linux_runtime.read_cpu_temp_c()
+            pi_throt = False
+            self._pi_health_cache = (now, pi_temp, pi_throt)
+
+        return oled_screens.ScreenData(
+            date_label=date_label,
+            hour=hh,
+            minute=mm,
+            stretch_minutes=stretch_min,
+            stretch_limit_minutes=stretch_lim,
+            focus_active=focus_active,
+            focus_is_break=focus_break,
+            focus_remaining_seconds=focus_rem,
+            focus_total_seconds=max(1, focus_total),
+            week_minutes=week_mins,
+            week_upright_pct=week_up,
+            posture_state=posture_state,
+            posture_height_pct=posture_pct,
+            posture_tilt_deg=posture_tilt,
+            lux=lux,
+            hand_fps=hand_fps,
+            hand_sign=hand_sign,
+            hand_score=hand_score,
+            hand_fingers=hand_fingers,
+            pi_temp_c=pi_temp,
+            pi_throttled=pi_throt,
+            on_call=focus_st.on_call,
+            pc_connected=getattr(self.helper, "status", None) is not None,
+            pet_mood="focused" if focus_active else "happy",
+            pet_focus=80 if focus_active else 55,
+            pet_posture=week_up if week_up is not None else 70,
+            pet_breaks=65,
+        )
+
+    def show_screen(self, kind: str, now: float, seconds: float = 12.0) -> None:
+        """Display one modular OLED screen (auto-returns to eyes after ``seconds``)."""
+        from . import oled_screens
+
+        data = self._build_screen_data(now)
+        self.ui.set_card(oled_screens.ScreenCard(kind, data), now, now + seconds)
+
+    def cycle_screen(self, now: float, seconds: float = 12.0) -> str:
+        """Advance to the next modular OLED screen and show it briefly."""
+        from . import oled_screens
+
+        kind = oled_screens.ALL_SCREENS[self._screen_index % len(oled_screens.ALL_SCREENS)]
+        self._screen_index = (self._screen_index + 1) % len(oled_screens.ALL_SCREENS)
+        self.show_screen(kind, now, seconds=seconds)
+        self.events.write("screen_preview", screen=kind)
+        return kind
 
     # ---- Per-frame pipeline ----
 
@@ -670,6 +780,9 @@ class DeskPresence:
             self.ui.set_action("SUMMARY", now + 1.5)
             self.show_card("TODAY", now + 1.2)
             self.body_moment("hello", now)
+        elif gesture == "thumbs_down":
+            kind = self.cycle_screen(now, seconds=12.0)
+            self.ui.set_action(kind.upper(), now + 1.0)
         elif gesture in ("hands_up", "palm"):
             self.toggle_pause()
             with self._state_lock:

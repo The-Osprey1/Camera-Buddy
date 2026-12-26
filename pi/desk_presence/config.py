@@ -118,6 +118,7 @@ class GestureSettings:
     phone: bool = False
     hands_up: bool = True
     thumbs_up: bool = True
+    thumbs_down: bool = True
     palm: bool = True
     point: bool = True
     victory: bool = True

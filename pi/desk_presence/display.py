@@ -366,9 +366,13 @@ def render_recent_card(card: RecentCard, now: float = 0.0):
 
 
 def render_card(card, now: float = 0.0):
-    """A daily summary (or recent-events timeline) on the 128x64 screen."""
+    """A daily summary, recent-events timeline, or modular HUD screen on the 128x64 screen."""
     if isinstance(card, RecentCard):
         return render_recent_card(card, now)
+    from . import oled_screens
+
+    if isinstance(card, oled_screens.ScreenCard):
+        return oled_screens.render_screen(card.kind, card.data, now)
     from PIL import Image, ImageDraw
 
     from . import oled_art
@@ -727,6 +731,68 @@ def oled_test(settings: DisplaySettings, *, sleep=time.sleep) -> int:
         return 0
     except Exception as e:
         print(f"OLED test failed: {e}. Check installation, I2C permissions, wiring and address.")
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if device is not None:
+            try:
+                device.close()
+            except Exception:
+                pass
+
+
+def oled_showcase(
+    settings: DisplaySettings,
+    *,
+    screens=None,
+    seconds_per_screen: float = 3.5,
+    loops: int = 1,
+    fps: int = 10,
+    backend=SSD1306Backend,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> int:
+    """Cycle through all modular OLED screens (plus RecentCard) with live animation."""
+    from . import oled_screens
+
+    if screens:
+        order = [s.strip().lower() for s in screens if s.strip()]
+    else:
+        order = list(oled_screens.ALL_SCREENS) + ["recent"]
+    recent_sample = RecentCard(
+        title="RECENT",
+        items=(
+            ("23:28", "WAVE"),
+            ("23:19", "SIT UP"),
+            ("23:02", "BREAK DUE"),
+            ("22:45", "WOULD LOCK"),
+        ),
+    )
+    frame_dt = 1.0 / max(1, int(fps))
+    hold = max(0.2, float(seconds_per_screen))
+    total_loops = max(1, int(loops))
+    device = None
+    try:
+        device = backend(settings)
+        for loop_idx in range(total_loops):
+            for idx, kind in enumerate(order, 1):
+                print(f"[{loop_idx + 1}/{total_loops}] {idx}/{len(order)} screen: {kind}", flush=True)
+                start = clock()
+                data = oled_screens.sample_data(kind)
+                while True:
+                    elapsed = max(0.0, clock() - start)
+                    if kind == "recent":
+                        img = render_recent_card(recent_sample, elapsed)
+                    else:
+                        img = oled_screens.render_screen(kind, data, elapsed)
+                    device.show(img)
+                    if elapsed >= hold:
+                        break
+                    sleep(min(frame_dt, max(0.01, hold - elapsed)))
+        return 0
+    except Exception as e:
+        print(f"OLED showcase failed: {e}")
         return 1
     except KeyboardInterrupt:
         return 130

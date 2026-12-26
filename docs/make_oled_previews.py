@@ -275,14 +275,56 @@ def build_layout_sheet(scale: int = SCALE) -> Image.Image:
     )
 
 
+def build_screens_sheet(scale: int = SCALE) -> Image.Image:
+    """4x3 showcase of all 11 modular OLED HUD screens plus RecentCard."""
+    from desk_presence import oled_screens
+
+    labels = {
+        "clock": "Big clock + stretch bar",
+        "pomodoro": "Pomodoro focus timer",
+        "week": "Weekly 7-day habits",
+        "posture": "Posture bubble level",
+        "breathe": "Breathing / 20-20-20",
+        "environment": "Desk light & eye care",
+        "hud": "Live gesture & Pi HUD",
+        "on_call": "On-Call doorway placard",
+        "pc_vitals": "PC vitals + now playing",
+        "pet": "Habit-powered pet stats",
+        "screensaver": "Burn-in-safe screensaver",
+    }
+    tiles = [
+        (labels[kind], oled_screens.render_screen(kind, oled_screens.sample_data(kind), now=2.0))
+        for kind in oled_screens.ALL_SCREENS
+    ]
+    recent = display.RecentCard(
+        title="RECENT",
+        items=(
+            ("23:28", "WAVE"),
+            ("23:19", "SIT UP"),
+            ("23:02", "BREAK DUE"),
+            ("22:45", "WOULD LOCK"),
+        ),
+    )
+    tiles.append(("Recent events card", display.render_recent_card(recent, 2.0)))
+    return _compose_sheet(
+        "Camera-Buddy | Modular OLED Screens (Test Pack)",
+        f"All 12 actual 128 x 64 renderer outputs, enlarged {scale}x. Hold thumbs-down to cycle live.",
+        tiles,
+        columns=3,
+        scale=scale,
+    )
+
+
 def generate_previews(output_dir: str | Path, *, scale: int = SCALE) -> list[Path]:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     eyes_path = out / "oled-eyes.png"
     layout_path = out / "oled-layout.png"
+    screens_path = out / "oled-screens-showcase.png"
     build_eyes_sheet(scale=scale).save(eyes_path, format="PNG")
     build_layout_sheet(scale=scale).save(layout_path, format="PNG")
-    return [eyes_path, layout_path]
+    build_screens_sheet(scale=scale).save(screens_path, format="PNG")
+    return [eyes_path, layout_path, screens_path]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

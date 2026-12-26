@@ -178,6 +178,7 @@ lock = true
 phone = false
 hands_up = true
 thumbs_up = true
+thumbs_down = true
 palm = true
 point = true
 victory = true

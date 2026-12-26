@@ -85,6 +85,10 @@ def main() -> None:
     cards_p = sub.add_parser("cards-test", help="scan desk action cards live (or from an image file), press nothing")
     cards_p.add_argument("--image", help="optional path to a PNG/JPG card image to test offline without a camera")
     sub.add_parser("oled-test", help="test OLED text and borders without camera or keyboard access")
+    os_p = sub.add_parser("oled-showcase", help="cycle through all modular OLED HUD screens on the display")
+    os_p.add_argument("--seconds", type=float, default=3.5, help="seconds to show each screen (default 3.5)")
+    os_p.add_argument("--loops", type=int, default=1, help="number of full passes (default 1)")
+    os_p.add_argument("--screens", help="optional comma-separated list of screen names")
     ble = sub.add_parser("ble-test", help="check offline Bluetooth phone proximity, press nothing")
     ble.add_argument("--mac", help="phone Bluetooth MAC address (defaults to [ble] device_mac in config)")
     ble.add_argument("--once", action="store_true", help="run one Bluetooth check and exit")
@@ -138,6 +142,11 @@ def main() -> None:
         from .display import oled_test
 
         raise SystemExit(oled_test(settings.display))
+    if args.command == "oled-showcase":
+        from .display import oled_showcase
+
+        picked = args.screens.split(",") if args.screens else None
+        raise SystemExit(oled_showcase(settings.display, screens=picked, seconds_per_screen=args.seconds, loops=args.loops))
     if args.command == "webcam-test" and not args.camera:
         from .webcam import webcam_test
 

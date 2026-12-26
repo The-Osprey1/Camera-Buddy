@@ -65,7 +65,7 @@ NOSE_TO_SHOULDERS = 0.67
 MEASURE_GRACE_SECONDS = 1.5
 # Hand signs that are gestures, and the poses that must be held still (a moving hand
 # may be the start of a wave).
-SIGN_POSES = ("thumbs_up", "palm", "point", "victory", "love")
+SIGN_POSES = ("thumbs_up", "thumbs_down", "palm", "point", "victory", "love")
 STILL_POSES = ("lock", "palm", "point")
 # A hand (its middle) this far above the head counts as "up" for hands_up, and within
 # this distance of an ear (both in shoulder widths) as at your ear.
@@ -326,7 +326,7 @@ class GestureDetector:
             return self.s.lock_hold_seconds
         if pose == "palm":
             return self.s.palm_hold_seconds
-        if pose == "love":
+        if pose in ("love", "thumbs_down"):
             return 0.6
         return self.s.hold_seconds
 
