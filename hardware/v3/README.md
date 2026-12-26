@@ -15,7 +15,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 | Printed parts | 12, all support-free: about 190 g of PLA and 120 g of PETG |
 | Fasteners | Button-head M2, M2.5 and M3 machine screws into metal nuts; no self-tapping screws, no heat-set inserts |
 | Parts cost | About $107 for the essential parts, $137 with the light ring, NeoDriver and radar ([parts list](parts-list.md)) |
-| Power | The Pi gets its own 5.1 V 3 A supply through a USB-C power and data splitter (the PC gets data only); the servos and lights get a separate 5 V 3 A adapter |
+| Power | The Pi gets its own 5.1 V 3 A supply through a GODIYMODULES USB-C power and data splitter (the PC gets data only); the servos and lights get a separate 5 V 3 A adapter |
 
 ![Version 3, back view](images/back.png)
 
@@ -34,7 +34,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 ## Printed parts
 
-> **Measure the bearing before printing `foot.stl`, `deck.stl`, or plates 1 and 3 (which hold them).** The bearing is now an HSTECH 3 inch bearing, and its 57 mm screw spacing is only a placeholder scaled from a photo. Measure your bearing and, if the spacing differs by more than 0.3 mm, change Bearing hole spacing in `model-source/turntable.part` and export again (see step 1 of [Before you start](BUILD.md#before-you-start)). Don't print a deck from an earlier version of these files (model version 1798074648-9368 or before): two of its bearing screws would hit the speaker.
+> **Measure the bearing before printing `foot.stl`, `deck.stl`, or plates 1 and 3 (which hold them), and measure the splitter before printing the deck.** The bearing is now an HSTECH 3 inch bearing, and its 57 mm screw spacing is only a placeholder scaled from a photo. Measure your bearing and, if the spacing differs by more than 0.3 mm, change Bearing hole spacing in `model-source/turntable.part` and export again (see step 1 of [Before you start](BUILD.md#before-you-start)). The deck's bay is drawn for the GODIYMODULES USB-C splitter (25 x 30 mm) from its maker's picture, so check the board's size and socket positions too. Don't print a deck from an earlier version of these files (model version 1798075885-843a or before): those decks were drawn for the Geekworm splitter or for an older bearing.
 
 | File | Part | Material | Walls / infill | Lies on the bed |
 |---|---|---|---|---|
@@ -87,7 +87,8 @@ Before printing the big parts, measure with calipers and compare with the model:
 - The servo shaft height, horn arm length (10.5 mm) and tab hole spacing (27.6 to 29.7 mm; the holes are slotted to take either)
 - The bearing: plate size (71.1 mm in the model), height (8 mm) and above all the screw spacing (57 mm placeholder)
 - The speaker's size and mounting holes (the model uses CQRobot's 70 x 31 x 16 mm speaker)
-- The splitter, the USB extension's end lengths, and the screen glass position
+- The splitter board (25 x 30 mm, its USB and PWR sockets together on one long side), the USB extension's end lengths, and the screen glass position
+- With a multimeter, that the splitter keeps the PC's 5 V apart from the power supply's: the GODIYMODULES listing doesn't say (see the [splitter notes](../../docs/usb-c-power-data-splitter.md))
 
 The [fit tests](fit-tests/README.md) check most of these in about 2 hours of printing.
 
@@ -97,7 +98,6 @@ The [fit tests](fit-tests/README.md) check most of these in about 2 hours of pri
 - The upper speaker nuts sit about 1 mm under the sound card and radar: hold them by their side flats.
 - The light cap is 11 mm tall, so the lights glow through it rather than showing as sharp dots. Print it in translucent natural PLA or PETG. Fit the cap only after the lights pass `desk-body ring`.
 - The ring's signal comes straight from the Pi's 3.3 V pin into a 5 V ring. Most rings accept it; if the lights flicker, add a signal converter on the head's back wall.
-- The splitter's bay may still change if a different splitter board is chosen. That would change the body and deck.
 - The servo board's hole spacing comes from Adafruit's 815 board. Copies can differ.
 
 ## Software
@@ -115,6 +115,7 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - The light cap grew from 5 mm to 11 mm tall so the ring's 20 LEDs blend into one glow. The same two M2 x 16 screws hold it: their heads now sit down pockets in the cap's top. The touch pad on top moved up 6 mm with it.
 - The servo board moved 10 mm left and now takes three screws, and the sound card moved 3 mm left, so the real right-angle USB adapter and extension fit. The cap's screw pockets got small bridge steps so they print cleanly upside down.
 - For a first build with parts that ship free, the NeoDriver and Qwiic SHIM were left out, the servo board wires straight to the Pi's pins, the speaker became CQRobot's 70 x 31 x 16 mm one, and the touch pad a TTP223 board. The light ring became a 16-light, 48 mm WS2812B ring wired straight from Pi pin 19, with a new carrier.
+- The deck's splitter bay was redrawn for the GODIYMODULES USB-C splitter in place of the Geekworm one.
 - The bearing became an HSTECH 3 inch bearing, the lever connectors DIANN SPL-2, and every screw, nut and washer was drawn in the model and given its own build step.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)

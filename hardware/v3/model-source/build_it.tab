@@ -77,15 +77,15 @@
   },
   {
    "title": "Measure the bought parts",
-   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; light ring 48 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 25 x 15 x 15 mm; bearing plates about 1.2 mm thick; lever connectors 39.4 x 13.4 x 14.7 mm; servo horn arms 10.5 mm long. If one differs, change the model first."
+   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; light ring 48 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 25 x 15 x 15 mm; bearing plates about 1.2 mm thick; lever connectors 39.4 x 13.4 x 14.7 mm; servo horn arms 10.5 mm long; splitter board 25 x 30 mm, its USB and PWR sockets together on one 30 mm side, 15 mm apart, and RPI4 in the middle of the other. If one differs, change the model first."
   },
   {
    "title": "Print the fit tests first",
-   "note": "Print the visor and the tilt servo holder first. The screen and camera should slide into the visor by hand, with the camera's round lens barrel through the small round window, its front flush with the face, and only the lens showing. M2 nuts should press into the holder's hex pockets with your thumb. If nuts fall out, add a drop of superglue to the pocket rim; if they won't go in, scale only that pocket, not the whole print."
+   "note": "Bambu Lab H3C, 0.4 mm nozzle, profile 0.20mm Standard, textured plate, supports off, everything in PLA. Print the visor and camera keeper (dark) and the tilt servo holder first. The screen and camera should slide into the visor by hand, with the camera's round lens barrel through the small round window, its front flush with the face, and only the lens showing. M2 nuts should press into the holder's hex pockets with your thumb. If nuts fall out, add a drop of superglue to the pocket rim; if they won't go in, change the pocket size in the model, don't scale the whole print. Also check that your servo horns' arms are 10.5 mm long before printing the right arm."
   },
   {
    "title": "Print the other parts",
-   "note": "0.4 mm nozzle, 0.2 mm layers, no supports; each part is already turned onto its bed side. Deck and body in PETG because they sit over the warm Pi, the cap in translucent PLA, the rest in PLA. 3 walls, 15% gyroid infill, an 8 mm brim on the body and head, bridge cooling on. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
+   "note": "Same printer settings, and each part is already turned onto its bed side. Safe to print once the fit tests pass: the head, both arms and the foot tray in PLA, and the cap in translucent PLA. Wait with these: the foot top until the bearing is measured, the light ring carrier until the ring is measured, the deck until the bearing and the splitter are measured, and the body until the splitter, the boards and the speaker are measured. Deck and body are PETG, because they sit over the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head and the body. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
   },
   {
    "title": "Center both servos",
@@ -285,7 +285,7 @@
   },
   {
    "title": "Stick the splitter between its rails",
-   "note": "On 1 mm foam tape, its USB and PWR sockets facing the back. Plug the right-angle USB-C cable into its RPI4 socket.",
+   "note": "On two layers of 1 mm foam tape, so nothing metal under the board can touch the screw and nut below it. Its RPI4 socket faces the front and the other two face the back: seen from behind, USB is on the left and PWR on the right. Push it against the two stops at the front. Plug the right-angle USB-C cable into its RPI4 socket.",
    "moves": [
     {
      "add": "splitter",
@@ -353,8 +353,8 @@
      "from": [
       "splitter",
       -14,
-      11,
-      30.17
+      16,
+      31.17
      ],
      "to": [
       "raspi",
@@ -1557,7 +1557,7 @@
   },
   {
    "title": "Plug it in",
-   "note": "The Pi's 5 V 3 A supply goes into the splitter's PWR socket, the PC into its USB socket, and the servo supply's barrel plug into the socket on the left side. Leave a loose loop of at least 15 cm in each of these three cables behind the robot, so they don't pull on the body as it turns; a right-angle barrel plug helps. Trim both servo centers in software and set the screen rotation to 180."
+   "note": "From behind, the Pi's 5 V 3 A supply goes into the splitter's right socket (PWR), the PC into its left socket (USB), and the servo supply's barrel plug into the socket on the left side. Leave a loose loop of at least 15 cm in each of these three cables behind the robot, so they don't pull on the body as it turns; a right-angle barrel plug helps. Trim both servo centers in software and set the screen rotation to 180."
   }
  ]
 }

@@ -60,14 +60,14 @@ part "Deck" {
   sketch block_nut_plan on xy(z0 + t + 7.5) { slots = rect(2.8, m3_nut, center: [-50.5, 8]) + rect(2.8, m3_nut, center: [50.5, 18]) + rect(2.8, m3_nut, center: [50.5, -18]) }
   block_nut_slots = cut(block_nut_plan, depth: 6.7)
 
-  // Rails and a stop hold the USB-C splitter on 1 mm foam tape, its PC and power sockets at the rear window
-  // why: the rail is cut back round the rear-left bearing nut
-  sketch rail_plan on deck.end { rails = rect(1.2, 24, center: [-27.5, 27]) + rect(1.2, 24, center: [-0.5, 27]) + rect(4, 1.5, center: [-24.5, 10.85]) - circle(d: 7.6, center: [-hole_pitch / 2, hole_pitch / 2]) }
-  splitter_rails = extrude(rail_plan, 3)
+  // Rails and two stops hold the 30 x 25 mm USB-C splitter on two layers of 1 mm foam tape, its PC and power sockets at the rear window
+  // why: the power socket's pad is the front half of the left rail; the stops take the push when a plug goes in, and leave the middle free for the plug to the Pi
+  sketch rail_plan on deck.end { rails = rect(1.2, 7, center: [-30, 36.5]) + rect(1.2, 21, center: [2, 29.5]) + rect(4, 1.5, center: [-26, 16.05]) + rect(4, 1.5, center: [-2, 16.05]) }
+  splitter_rails = extrude(rail_plan, 4)
 
   // Pad for the servo power socket: the barrel-to-screw-terminal adapter sits on foam tape, its socket at the body's left-wall window
   // why: cut back round the rear-left bearing nut, like the splitter rail
-  sketch barrel_pad_plan on deck.end { pad = rect(25, 15, center: [-42.3, 20.5]) - circle(d: 7.6, center: [-hole_pitch / 2, hole_pitch / 2]) }
+  sketch barrel_pad_plan on deck.end { pad = rect(25.4, 15, center: [-42.1, 20.5]) - circle(d: 7.6, center: [-hole_pitch / 2, hole_pitch / 2]) }
   barrel_pad = extrude(barrel_pad_plan, 5)
 
   // Hex pockets for the bearing's four M3 nuts, dropped in from above
