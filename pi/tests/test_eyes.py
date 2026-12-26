@@ -504,3 +504,118 @@ def test_progress_bar_gap_and_narrow_eye_catchlight():
     assert left_eye_hole == 4
     assert right_eye_hole == 9
 
+
+def _eye_heights(image):
+    """Return (left_height, right_height) for two separated open eyes on a 128x64 frame."""
+    band = image.crop((0, 0, 128, 44))
+    cols = [any(band.getpixel((x, y)) for y in range(44)) for x in range(128)]
+    runs = []
+    start = None
+    for x, lit_col in enumerate(cols):
+        if lit_col and start is None:
+            start = x
+        elif not lit_col and start is not None:
+            runs.append((start, x))
+            start = None
+    if start is not None:
+        runs.append((start, 128))
+    assert len(runs) == 2, runs
+    left_box = image.crop((runs[0][0], 0, runs[0][1], 44)).getbbox()
+    right_box = image.crop((runs[1][0], 0, runs[1][1], 44)).getbbox()
+    return left_box[3] - left_box[1], right_box[3] - right_box[1]
+
+
+def test_roboeyes_curiosity_outer_eye_stretch():
+    from desk_presence.eyes import draw_shape
+
+    # Looking far right (x = +0.9): right (outer/looked-toward) eye is taller than left.
+    img_right = draw_shape(Look("calm"), SHAPES["calm"], 0.9, 0.0, mouth=False)
+    left_h, right_h = _eye_heights(img_right)
+    assert right_h > left_h + 3
+    assert img_right.size == (128, 64)
+
+    # Looking far left (x = -0.9): left (outer/looked-toward) eye is taller than right.
+    img_left = draw_shape(Look("calm"), SHAPES["calm"], -0.9, 0.0, mouth=False)
+    left_h, right_h = _eye_heights(img_left)
+    assert left_h > right_h + 3
+
+    # Subtle glance (abs(x) <= 0.35) does not trigger curiosity boost.
+    mid = draw_shape(Look("calm"), SHAPES["calm"], 0.35, 0.0, mouth=False)
+    ml, mr = _eye_heights(mid)
+    assert abs(ml - mr) <= 2
+
+    # Closed sleep eyes ignore curiosity stretch.
+    slp = draw_shape(Look("sleep"), SHAPES["sleep"], 0.9, 0.0, mouth=False)
+    assert slp.size == (128, 64)
+
+    # Surprised eye at full turn stays clipped-free vertically inside 128x64.
+    surp = draw_shape(Look("surprised"), SHAPES["surprised"], 1.0, 0.0, mouth=False)
+    assert surp.size == (128, 64)
+    assert surp.getbbox()[1] >= 0 and surp.getbbox()[3] <= 64
+
+
+def test_confused_horizontal_eye_shake():
+    t_zero = 0.0
+    t_pos = math.pi / 56.0  # sin = +1 -> +2px
+    t_neg = 3.0 * math.pi / 56.0  # sin = -1 -> -2px
+
+    def center_x(img):
+        return (img.crop((0, 0, 128, 43)).getbbox()[0] + img.crop((0, 0, 128, 43)).getbbox()[2]) / 2
+
+    s0 = draw(Look("worried", shake=True), 0.0, 0.0, now=t_zero)
+    sp = draw(Look("worried", shake=True), 0.0, 0.0, now=t_pos)
+    sn = draw(Look("worried", shake=True), 0.0, 0.0, now=t_neg)
+    assert center_x(sp) > center_x(s0) > center_x(sn)
+
+    # Without shake, timestamps do not move the eyes horizontally.
+    still_p = draw(Look("worried", shake=False), 0.0, 0.0, now=t_pos)
+    still_n = draw(Look("worried", shake=False), 0.0, 0.0, now=t_neg)
+    assert still_p.tobytes() == still_n.tobytes()
+
+
+def test_sit_up_urgent_face_shake_quiet_hours_and_posture_warning():
+    from types import SimpleNamespace
+    from desk_presence.games import GameView
+
+    def snap_with(**changes):
+        return SimpleNamespace(**{**seen().__dict__, **changes})
+
+    # SIT UP URGENT: worried + sweat + shake + alert + SIT UP NOW!
+    urgent = choose(seen(action="SIT UP URGENT", action_until=20.0), 10.0)
+    assert urgent.mood == "worried"
+    assert urgent.caption == "SIT UP NOW!"
+    assert urgent.extra == "sweat"
+    assert urgent.alert is True
+    assert urgent.shake is True
+    assert urgent.y == -0.5
+
+    # FACE NO MATCH / FACE OFF BODY: alert + shake + existing labels
+    for raw_face, expected_caption in (
+        ("FACE NO MATCH", "FACE: NO MATCH"),
+        ("FACE OFF BODY", "ALIGN FACE WITH BODY"),
+    ):
+        look = choose(seen(face_result=raw_face, face_until=20.0), 10.0)
+        assert look.mood == "worried"
+        assert look.caption == expected_caption
+        assert look.alert is True
+        assert look.shake is True
+
+    # Quiet hours -> peaceful sleep with zzz, yielding to pause/holding/game and ON AIR.
+    q = choose(snap_with(quiet_hours=True), 10.0)
+    assert (q.mood, q.extra) == ("sleep", "zzz")
+    assert choose(snap_with(quiet_hours=True, pause_until=100.0), 10.0).caption.startswith("PAUSED")
+    assert choose(snap_with(quiet_hours=True, holding="phone", hold=0.5), 10.0).caption == "HOLD FOR MUSIC"
+    g = GameView("count", "ROCK...", beat=0, beat_progress=0.2)
+    assert choose(snap_with(quiet_hours=True, game=g), 10.0).game is not None
+    on_air_q = choose(snap_with(quiet_hours=True, webcam_live=True), 10.0)
+    assert on_air_q.mood == "sleep" and on_air_q.alert is True and "ON AIR" in on_air_q.caption
+
+    # Quiet posture_warning attaches sweat drop on idle calm / pleased / focused only.
+    assert choose(snap_with(posture_warning=True), 10.0).extra == "sweat"
+    assert choose(snap_with(posture_warning=True, looking=True), 10.0).extra == "sweat"
+    assert choose(snap_with(posture_warning=True, focus_label="FOCUS 25M"), 10.0).extra == "sweat"
+    # Break (happy) and explicit action extras keep their own extra.
+    assert choose(snap_with(posture_warning=True, focus_label="BREAK 5M"), 10.0).extra == ""
+    assert choose(snap_with(posture_warning=True, action="DRINK WATER", action_until=20.0), 10.0).extra == "cup"
+
+

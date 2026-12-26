@@ -10,14 +10,16 @@ import concurrent.futures
 import logging
 import threading
 import time
+from collections import deque
 from dataclasses import replace
+from datetime import datetime
 from typing import Iterable
 
 from . import air_macros, faces, linux_runtime, mind, protocol
 from .air_macros import AirMacroDetector, AirMacroDispatcher, action_caption
 from .cards import CARDS_BY_TOKEN, CardScanner
 from .config import Settings
-from .display import RESULT_SECONDS, Snapshot, observed
+from .display import RESULT_SECONDS, RecentCard, Snapshot, observed
 from .events import EventLog
 from .expressions import ExpressionDetector, head_box
 from .eyes import HELLO_SECONDS
@@ -36,6 +38,7 @@ from .pipeline import FrameContext, build_frame_context
 from .policy import LockPolicy
 from .pose import Frame
 from .presence import Observation, PresenceTracker, State, SteadyState
+from .schedule import QuietSchedule
 from .ui_state import UiState
 from .unlock import UnlockPolicy, type_pin
 from .wellness import WellnessMonitor
@@ -174,6 +177,9 @@ class DeskPresence:
         self.media = MediaController(settings.media, self.media_hid, global_practice_mode=settings.practice_mode)
         self.day_sent_at = float("-inf")
         self._watchdog_at = float("-inf")
+        self.quiet_schedule = QuietSchedule(settings.schedule)
+        self._quiet_hours = False
+        self._recent_events: deque[tuple[str, str]] = deque(maxlen=8)
 
     # ---- Compatibility properties backed by thread-safe UiState ----
 
@@ -222,6 +228,8 @@ class DeskPresence:
         paused = until is not None and obs.time < until
         if self.webcam is not None and self.webcam.wants_images(obs, paused):
             return True
+        if self._quiet_hours or self._is_quiet_hours(obs.time):
+            return self.unlock.wants_faces(obs, self.helper.status)
         g = self.settings.gestures
         want_hand_frames = (g.enabled and (g.motion_wave or self.hands is not None)) or (
             self.settings.air_macros.enabled and self.hands is not None
@@ -350,6 +358,38 @@ class DeskPresence:
         card = self.habits.card(title, stats)
         self.ui.set_card(card, start, start + self.settings.habits.summary_seconds)
 
+    def _local_time(self, now: float) -> datetime | time.struct_time | None:
+        if self.habits is not None:
+            local_fn = getattr(self.habits, "now_local", None)
+            if callable(local_fn):
+                known = local_fn(now)
+                if known is not None:
+                    return known
+        if self.settings.schedule.enabled:
+            return time.localtime()
+        return None
+
+    def _is_quiet_hours(self, now: float) -> bool:
+        if not self.settings.schedule.enabled:
+            return False
+        return self.quiet_schedule.is_quiet(self._local_time(now))
+
+    def _record_recent(self, label: str, now: float) -> None:
+        when = self._local_time(now)
+        if isinstance(when, datetime):
+            stamp = when.strftime("%H:%M")
+        elif isinstance(when, time.struct_time):
+            stamp = time.strftime("%H:%M", when)
+        else:
+            stamp = time.strftime("%H:%M", time.localtime())
+        self._recent_events.append((stamp, label.upper()))
+
+    def recent_card(self) -> RecentCard:
+        return RecentCard(title="RECENT", items=tuple(reversed(self._recent_events))[:4])
+
+    def show_recent_card(self, now: float, seconds: float = 10.0) -> None:
+        self.ui.set_card(self.recent_card(), now, now + seconds)
+
     # ---- Per-frame pipeline ----
 
     def _call_lock_holding(
@@ -394,10 +434,12 @@ class DeskPresence:
             self.active_mode = None
             self.active_mode_until = None
 
+        self._quiet_hours = self._is_quiet_hours(frame.time)
         for ev in self.focus.step(frame.time, paused):
             self.events.write(ev.kind, **ev.details)
             if ev.kind == "focus_done":
                 self.ui.set_action("FOCUS DONE", frame.time + RESULT_SECONDS)
+                self._record_recent("FOCUS DONE", frame.time)
             elif ev.kind == "focus_break_done":
                 self.ui.set_action("BREAK DONE", frame.time + RESULT_SECONDS)
 
@@ -412,15 +454,20 @@ class DeskPresence:
             self.typed_at = self.clock()
 
         self.handle_body(frame, obs, paused, _ctx=ctx)
-        self.handle_gesture(frame, obs, paused, pc_locked, _ctx=ctx)
-        self.handle_cards(frame, obs)
+        if not self._quiet_hours:
+            self.handle_gesture(frame, obs, paused, pc_locked, _ctx=ctx)
+            self.handle_cards(frame, obs)
         paused = self.pause.is_paused(frame.time)
         self.handle_webcam(frame, obs, paused, _ctx=ctx)
         self._note_ble()
         self.handle_lighting(frame, obs)
-        blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked, _ctx=ctx)
+        if self._quiet_hours:
+            blink_blocks_unlock = False
+            phone_blocks_unlock = False
+        else:
+            blink_blocks_unlock = self.handle_expressions(frame, obs, paused, pc_locked, _ctx=ctx)
+            phone_blocks_unlock = self.handle_objects(frame, obs, paused)
         self.handle_habits(frame, obs, paused, pc_locked, _ctx=ctx)
-        phone_blocks_unlock = self.handle_objects(frame, obs, paused)
 
         # Publish before any PIN attempt (which can take several seconds).
         self.report_display(frame, obs, paused, _ctx=ctx)
@@ -452,6 +499,7 @@ class DeskPresence:
                 self.events.write("lock_held", reason=decision.reason)
                 self.helper.send(protocol.LOCK_HELD)
             elif decision.action == "warn_second_person":
+                self._record_recent("2ND PERSON", frame.time)
                 self.events.write("second_person", reason=decision.reason)
                 self.helper.send(protocol.WARN_SECOND_PERSON)
             elif decision.action == "lock":
@@ -501,6 +549,7 @@ class DeskPresence:
         extra = {} if radar is None else {"radar_present": radar}
         if self.settings.practice_mode:
             self.ui.set_action("WOULD LOCK", now + RESULT_SECONDS)
+            self._record_recent("WOULD LOCK", now)
             self.body_moment("would_lock", now)
             self.events.write("would_lock", reason=reason, pc_locked=pc_locked, **extra)
             self.helper.send(protocol.WOULD_LOCK)
@@ -518,6 +567,7 @@ class DeskPresence:
             log.warning("Could not press Windows+L: %s", e)
         else:
             self.ui.set_action("LOCK SENT", now + RESULT_SECONDS)
+            self._record_recent("LOCKED", now)
             self.body_moment("lock", now)
             self.events.write("locked", reason=reason, **extra)
             if face_unlock:
@@ -601,6 +651,7 @@ class DeskPresence:
         self.events.write("gesture", name=gesture)
         if gesture == "wave":
             self.ui.set_action("HELLO", now + HELLO_SECONDS)
+            self._record_recent("WAVE", now)
             if not paused and self.policy.absent_since is not None:
                 self.policy.absent_since = None
                 if self.policy.dimmed:
@@ -826,7 +877,7 @@ class DeskPresence:
         if obs.state is State.SEATED:
             person = _ctx.body if _ctx is not None else (self.tracker.bodies(frame)[0] if self.tracker.bodies(frame) else None)
         now = frame.time
-        for noticed in self.habits.update(obs.state, now, person, paused):
+        for noticed in self.habits.update(obs.state, now, person, paused or self._quiet_hours):
             if noticed == "new_day":
                 yesterday = self.habits.yesterday()
                 if yesterday is not None:
@@ -835,13 +886,20 @@ class DeskPresence:
                 self.show_card("TODAY", now)
                 self.day_sent_at = float("-inf")
             elif noticed == "break_due":
+                if self._quiet_hours:
+                    continue
                 minutes = self.habits.stretch_minutes(now)
                 self.ui.set_action("BREAK TIME", now + 2 * RESULT_SECONDS)
+                self._record_recent("BREAK DUE", now)
                 self.body_moment("break", now)
                 self.events.write("break_due", minutes=minutes)
                 self.helper.send(protocol.BREAK_DUE)
             elif noticed == "posture_nudge":
-                self.ui.set_action("SIT UP", now + RESULT_SECONDS)
+                if self._quiet_hours:
+                    continue
+                urgent = getattr(self.habits, "posture_tier", 2) >= 3
+                self.ui.set_action("SIT UP URGENT" if urgent else "SIT UP", now + RESULT_SECONDS)
+                self._record_recent("SIT UP", now)
                 self.events.write("posture_nudge", posture=self.habits.posture)
                 self.helper.send(protocol.SIT_UP)
             elif noticed == "posture_fixed":
@@ -1020,11 +1078,12 @@ class DeskPresence:
             colour_temperature=frame.colour_temperature,
             present=obs.state in (State.SEATED, State.STOOD_UP),
         )
-        if update.contrast is not None and self.display is not None:
+        contrast = self.settings.schedule.oled_contrast if self._quiet_hours else update.contrast
+        if contrast is not None and self.display is not None:
             setter = getattr(self.display, "set_contrast", None)
             if callable(setter):
                 try:
-                    setter(update.contrast)
+                    setter(contrast)
                 except Exception:
                     log.debug("OLED contrast update failed; continuing", exc_info=True)
         for hint in update.hints:
@@ -1240,6 +1299,7 @@ class DeskPresence:
         self.typed_at = self.clock()
         if result == "unlocked":
             self.body_moment("unlock", self.clock())
+            self._record_recent("UNLOCKED", self.clock())
             if self.display is not None:
                 self.ui.set_face_result("UNLOCKED", self.clock() + RESULT_SECONDS)
             self.events.write("unlocked", **details)
@@ -1400,6 +1460,8 @@ class DeskPresence:
             posture_fixed_at=self._posture_fixed_at,
             game=self.game.view(obs.time),
             card=ui_fields["card"], card_until=ui_fields["card_until"],
+            quiet_hours=self._quiet_hours,
+            posture_warning=bool(getattr(self.habits, "posture_warning", False)) if self.habits is not None else False,
             **mind_fields,
         ))
 

@@ -300,3 +300,34 @@ def test_gaze_following_mirror_and_guards():
     m.step(_calm_snap(State.SEATED, 5.0), calm, 5.0)
     assert m._next_gaze_follow <= 5.0
     assert m.step(_calm_snap(State.SEATED, 5.0, user_gaze=(-0.3, 0.0)), calm, 5.0).glance is not None
+
+
+def test_curious_peek_quirk_and_widened_gap():
+    assert "curious_peek" in mind.QUIRKS
+
+    class PickCuriousRng(random.Random):
+        def choice(self, seq):
+            if "curious_peek" in seq:
+                return "curious_peek"
+            return seq[-1]  # picks +1.0 for side
+
+    m = mind.Mind(
+        config.MindSettings(quirk_seconds=5.0, daydream_after_minutes=0.0),
+        rng=PickCuriousRng(1),
+        clock=_fake_time(12, 0),
+    )
+    calm = eyes.Look("calm")
+    m.step(_calm_snap(State.SEATED, 0.0), calm, 0.0)
+    t = m.next_quirk + 0.1
+    n = m.step(_calm_snap(State.SEATED, t), calm, t)
+    assert m.last_quirk == "curious_peek"
+    assert n.mood == "curious"
+    assert n.glance is not None and abs(n.glance[0]) == pytest.approx(0.85)
+    assert abs(n.tilt) == pytest.approx(3.5)
+
+    # _gap() spans widened jitter [0.55, 1.55] * quirk_seconds at full daytime energy.
+    gm = mind.Mind(config.MindSettings(quirk_seconds=10.0), rng=random.Random(42), clock=_fake_time(12, 0))
+    gaps = [gm._gap() for _ in range(200)]
+    assert min(gaps) < 6.0 and max(gaps) > 14.0
+    assert all(5.5 <= g <= 15.5 for g in gaps)
+

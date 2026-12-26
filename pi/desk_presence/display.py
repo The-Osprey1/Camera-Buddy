@@ -82,6 +82,9 @@ class Snapshot:
     things: tuple = ()
     usual_arrival: float | None = None
     today_minutes: float | None = None
+    # Quiet-hours and early quiet posture warning flags (display-safe booleans only).
+    quiet_hours: bool = False
+    posture_warning: bool = False
 
 
 def _unit_float(value) -> float | None:
@@ -314,16 +317,58 @@ def layout(snapshot: Snapshot, now: float) -> Layout:
                   emphasis=emphasis, progress=progress, on_air=s.webcam_live)
 
 
+@dataclass(frozen=True)
+class RecentCard:
+    """Compact timeline of recent user-facing moments ('HH:MM' and short uppercase label)."""
+
+    title: str
+    items: tuple[tuple[str, str], ...] = ()
+
+
 def card_showing(s: Snapshot, now: float) -> bool:
-    """A daily summary is up, and nothing more urgent (a lock countdown, someone behind
-    you, a problem) needs the screen."""
+    """A daily summary or recent-events card is up, and nothing more urgent needs the screen."""
     return (s.card is not None and now < s.card_until and s.phase == "watching"
             and s.lock_seconds is None and not s.second_person and not s.instruction)
 
 
+def render_recent_card(card: RecentCard, now: float = 0.0):
+    """Render up to 4 recent events on the 128x64 OLED (no top-level PIL import)."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("1", (128, 64))
+    draw = ImageDraw.Draw(image)
+
+    title_text = str(card.title).upper()
+    max_title_w = 72
+    title_w = min(max_title_w, text_width(title_text))
+    pill_x0, pill_y0 = 4, 1
+    pill_x1, pill_y1 = min(123, pill_x0 + title_w + 5), 9
+    draw.rectangle((pill_x0, pill_y0, pill_x1, pill_y1), fill=1)
+    for corner in ((pill_x0, pill_y0), (pill_x1, pill_y0), (pill_x0, pill_y1), (pill_x1, pill_y1)):
+        draw.point(corner, fill=0)
+    _text(draw, title_text, pill_x0 + 3, 2, fill=0, width=max_title_w)
+    label = "EVENTS"
+    if pill_x1 + 6 + text_width(label) <= 123:
+        _text(draw, label, 124 - text_width(label), 2)
+    draw.line((4, 11, 123, 11), fill=1)
+
+    rows = tuple(card.items)[:4]
+    if not rows:
+        empty = "NO RECENT EVENTS"
+        _text(draw, empty, max(4, (128 - text_width(empty)) // 2), 32, width=120)
+        return image
+
+    for i, (stamp, event_label) in enumerate(rows):
+        y = 16 + i * 12
+        _text(draw, str(stamp)[:5], 4, y, width=30)
+        _text(draw, str(event_label).upper(), 38, y, width=86)
+    return image
+
+
 def render_card(card, now: float = 0.0):
-    """A daily summary on the 128x64 screen: time at the desk, breaks, longest stretch,
-    posture, and a bar for each hour of the day."""
+    """A daily summary (or recent-events timeline) on the 128x64 screen."""
+    if isinstance(card, RecentCard):
+        return render_recent_card(card, now)
     from PIL import Image, ImageDraw
 
     from . import oled_art

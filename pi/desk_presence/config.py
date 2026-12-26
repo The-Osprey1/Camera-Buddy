@@ -15,6 +15,7 @@ from ._validation import (
     require_nonempty_path,
     validate_ble_mac,
 )
+from .schedule import parse_hhmm
 
 # Allowlisted actions for finger-count air macros ("" disables that finger count).
 # Fixed allowlist only: never arbitrary key names or shell commands.
@@ -409,6 +410,16 @@ class MindSettings:
 
 
 @dataclass
+class ScheduleSettings:
+    """Optional quiet-hours schedule for dimming the OLED and pausing non-essential CPU vision."""
+
+    enabled: bool = False
+    quiet_start: str = "23:00"
+    quiet_end: str = "07:00"
+    oled_contrast: int = 4
+
+
+@dataclass
 class Settings:
     practice_mode: bool = True
     keyboard_device: str = "/dev/hidg0"
@@ -442,6 +453,7 @@ class Settings:
     radar: RadarSettings = field(default_factory=RadarSettings)
     media: MediaSettings = field(default_factory=MediaSettings)
     mind: MindSettings = field(default_factory=MindSettings)
+    schedule: ScheduleSettings = field(default_factory=ScheduleSettings)
 
     def safe_summary(self) -> dict[str, object]:
         """Non-secret operational flags safe for logs and health telemetry."""
@@ -868,6 +880,19 @@ def _validate_mind(m: MindSettings) -> None:
         raise ValueError("mind.quirk_seconds must be 0 (off) or at least 5")
 
 
+def _validate_schedule(sch: ScheduleSettings) -> None:
+    require_bool("schedule.enabled", sch.enabled)
+    try:
+        parse_hhmm(sch.quiet_start)
+    except ValueError as e:
+        raise ValueError(f"schedule.quiet_start {e}") from e
+    try:
+        parse_hhmm(sch.quiet_end)
+    except ValueError as e:
+        raise ValueError(f"schedule.quiet_end {e}") from e
+    require_int("schedule.oled_contrast", sch.oled_contrast, low=0, high=255)
+
+
 def validate(settings: Settings) -> Settings:
     """Validate every section of a Settings instance."""
     _validate_top(settings)
@@ -891,6 +916,7 @@ def validate(settings: Settings) -> Settings:
     _validate_ble(settings.ble)
     _validate_body(settings)
     _validate_mind(settings.mind)
+    _validate_schedule(settings.schedule)
     return settings
 
 

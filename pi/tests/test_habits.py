@@ -8,7 +8,18 @@ from desk_presence.app import DeskPresence
 from desk_presence.display import Snapshot, card_showing, render_card
 from desk_presence.events import EventLog
 from desk_presence.habits import (
-    PI_CLOCK_AFTER, Card, DayStats, HabitTracker, day_line, minutes_text, posture_reading, report,
+    PI_CLOCK_AFTER,
+    Card,
+    DayStats,
+    HabitTracker,
+    PostureCalibrator,
+    PostureJudge,
+    day_line,
+    minutes_text,
+    posture_reading,
+    report,
+    run_posture_calibration,
+    save_calibrated_baseline,
 )
 from desk_presence.helper_link import HelperLink
 from desk_presence.keyboard import PracticeKeyboard
@@ -457,3 +468,191 @@ def test_posture_nudged_not_cleared_by_brief_missing_person_while_seated(tmp_pat
     assert t._posture_nudged
     assert run(t, clock, SEATED, 2, person=person()) == []
     assert run(t, clock, SEATED, 3, person=person()) == ["posture_fixed"]
+
+
+def test_posture_three_tier_escalation_and_reset(tmp_path):
+    t, clock = tracker_for(tmp_path, posture_nudge_seconds=40, posture_nudge_again_minutes=1)
+    run(t, clock, SEATED, 70, person=person())
+    assert t.posture_tier == 0 and not t.posture_warning
+
+    # Past 50% (20s) without hitting nudge threshold (40s): quiet Tier 1 warning, no extra event.
+    assert run(t, clock, SEATED, 19, person=slouched(drop=0.08)) == []
+    assert t.posture_tier == 0 and not t.posture_warning
+    assert run(t, clock, SEATED, 2, person=slouched(drop=0.08)) == []
+    assert t.posture_tier == 1 and t.posture_warning
+
+    # First nudge fires at 40s -> Tier 2.
+    assert run(t, clock, SEATED, 20, person=slouched(drop=0.08)) == ["posture_nudge"]
+    assert t.posture_tier == 2 and not t.posture_warning
+    assert t._slouch_nudges == 1
+
+    # Staying slouched during cooldown remains at Tier 2 (never drops back to Tier 1).
+    assert run(t, clock, SEATED, 50, person=slouched(drop=0.08)) == []
+    assert t.posture_tier == 2 and not t.posture_warning
+
+    # Second nudge cycle -> Tier 3 escalation.
+    assert run(t, clock, SEATED, 15, person=slouched(drop=0.08)) == ["posture_nudge"]
+    assert t.posture_tier == 3 and not t.posture_warning
+    assert t._slouch_nudges == 2
+
+    # Upright for POSTURE_GRACE resets tier and nudge counter and emits posture_fixed.
+    assert run(t, clock, SEATED, 2, person=person()) == []
+    assert t.posture_tier == 3
+    assert run(t, clock, SEATED, 2, person=person()) == ["posture_fixed"]
+    assert t.posture_tier == 0 and not t.posture_warning and t._slouch_nudges == 0
+
+
+def test_posture_tier_warning_respects_pause_and_resets_without_fixed(tmp_path):
+    t, clock = tracker_for(tmp_path, posture_nudge_seconds=40, posture_nudge_again_minutes=1)
+    run(t, clock, SEATED, 70, person=person())
+
+    # Paused slouching does not raise Tier 1 warning.
+    assert run(t, clock, SEATED, 30, person=slouched(drop=0.08), paused=True) == []
+    assert t.posture_tier == 0 and not t.posture_warning
+
+    # Return upright to clear slouch timer, then unpaused enters Tier 1 and upright clears it silently.
+    assert run(t, clock, SEATED, 4, person=person()) == []
+    assert run(t, clock, SEATED, 25, person=slouched(drop=0.08)) == []
+    assert t.posture_tier == 1 and t.posture_warning
+    assert run(t, clock, SEATED, 4, person=person()) == []
+    assert t.posture_tier == 0 and not t.posture_warning
+
+    # Leaving SEATED or disabling posture resets Tier 3 cleanly.
+    for reset_kind in ("away", "disabled"):
+        run(t, clock, SEATED, 45, person=slouched(drop=0.08))
+        run(t, clock, SEATED, 65, person=slouched(drop=0.08))
+        assert t.posture_tier == 3
+        if reset_kind == "away":
+            run(t, clock, AWAY, 1)
+        else:
+            t.s.posture = False
+            run(t, clock, SEATED, 1, person=person())
+            t.s.posture = True
+        assert t.posture_tier == 0 and t._slouch_nudges == 0 and not t.posture_warning
+
+
+def test_posture_calibrator_math_and_clamping():
+    upright = person()
+    upright_h = posture_reading(upright, 0.3)[0]
+    side_on = Person([(0.5, 0.5, 0.9)] * 17)
+
+    # Fewer than 5 upright samples raises ValueError.
+    too_few = PostureCalibrator(min_score=0.3)
+    for _ in range(4):
+        assert too_few.add_upright(upright)
+    assert not too_few.add_upright(side_on)
+    with pytest.raises(ValueError):
+        too_few.result()
+
+    # Normal midpoint slouch_drop (drop=0.08 -> ~40% drop -> midpoint ~0.20).
+    cal = PostureCalibrator(min_score=0.3)
+    for _ in range(6):
+        assert cal.add_upright(upright)
+    mild_slouch = slouched(drop=0.08)
+    slouch_h = posture_reading(mild_slouch, 0.3)[0]
+    for _ in range(6):
+        assert cal.add_slouch(mild_slouch)
+    res = cal.result()
+    expected_drop = max(0.10, min(0.35, 0.5 * (upright_h - slouch_h) / upright_h))
+    assert res["upright_height"] == pytest.approx(upright_h, abs=1e-4)
+    assert res["slouch_drop"] == pytest.approx(expected_drop, abs=1e-4)
+
+    # Clamped low (10% lower -> midpoint 0.05 -> clamped to 0.10).
+    cal_low = PostureCalibrator(min_score=0.3)
+    for _ in range(5):
+        cal_low.add_upright(upright)
+        cal_low.add_slouch(slouched(drop=0.02))
+    assert cal_low.result()["slouch_drop"] == pytest.approx(0.10, abs=1e-4)
+
+    # Clamped high (80% lower -> midpoint 0.40 -> clamped to 0.35).
+    cal_high = PostureCalibrator(min_score=0.3)
+    for _ in range(5):
+        cal_high.add_upright(upright)
+        cal_high.add_slouch(slouched(drop=0.16))
+    assert cal_high.result()["slouch_drop"] == pytest.approx(0.35, abs=1e-4)
+
+    # Slouch not meaningfully lower than upright omits slouch_drop.
+    cal_same = PostureCalibrator(min_score=0.3)
+    for _ in range(5):
+        cal_same.add_upright(upright)
+        cal_same.add_slouch(upright)
+    assert "slouch_drop" not in cal_same.result()
+
+
+def test_posture_json_backward_compat_and_calibrated_slouch_drop(tmp_path):
+    folder = tmp_path / "habits"
+    folder.mkdir()
+    upright_h = posture_reading(person(), 0.3)[0]
+
+    # Legacy posture.json without slouch_drop keeps settings.slouch_drop.
+    (folder / "posture.json").write_text(json.dumps({"upright_height": upright_h}))
+    t_legacy, clock = tracker_for(tmp_path, slouch_drop=0.25)
+    assert t_legacy.judge.baseline == pytest.approx(upright_h)
+    assert t_legacy.judge.slouch_drop is None
+    # 15% drop is still upright under default 0.25.
+    assert t_legacy.judge.judge((upright_h * 0.85, 0.0), 1.0) == "upright"
+    run(t_legacy, clock, SEATED, 2, person=person())
+    t_legacy.save()
+    saved_legacy = json.loads((folder / "posture.json").read_text())
+    assert "slouch_drop" not in saved_legacy
+
+    # Calibrated posture.json with slouch_drop overrides threshold and survives save().
+    path = save_calibrated_baseline(folder, upright_h, 0.12)
+    assert path == folder / "posture.json"
+    assert not list(folder.glob("*.tmp"))
+    t_cal, clock2 = tracker_for(tmp_path, slouch_drop=0.25)
+    assert t_cal.judge.slouch_drop == pytest.approx(0.12)
+    assert t_cal.judge.judge((upright_h * 0.85, 0.0), 1.0) == "slouched"
+    run(t_cal, clock2, SEATED, 2, person=person())
+    t_cal.save()
+    saved_cal = json.loads((folder / "posture.json").read_text())
+    assert saved_cal["slouch_drop"] == pytest.approx(0.12, abs=1e-4)
+
+    # Invalid slouch_drop falls back cleanly to settings.slouch_drop.
+    (folder / "posture.json").write_text(json.dumps({"upright_height": upright_h, "slouch_drop": True}))
+    t_bad, _ = tracker_for(tmp_path, slouch_drop=0.22)
+    assert t_bad.judge.slouch_drop is None
+    assert PostureJudge(t_bad.s, upright_h).judge((upright_h * 0.80, 0.0), 1.0) == "upright"
+
+
+class FakeCalibrationCamera:
+    def __init__(self, frames):
+        self._frames = frames
+        self.wants_images_results = []
+
+    def frames(self, wants_images=None):
+        assert wants_images is not None
+        for f in self._frames:
+            self.wants_images_results.append(wants_images())
+            yield f
+
+
+def test_run_posture_calibration_with_fake_camera(tmp_path):
+    settings = config.HabitSettings(folder=str(tmp_path / "habits"))
+    upright = person()
+    slouch = slouched(drop=0.08)
+
+    # Happy path: upright phase + slouch phase, never requests images.
+    frames = [frame(float(i), [upright]) for i in range(0, 6)]
+    frames += [frame(float(i), [slouch]) for i in range(6, 12)]
+    cam = FakeCalibrationCamera(frames)
+    lines = []
+    rc = run_posture_calibration(
+        settings, cam, upright_seconds=5.0, slouch_seconds=5.0, min_score=0.3, out=lines.append
+    )
+    assert rc == 0
+    assert cam.wants_images_results and all(w is False for w in cam.wants_images_results)
+    saved = json.loads((tmp_path / "habits" / "posture.json").read_text())
+    assert "upright_height" in saved and "slouch_drop" in saved
+    assert any("Saved calibrated posture baseline" in line for line in lines)
+
+    # Failure path: too few valid upright samples returns 1 and writes no file.
+    empty_settings = config.HabitSettings(folder=str(tmp_path / "empty_habits"))
+    bad_cam = FakeCalibrationCamera([frame(float(i), []) for i in range(5)])
+    bad_lines = []
+    rc_bad = run_posture_calibration(
+        empty_settings, bad_cam, upright_seconds=5.0, slouch_seconds=5.0, out=bad_lines.append
+    )
+    assert rc_bad == 1
+    assert not (tmp_path / "empty_habits" / "posture.json").exists()
+    assert any("Calibration failed" in line for line in bad_lines)

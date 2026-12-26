@@ -38,7 +38,7 @@ THING_GAP_SECONDS = 5.0
 # You have to look at Buddy this long before it slow-blinks back.
 GAZE_SECONDS = 1.4
 SLOW_BLINK_SECONDS = 1.3
-QUIRKS = ("grin", "tilt", "look_down", "squint")
+QUIRKS = ("grin", "tilt", "look_down", "squint", "curious_peek")
 UNSURE = ("FACE NOT FOUND", "FACE OFF BODY", "FACE NO MATCH")
 HERE = (State.SEATED, State.STOOD_UP)
 
@@ -470,6 +470,9 @@ class Mind:
             steps = [(1.3, Nudge(mood="curious", tilt=self.rng.choice((-4.0, 4.0))))]
         elif quirk == "look_down":
             steps = [(0.8, Nudge(glance=(self.rng.uniform(-0.3, 0.3), 0.85))), (0.4, Nudge(mood="pleased"))]
+        elif quirk == "curious_peek":
+            side = self.rng.choice((-1.0, 1.0))
+            steps = [(1.2, Nudge(mood="curious", glance=(0.85 * side, 0.0), tilt=3.5 * side))]
         else:
             steps = [(1.0, Nudge(mood="pleased"))]
         self._play(now, steps)
@@ -480,4 +483,4 @@ class Mind:
 
         t = self.clock()
         energy = max(0.4, energy_at(t.tm_hour + t.tm_min / 60))
-        return self.rng.uniform(0.6, 1.4) * self.s.quirk_seconds / energy
+        return self.rng.uniform(0.55, 1.55) * self.s.quirk_seconds / energy

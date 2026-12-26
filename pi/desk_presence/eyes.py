@@ -89,6 +89,7 @@ class Look:
     progress: float | None = None  # a bar above the caption, for a gesture being held
     bounce: bool = False  # the eyes hop, for joy
     wink: bool = False  # the eye on the viewer's left shuts in a happy curve
+    shake: bool = False  # brief horizontal confused eye-shake
     game: object = None  # rock, paper, scissors (games.GameView): throws drawn either side
 
 
@@ -173,9 +174,19 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
         return Look("happy", you, caption="HI THERE!", extra="hand", bounce=True)
     if paused:
         return Look("happy", caption=f"PAUSED {math.ceil((s.pause_until - now) / 60)} MIN")
-    if face in ("FACE REFUSED", "UNLOCK FAILED", "MANUAL UNLOCK NEEDED", "UNLOCK SKIPPED"):
+    if getattr(s, "quiet_hours", False):
+        return Look("sleep", extra="zzz")
+    if face in (
+        "FACE REFUSED",
+        "UNLOCK FAILED",
+        "MANUAL UNLOCK NEEDED",
+        "UNLOCK SKIPPED",
+        "FACE NO MATCH",
+        "FACE OFF BODY",
+    ):
         mood = {"FACE REFUSED": "annoyed", "UNLOCK FAILED": "sad"}.get(face, "worried")
-        return Look(mood, you, caption=_FACE_LABELS.get(face, face), alert=True)
+        shake = face in ("FACE NO MATCH", "FACE OFF BODY")
+        return Look(mood, you, caption=_FACE_LABELS.get(face, face), alert=True, shake=shake)
     if action == "LOCK FAILED":
         return Look("worried", caption="LOCK FAILED", alert=True)
     if s.second_person:
@@ -195,6 +206,8 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
         return Look("happy", you, caption="YOU SMILED!", extra="heart", bounce=True)
     if action == "BREAK TIME":
         return Look("sleepy", you, -0.2, caption="TIME FOR A BREAK?", extra="zzz")
+    if action == "SIT UP URGENT":
+        return Look("worried", you, -0.5, caption="SIT UP NOW!", extra="sweat", alert=True, shake=True)
     if action == "SIT UP":
         return Look("curious", you, -0.6, caption="SIT UP TALL", extra="question")
     if action == "RESUMED":
@@ -239,21 +252,24 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     wander = s.state is State.AWAY
     gx = 0.0 if wander else you
     gy = 0.0 if wander else toward_y(getattr(s, "look_y", None), s.state)
+    posture_extra = "sweat" if getattr(s, "posture_warning", False) else ""
     if s.on_call:
         caption = f"ON CALL / {s.focus_label}" if s.focus_label else "ON CALL"
-        return Look("calm", gx, gy, caption=caption, wander=wander, progress=progress if s.focus_label else None)
+        return Look("calm", gx, gy, caption=caption, wander=wander, extra=posture_extra,
+                    progress=progress if s.focus_label else None)
     if s.focus_label:
         if wander:
-            return Look("calm", wander=True, caption=s.focus_label, progress=progress)
+            return Look("calm", wander=True, caption=s.focus_label, extra=posture_extra, progress=progress)
         mood = "happy" if s.focus_label.startswith("BREAK") else "focused"
-        return Look(mood, gx, gy, caption=s.focus_label, progress=progress)
+        return Look(mood, gx, gy, caption=s.focus_label,
+                    extra=posture_extra if mood == "focused" else "", progress=progress)
     if s.state is State.STOOD_UP:
-        return Look("calm", you, -0.9)
+        return Look("calm", you, -0.9, extra=posture_extra)
     if s.state is State.AWAY:
-        return Look("calm", wander=True)
+        return Look("calm", wander=True, extra=posture_extra)
     if getattr(s, "looking", False):
-        return Look("pleased", you, gy)  # you're looking right at Buddy: it smiles at you
-    return Look("calm", you, gy)
+        return Look("pleased", you, gy, extra=posture_extra)  # you're looking right at Buddy: it smiles at you
+    return Look("calm", you, gy, extra=posture_extra)
 
 
 def _game_look(g, you: float) -> Look:
@@ -782,6 +798,8 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
     d = ImageDraw.Draw(image)
     x, y = max(-1.15, min(1.15, x)), max(-1.15, min(1.15, y))
     dx, dy = x * REACH_X, y * REACH_Y
+    if look.shake:
+        dx += round(2.5 * math.sin(now * 28.0))
     if look.game is not None:
         dx = max(-3.0, min(3.0, dx))  # keep clear of the throws at both edges
     hop = 0.0
@@ -805,6 +823,13 @@ def draw_shape(look: Look, shape: Shape, x: float, y: float, openness: float = 1
         w_persp = 1.0 - (0.05 * abs(x) if turn < -0.15 else 0.0)
         grow = persp + shape.lean * (1 if turn > 0.15 else -1 if turn < -0.15 else 0)
         h_grow = min(1.14, grow)
+        if abs(x) > 0.35 and shape.closed < 0.5:
+            curiosity = min(1.0, (abs(x) - 0.35) / 0.65)
+            if turn > 0:
+                h_grow += 0.12 * curiosity
+            elif turn < 0:
+                h_grow -= 0.04 * curiosity
+            h_grow = min(1.22, h_grow)
         w = shape.w * grow * w_persp - stretch * 0.5 + (1 - openness) * 3  # blinks squash wider
         h = shape.h * h_grow * openness + stretch
         cy = EYES_Y + dy + (-shape.tilt / 2 if side < 0 else shape.tilt / 2)

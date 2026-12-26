@@ -620,3 +620,12 @@ slow_blink = true
 daydream_after_minutes = 8.0
 # About this many seconds between small idle quirks: a grin, a tilt, a look down (0 = off).
 quirk_seconds = 45.0
+
+# [schedule]
+# Optional quiet-hours schedule (disabled by default). During quiet hours Buddy dims the
+# OLED, sleeps peacefully, skips non-essential CPU vision workers (hands, expressions,
+# objects, cards), and pauses break/posture nudges. Lock safety still stays active.
+# enabled = false
+# quiet_start = "23:00"
+# quiet_end = "07:00"
+# oled_contrast = 4

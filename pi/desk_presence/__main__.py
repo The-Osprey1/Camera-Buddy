@@ -1,4 +1,4 @@
-"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|webcam-test|cards-test|macro-test|objects-test|wellness-test|ble-test|check|oled-test|face|log|health|habits|body-test|ready`."""
+"""Command line: `python3 -m desk_presence run|camera-test|gesture-test|hands-test|webcam-test|cards-test|macro-test|objects-test|wellness-test|ble-test|check|oled-test|face|log|health|habits|posture-calibrate|body-test|ready`."""
 
 from __future__ import annotations
 
@@ -102,6 +102,10 @@ def main() -> None:
     health.add_argument("--json", action="store_true", help="print health telemetry as JSON")
     habits = sub.add_parser("habits", help="your desk time, breaks and posture, day by day")
     habits.add_argument("days", nargs="?", type=int, default=7, help="how many days (7 if not given)")
+    sub.add_parser(
+        "posture-calibrate",
+        help="guided offline posture calibration using keypoints only (no images saved)",
+    )
     args = parser.parse_args()
 
     level = logging.WARNING if args.command in ("check", "face", "ready", "body-test") else logging.INFO
@@ -210,6 +214,12 @@ def run_camera(settings, command, display) -> None:
     if command == "wellness-test":
         wellness_test(settings, camera)
         return
+    if command == "posture-calibrate":
+        from . import habits
+
+        raise SystemExit(habits.run_posture_calibration(
+            settings.habits, camera, min_score=settings.presence.min_keypoint_score
+        ))
     if command == "gesture-test":
         from .cli import _merged_person
         from .display import observed
