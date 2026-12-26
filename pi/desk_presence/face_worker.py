@@ -18,7 +18,7 @@ import os
 import sys
 
 from desk_presence.hands import read_frame
-from desk_presence.worker import isolate_protocol_stdout
+from desk_presence.worker import enhance_low_light, isolate_protocol_stdout
 
 # Face points (MediaPipe's 478-point face mesh) used to judge where the head faces.
 NOSE_TIP, CHIN, FOREHEAD = 1, 152, 10
@@ -91,9 +91,9 @@ def main(argv: list[str]) -> int:
                 base_options=BaseOptions(model_asset_path=argv[0]),
                 running_mode=vision.RunningMode.VIDEO,
                 num_faces=1,
-                min_face_detection_confidence=0.5,
-                min_face_presence_confidence=0.5,
-                min_tracking_confidence=0.5,
+                min_face_detection_confidence=0.4,
+                min_face_presence_confidence=0.4,
+                min_tracking_confidence=0.4,
                 output_face_blendshapes=True,
             ))
         except Exception as e:  # missing packages or model: say so, and stop
@@ -112,7 +112,8 @@ def main(argv: list[str]) -> int:
             image, millis = got
             millis = max(millis, last + 1)
             last = millis
-            rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image[:, :, None].repeat(3, axis=2)
+            lit = enhance_low_light(image)
+            rgb = lit[:, :, ::-1].copy() if lit.ndim == 3 else lit[:, :, None].repeat(3, axis=2)
             try:
                 result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)
                 face = reading_from(result)

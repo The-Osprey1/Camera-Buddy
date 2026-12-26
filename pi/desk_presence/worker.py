@@ -78,6 +78,41 @@ def downscale(image: np.ndarray, max_size: int) -> np.ndarray:
     return image[ys][:, xs]
 
 
+def enhance_low_light(
+    image: np.ndarray,
+    *,
+    target_luma: float = 115.0,
+    trigger_luma: float = 85.0,
+    max_gain: float = 2.6,
+    min_gamma: float = 0.45,
+) -> np.ndarray:
+    """Brighten dim uint8 frames in memory with a bounded linear stretch + gamma LUT.
+
+    Returns the original array untouched when well-lit, nearly black, or uniform
+    (flat synthetic test frames). Uses numpy only so it imports in standalone venvs.
+    """
+    if image.size == 0 or image.dtype != np.uint8 or image.ndim not in (2, 3):
+        return image
+    h, w = image.shape[:2]
+    sample = image[::4, ::4] if (h >= 8 and w >= 8) else image
+    mean = float(sample.mean())
+    if mean >= trigger_luma or mean < 1.0:
+        return image
+    if float(sample.std()) < 1.0:
+        return image
+    p99 = float(np.percentile(sample, 99))
+    stretch = min(max_gain, 220.0 / max(p99, 32.0)) if p99 < 180.0 else 1.0
+    scaled_mean = min(250.0, mean * stretch)
+    if scaled_mean < target_luma:
+        gamma = max(min_gamma, min(1.0, math.log(target_luma / 255.0) / math.log(max(scaled_mean, 8.0) / 255.0)))
+    else:
+        gamma = 1.0
+    x = np.arange(256, dtype=np.float32)
+    norm = np.clip((x * stretch) / 255.0, 0.0, 1.0)
+    lut = np.clip(np.round((norm ** gamma) * 255.0), 0, 255).astype(np.uint8)
+    return lut[image]
+
+
 class FrameCodec:
     """Validated binary frame encoder/decoder for stdin/stdout worker pipes."""
 

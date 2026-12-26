@@ -96,7 +96,7 @@ class GestureSettings:
     lock_hold_seconds: float = 2.0
     cooldown_seconds: float = 3.0
     min_arm_score: float = 0.2
-    grace_seconds: float = 0.4
+    grace_seconds: float = 0.5
     motion_wave: bool = True
     hand_tracking: bool = True
     hand_python: str = "/opt/desk-presence/hands-venv/bin/python"
@@ -111,7 +111,7 @@ class GestureSettings:
     hand_roi_padding: float = 0.5
     hand_roi_refresh_frames: int = 10
     hand_smooth_window: int = 3
-    min_sign_score: float = 0.6
+    min_sign_score: float = 0.50
     palm_hold_seconds: float = 1.5
     lock: bool = True
     phone: bool = False
@@ -128,7 +128,7 @@ class AirMacroSettings:
     practice_mode: bool = True
     hold_seconds: float = 1.2
     cooldown_seconds: float = 3.0
-    grace_seconds: float = 0.25
+    grace_seconds: float = 0.45
     min_hand_y_above_desk: float = 0.30
     typing_grace_seconds: float = 2.0
     zero_fingers: str = ""
@@ -203,7 +203,7 @@ class ExpressionSettings:
     min_nod: float = 0.28
     max_nod: float = 0.74
     look_seconds: float = 0.25
-    wink_seconds: float = 0.15
+    wink_seconds: float = 0.22
     smile_seconds: float = 0.35
     cooldown_seconds: float = 1.5
     wink: bool = True

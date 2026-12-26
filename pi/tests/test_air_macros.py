@@ -163,6 +163,15 @@ def test_long_dropout_resets_hold_and_sustained_switch_starts_new_hold():
     # Hold 3f for 0.6s, drop for 0.4s (> 0.25s grace), hold 3f for 0.6s -> must NOT fire.
     assert run_steps(det, [three] * 7 + [empty] * 4 + [three] * 7, start=0.0, step=0.1) == []
 
+    # Default grace_seconds (0.45) bridges a 3-frame (0.3s) dim-light dropout cleanly
+    # and still re-arms after a 0.5s empty window.
+    det_default = AirMacroDetector(AirMacroSettings())
+    assert det_default.s.grace_seconds == 0.45
+    assert det_default.s.hold_seconds == 1.2
+    dim_steps = [three] * 6 + [empty] * 3 + [three] * 6
+    got_dim = run_steps(det_default, dim_steps, start=0.0, step=0.1)
+    assert len(got_dim) == 1 and got_dim[0][1].fingers == 3
+
     # Now switch cleanly from 3f to sustained 4f: transitions after grace and fires 4f.
     det2 = AirMacroDetector(AirMacroSettings(hold_seconds=1.0, grace_seconds=0.2))
     got = run_steps(det2, [three] * 5 + [four] * 15, start=0.0, step=0.1)

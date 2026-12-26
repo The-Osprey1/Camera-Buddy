@@ -16,13 +16,14 @@ import os
 import sys
 
 from desk_presence.hands import SIGNS, Hand, count_fingers, encode_hands, read_frame
-from desk_presence.worker import isolate_protocol_stdout
+from desk_presence.worker import enhance_low_light, isolate_protocol_stdout
 
 # The recognizer's own thresholds: how sure it must be that there's a hand, that it's
-# still the same hand in the next picture, and of the sign.
-MIN_HAND = 0.5
-MIN_TRACK = 0.5
-MIN_SIGN = 0.5
+# still the same hand in the next picture, and of the sign. Lowered for dim-light recall;
+# temporal smoothing and hold timers guard against false triggers.
+MIN_HAND = 0.35
+MIN_TRACK = 0.35
+MIN_SIGN = 0.40
 
 
 def _clamp01(value: float) -> float:
@@ -106,7 +107,8 @@ def main(argv: list[str]) -> int:
             image, millis = got
             millis = max(millis, last + 1)
             last = millis
-            rgb = image[:, :, ::-1].copy() if image.ndim == 3 else image[:, :, None].repeat(3, axis=2)  # BGR to RGB
+            lit = enhance_low_light(image)
+            rgb = lit[:, :, ::-1].copy() if lit.ndim == 3 else lit[:, :, None].repeat(3, axis=2)  # BGR to RGB
             try:
                 result = recognizer.recognize_for_video(
                     mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), millis)

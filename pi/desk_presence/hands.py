@@ -81,7 +81,7 @@ SHRINK = 2
 # Default maximum width/height sent to MediaPipe (640 x 480 -> 256 x 192).
 DEFAULT_INPUT_SIZE = 256
 # Results older than this are stale (the worker fell behind or stopped).
-FRESH_SECONDS = 0.5
+FRESH_SECONDS = 0.7
 MISSING_WRIST_MODES = ("probe", "allow", "skip")
 
 # COCO 17-keypoint indices (kept local so hands.py stays standalone for the worker).

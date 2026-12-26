@@ -39,6 +39,12 @@ log = logging.getLogger(__name__)
 # A reading older than this is ignored.
 FRESH_SECONDS = 0.6
 
+# Deliberate wink thresholds (tightened to reject dim-light asymmetric blink noise).
+WINK_SHUT = 0.62
+WINK_OPEN = 0.24
+WINK_DIFF = 0.42
+WINK_REARM = 0.30
+
 
 @dataclass(frozen=True)
 class FaceReading:
@@ -268,7 +274,7 @@ class ExpressionDetector:
             return out
 
         shut, open_ = max(r.blink_a, r.blink_b), min(r.blink_a, r.blink_b)
-        if open_ < 0.4 and shut < 0.4:
+        if open_ < WINK_REARM and shut < WINK_REARM:
             self._wink_armed = True
         if r.smile < 0.25:
             self._smile_armed = True
@@ -279,7 +285,10 @@ class ExpressionDetector:
             return out
         # One eye shut and the other open, held a moment: a blink shuts both, and is
         # quicker than a wink anyway. A big smile squints both eyes about equally.
-        winking = self.s.wink and self._wink_armed and shut >= 0.45 and open_ <= 0.3 and shut - open_ >= 0.3
+        winking = (
+            self.s.wink and self._wink_armed
+            and shut >= WINK_SHUT and open_ <= WINK_OPEN and shut - open_ >= WINK_DIFF
+        )
         if winking:
             self._wink_since = now if self._wink_since is None else self._wink_since
             if now - self._wink_since >= self.s.wink_seconds:

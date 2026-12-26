@@ -1236,3 +1236,91 @@ def test_hands_raw_returns_unsmoothed_hands_with_freshness(tmp_path):
     finally:
         tracker.stop()
     assert tracker.hands_raw(now[0]) is None
+
+
+# --- Low-light reliability & repeatability ---
+
+
+def test_enhance_low_light_boosts_dim_frames_and_leaves_bright_or_flat_untouched():
+    from desk_presence.worker import enhance_low_light
+
+    rng = np.random.default_rng(7)
+    dim = np.full((192, 256, 3), 22, dtype=np.int16)
+    dim[60:140, 100:170] = 48  # dim hand patch
+    dim += rng.integers(-2, 3, dim.shape, dtype=np.int16)
+    dim_u8 = np.clip(dim, 0, 255).astype(np.uint8)
+
+    lit = enhance_low_light(dim_u8)
+    assert lit.shape == dim_u8.shape and lit.dtype == np.uint8
+    assert 90.0 <= float(lit.mean()) <= 145.0
+    bg_lit = float(lit[10:40, 10:40].mean())
+    hand_lit = float(lit[80:120, 120:150].mean())
+    assert hand_lit - bg_lit > 48 - 22  # contrast separation preserved and expanded
+
+    # 2D grayscale support.
+    grey_lit = enhance_low_light(dim_u8[:, :, 0])
+    assert grey_lit.shape == (192, 256) and grey_lit.dtype == np.uint8
+    assert float(grey_lit.mean()) > float(dim_u8[:, :, 0].mean()) * 2.5
+
+    # No-ops: bright frame, all-black frame, uniform flat frame, empty frame.
+    bright = np.full((64, 64, 3), 130, dtype=np.uint8)
+    bright[:32] = 100
+    assert enhance_low_light(bright) is bright
+
+    black = np.zeros((64, 64, 3), dtype=np.uint8)
+    assert enhance_low_light(black) is black
+
+    flat_dim = np.full((64, 64, 3), 30, dtype=np.uint8)
+    assert enhance_low_light(flat_dim) is flat_dim
+
+    empty = np.zeros((0, 0, 3), dtype=np.uint8)
+    assert enhance_low_light(empty) is empty
+
+
+def test_low_light_hand_worker_thresholds_and_sign_score():
+    assert (hand_worker.MIN_HAND, hand_worker.MIN_TRACK, hand_worker.MIN_SIGN) == (0.35, 0.35, 0.40)
+    # Default GestureSettings accepts dim-confidence sign (0.52) and still rejects 0.40.
+    assert [g for _, g in play(detector(), [[hand(sign="thumbs_up", score=0.52)]] * 12)] == ["thumbs_up"]
+    assert play(detector(), [[hand(sign="thumbs_up", score=0.40)]] * 12) == []
+
+
+def test_dim_light_shoulder_dropout_preserves_hand_sign_hold_and_wave():
+    d = detector()
+    no_body_pts = Person([(0.0, 0.0, 0.0)] * 17)
+
+    # First frames establish valid body geometry, then shoulders/ears vanish during dim flicker.
+    fired = []
+    for i in range(12):
+        t = round(i * 0.1, 3)
+        p = no_wrists() if i < 2 else no_body_pts
+        g = d.update(p, t, None, [hand(sign="thumbs_up", score=0.65)])
+        if g:
+            fired.append((t, g))
+    assert [g for _, g in fired] == ["thumbs_up"]
+
+    # Same resilience for "love" and hand-based waves when body pose briefly drops out.
+    d_love = detector()
+    fired_love = []
+    for i in range(10):
+        t = round(i * 0.1, 3)
+        p = no_wrists() if i < 2 else no_body_pts
+        g = d_love.update(p, t, None, [hand(sign="love", score=0.65)])
+        if g:
+            fired_love.append((t, g))
+    assert [g for _, g in fired_love] == ["love"]
+
+    d_wave = detector()
+    fired_wave = []
+    for i in range(18):
+        t = round(i * 0.1, 3)
+        p = no_wrists() if i < 2 else no_body_pts
+        hx = 0.75 + 0.1 * math.sin(2 * math.pi * 1.5 * t)
+        g = d_wave.update(p, t, None, [hand(x=hx)])
+        if g:
+            fired_wave.append(g)
+    assert fired_wave == ["wave"]
+
+    # Once person is None past grace_seconds, cached geometry clears so stale signs cannot fire.
+    d_wave.update(None, 5.0, None, None)
+    assert d_wave._last_measure is None
+    assert d_wave.update(no_body_pts, 5.1, None, [hand(sign="thumbs_up", score=0.9)]) is None

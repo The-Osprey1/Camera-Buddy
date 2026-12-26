@@ -26,8 +26,10 @@ STEP = 4
 # Compare pictures at least this far apart, so 30 FPS doesn't shrink hand movement
 # between frames below the moving threshold (and to save CPU on the Pi).
 SAMPLE_INTERVAL = 0.08
-# A pixel is moving when its grey level changed by more than this (0 to 255).
+# A pixel is moving when its grey level changed by more than the adaptive threshold
+# (up to CHANGE in bright light, down to MIN_CHANGE in dim rooms, floored above noise).
 CHANGE = 20
+MIN_CHANGE = 8
 # Face patch (shoulder widths square), kept separate from the side patches.
 FACE_PATCH = 0.8
 # Side patches: slightly wider and taller, and centered a touch above the head
@@ -71,6 +73,14 @@ def _box(cx: float, cy: float, width_px: float, height_px: float, w: int, h: int
     return left, top, right, bottom
 
 
+def _motion_threshold(grey: np.ndarray, diff: np.ndarray) -> int:
+    """Adaptive per-frame moving-pixel threshold based on brightness and noise floor."""
+    mean_luma = float(grey.mean())
+    bright_thresh = max(MIN_CHANGE, min(CHANGE, round(mean_luma * 0.25)))
+    noise_floor = int(np.percentile(diff, 75))
+    return max(bright_thresh, noise_floor * 3 + 2)
+
+
 class MotionWave:
     def __init__(self, min_score: float = 0.3):
         self.score = min_score
@@ -82,6 +92,7 @@ class MotionWave:
         self.turns: list[deque[float]] = [deque(), deque()]
         self.last_moving = [0.0, 0.0]  # share of each side patch moving
         self.last_face_share = 0.0
+        self.last_threshold = CHANGE
         self.moved_at = [float("-inf"), float("-inf")]
 
     def reset(self) -> None:
@@ -89,6 +100,7 @@ class MotionWave:
         self.previous_at = None
         self.last_moving = [0.0, 0.0]
         self.last_face_share = 0.0
+        self.last_threshold = CHANGE
         for side in (0, 1):
             self._reset_side(side)
 
@@ -138,7 +150,10 @@ class MotionWave:
                 self.last_moving[side] = 0.0
             return False
 
-        moving = np.abs(grey - previous) > CHANGE
+        diff = np.abs(grey - previous)
+        threshold = _motion_threshold(grey, diff)
+        self.last_threshold = threshold
+        moving = diff > threshold
         unit_area = scale * scale
         face_count = int(moving[face[1]:face[3], face[0]:face[2]].sum())
         self.last_face_share = face_count / unit_area

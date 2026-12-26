@@ -60,6 +60,9 @@ WRIST_TAKEOVER_SECONDS = 0.2
 # misses a shoulder (sitting close, they're often at the picture's bottom edge).
 EARS_TO_SHOULDERS = 2.5
 NOSE_TO_SHOULDERS = 0.67
+# Keep last valid shoulder/head geometry briefly during dim-light pose flickers so an
+# active hand-sign hold or wave doesn't abort while MediaPipe still tracks the hand.
+MEASURE_GRACE_SECONDS = 1.5
 # Hand signs that are gestures, and the poses that must be held still (a moving hand
 # may be the start of a wave).
 SIGN_POSES = ("thumbs_up", "palm", "point", "victory", "love")
@@ -107,11 +110,17 @@ def _side_of(p: Person, x: float, score: float) -> int:
 
 
 def hand_pose_of(
-    p: Person, hands: list[Hand], score: float, min_sign: float, enabled=lambda pose: True,
+    p: Person,
+    hands: list[Hand],
+    score: float,
+    min_sign: float,
+    enabled=lambda pose: True,
+    *,
+    fallback_measure: tuple[float, float, float] | None = None,
 ) -> tuple[str | None, list, float | None]:
     """From the tracked hands: the held pose (as pose_of, plus the hand signs), each
     side's raised hand x (or None) for the wave, and the x of the hand making the sign."""
-    measure = _measure(p, score)
+    measure = _measure(p, score) or fallback_measure
     if measure is None or not hands:
         return None, [None, None], None
     width, shoulder_y, head_y = measure
@@ -193,6 +202,8 @@ class GestureDetector:
         self.person_seen = float("-inf")
         self.wrist_since: float | None = None
         self.points: dict[int, tuple[float, float, float]] = {}  # index: (x, y, when seen)
+        self._last_measure: tuple[float, float, float] | None = None
+        self._measure_seen = float("-inf")
         self.motion = MotionWave(min_score)
         # For the wave, per side: recent turns, the swing in progress, and last frame raised.
         self.turns: list[deque[float]] = [deque(), deque()]
@@ -214,21 +225,33 @@ class GestureDetector:
                 self.fired_pose = None
                 self.wrist_since = None
                 self.points.clear()
+                self._last_measure = None
+                self._measure_seen = float("-inf")
                 self.motion.reset()
                 for side in (0, 1):
                     self._reset_wave(side)
             return None
         self.person_seen = now
         steady = self._steady(person, now)
+        live_measure = _measure(steady, self.score)
+        if live_measure is not None:
+            self._last_measure = live_measure
+            self._measure_seen = now
         pose, width, raised = pose_of(steady, self.score)
+        fallback_measure: tuple[float, float, float] | None = None
         if width is None:
-            self.wrist_since = None
-            self.motion.reset()
-            return None
+            if hands and self._last_measure is not None and now - self._measure_seen <= MEASURE_GRACE_SECONDS:
+                width = self._last_measure[0]
+                fallback_measure = self._last_measure
+            else:
+                self.wrist_since = None
+                self.motion.reset()
+                return None
         sign_x = None
         if hands:
             hand_pose, hand_raised, sign_x = hand_pose_of(
-                steady, hands, self.score, self.s.min_sign_score, lambda g: getattr(self.s, g, True))
+                steady, hands, self.score, self.s.min_sign_score, lambda g: getattr(self.s, g, True),
+                fallback_measure=fallback_measure)
             raised = [arm if arm is not None else hand for arm, hand in zip(raised, hand_raised)]
             if pose is None:
                 pose = hand_pose
@@ -245,8 +268,8 @@ class GestureDetector:
         wrist_active = self.wrist_since is not None and now - self.wrist_since >= WRIST_TAKEOVER_SECONDS
 
         waved = any([self._swing(side, x, width, now) for side, x in enumerate(raised)])
-        if not self.s.motion_wave or wrist_active:
-            self.motion.reset()  # reliable wrists are in view: follow those instead
+        if live_measure is None or not self.s.motion_wave or wrist_active:
+            self.motion.reset()  # reliable wrists are in view (or face pose missing): skip motion wave
         elif self.motion.update(image, steady, width, now):
             waved = True
         if now < self.quiet_until:

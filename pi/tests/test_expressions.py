@@ -195,6 +195,29 @@ def test_a_wink_counts_only_while_facing_buddy():
     assert moments == []
 
 
+def test_dim_light_asymmetric_blink_noise_does_not_spam_winks():
+    # Borderline dim-light asymmetry and quick 0.1s twitches must NOT trigger false winks.
+    noisy_cases = [
+        [face(blink_a=0.55, blink_b=0.20)] * 6,
+        [face(blink_a=0.65, blink_b=0.28)] * 6,
+        [face(blink_a=0.80, blink_b=0.45)] * 6,  # diff 0.35 < 0.42
+        [face(blink_a=0.85, blink_b=0.05)] * 2,  # too brief (0.1s < 0.22s)
+    ]
+    for case in noisy_cases:
+        moments, _ = play([face()] * 6 + case + [face()] * 6)
+        assert "wink" not in [m for _, m in moments], case
+
+    # A deliberate wink fires once and does NOT re-arm until both eyes open below 0.30.
+    deliberate = face(blink_a=0.82, blink_b=0.08)
+    half_open = face(blink_a=0.35, blink_b=0.10)  # still >= 0.30 rearm threshold
+    open_both = face(blink_a=0.10, blink_b=0.10)
+    moments, _ = play(
+        [face()] * 5 + [deliberate] * 4 + [half_open] * 20 + [deliberate] * 4
+        + [open_both] * 3 + [deliberate] * 4
+    )
+    assert [m for _, m in moments] == ["look", "wink", "wink"]
+
+
 def test_a_smile_held_for_a_moment_then_again_only_after_a_rest():
     smile = face(smile=0.8)
     moments, _ = play([face()] * 6 + [smile] * 10)
