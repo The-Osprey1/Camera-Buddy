@@ -380,7 +380,7 @@ def test_build_follows_the_settings():
     s = config.ExpressionSettings()
     t = expressions.build(s, "/py")
     assert t.command == ["/py", "-m", "desk_presence.face_worker", s.model]
-    assert (t.fps, t.input_size) == (6.0, 192)
+    assert (t.fps, t.input_size) == (10.0, 192)
     assert expressions.build(config.ExpressionSettings(enabled=False), "/py") is None
 
 

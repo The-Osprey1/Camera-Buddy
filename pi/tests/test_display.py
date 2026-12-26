@@ -518,8 +518,9 @@ def test_cli_starts_display_before_camera_and_cleans_up(monkeypatch, outcome):
     camera_module = types.ModuleType("desk_presence.camera")
 
     class Camera:
-        def __init__(self, model, rotate=0):
+        def __init__(self, model, rotate=0, low_light_isp=True, low_light_ev_boost=0.75):
             assert rotate == 180  # Camera Buddy's camera is mounted upside down
+            assert low_light_isp is True and low_light_ev_boost == 0.75
             assert calls == ["display started"]
             calls.append("camera started")
             if outcome == "camera_error":

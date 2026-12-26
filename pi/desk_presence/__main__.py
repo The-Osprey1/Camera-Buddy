@@ -183,7 +183,11 @@ def main() -> None:
 def run_camera(settings, command, display) -> None:
     from .camera import PoseCamera
 
-    cam_kwargs: dict[str, object] = {"rotate": settings.camera_rotate}
+    cam_kwargs: dict[str, object] = {
+        "rotate": settings.camera_rotate,
+        "low_light_isp": settings.camera.low_light_isp,
+        "low_light_ev_boost": settings.camera.low_light_ev_boost,
+    }
     if settings.camera.dual_stream:
         cam_kwargs["dual_stream"] = True
         cam_kwargs["highres_size"] = tuple(settings.camera.highres_size)

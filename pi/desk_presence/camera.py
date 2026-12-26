@@ -157,6 +157,79 @@ def extract_isp_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+class LowLightIspController:
+    """Smooths frame Lux telemetry and computes bounded ExposureValue boosts."""
+
+    def __init__(
+        self,
+        enabled: bool = True,
+        ev_boost: float = 0.75,
+        dark_lux: float = 10.0,
+        normal_lux: float = 30.0,
+        deadband: float = 0.15,
+        update_interval: float = 2.0,
+        smoothing: float = 0.25,
+    ):
+        self.enabled = bool(enabled)
+        self.ev_boost = _clamp(float(ev_boost), 0.0, 2.0)
+        self.dark_lux = float(dark_lux)
+        self.normal_lux = float(normal_lux)
+        self.deadband = max(0.0, float(deadband))
+        self.update_interval = max(0.0, float(update_interval))
+        self.smoothing = _clamp(float(smoothing), 0.0, 1.0)
+        self.last_ev: float = 0.0
+        self._smooth_lux: float | None = None
+        self._last_change_time: float | None = None
+
+    def reset(self) -> None:
+        self.last_ev = 0.0
+        self._smooth_lux = None
+        self._last_change_time = None
+
+    def _target_ev(self, lux: float) -> float:
+        if lux <= self.dark_lux:
+            raw = self.ev_boost
+        elif self.normal_lux <= self.dark_lux or lux >= self.normal_lux:
+            raw = 0.0
+        else:
+            ratio = (self.normal_lux - lux) / (self.normal_lux - self.dark_lux)
+            raw = self.ev_boost * ratio
+        return round(_clamp(raw, 0.0, 2.0), 3)
+
+    def update(self, lux: float | None, now: float) -> float | None:
+        if not self.enabled:
+            return None
+        lux_val = _finite_float(lux)
+        if lux_val is None or lux_val < 0.0:
+            return None
+        now_val = _finite_float(now)
+        if now_val is None:
+            return None
+
+        if self._smooth_lux is None:
+            self._smooth_lux = lux_val
+        else:
+            alpha = self.smoothing
+            self._smooth_lux = (1.0 - alpha) * self._smooth_lux + alpha * lux_val
+
+        target = self._target_ev(self._smooth_lux)
+
+        if self._last_change_time is not None and (now_val - self._last_change_time) < self.update_interval:
+            return None
+
+        returning_to_zero = target == 0.0 and self.last_ev != 0.0
+        if not returning_to_zero and abs(target - self.last_ev) < self.deadband:
+            return None
+
+        self.last_ev = target
+        self._last_change_time = now_val
+        return target
+
+
 class PoseCamera:
     def __init__(
         self,
@@ -165,6 +238,8 @@ class PoseCamera:
         rotate: int = 180,
         dual_stream: bool = False,
         highres_size: tuple[int, int] = HIGHRES_SIZE_W_H,
+        low_light_isp: bool = True,
+        low_light_ev_boost: float = 0.75,
     ):
         from libcamera import Transform
         from picamera2 import Picamera2
@@ -181,6 +256,7 @@ class PoseCamera:
         self.dual_stream_requested = bool(dual_stream)
         self.dual_stream_active = False
         self.highres_size: tuple[int, int] | None = None
+        self._isp = LowLightIspController(enabled=low_light_isp, ev_boost=low_light_ev_boost)
 
         # A camera mounted upside down is turned the right way up by the sensor itself, so
         # the pose model, the face check and the keypoints all see you upright.
@@ -287,9 +363,20 @@ class PoseCamera:
                 continue
             if raw_lores is not None:
                 image = _lores_to_bgr(raw_lores, LORES_SIZE_W_H)
+            now = time.monotonic()
             isp = extract_isp_metadata(metadata)
+            new_ev = self._isp.update(isp["lux"], now)
+            if new_ev is not None and hasattr(self.picam2, "set_controls"):
+                try:
+                    self.picam2.set_controls({"ExposureValue": new_ev})
+                except Exception as e:
+                    log.warning(
+                        "Low-light ISP ExposureValue control unsupported (%s); disabling",
+                        e,
+                    )
+                    self._isp.enabled = False
             yield Frame(
-                time.monotonic(),
+                now,
                 people,
                 isp["lux"],
                 image,

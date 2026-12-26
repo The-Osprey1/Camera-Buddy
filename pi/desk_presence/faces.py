@@ -1151,6 +1151,47 @@ def align_face_crop(cv2, image: np.ndarray, face: Face, size: int = 112) -> np.n
     return cv2.warpAffine(image, matrix, (size, size), borderValue=0.0)
 
 
+class _OnnxRunner:
+    """Thin ONNX runner preferring onnxruntime with transparent OpenCV DNN fallback."""
+
+    def __init__(self, path: str | Path, cv2_mod, *, threads: int = 4):
+        model_path = str(path)
+        self.backend = "opencv"
+        self._session = None
+        self._input_name: str | None = None
+        self._net = None
+        try:
+            import onnxruntime as ort
+
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = threads
+            opts.inter_op_num_threads = 1
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            session = ort.InferenceSession(
+                model_path,
+                sess_options=opts,
+                providers=["CPUExecutionProvider"],
+            )
+            self._input_name = session.get_inputs()[0].name
+            self._session = session
+            self.backend = "onnxruntime"
+        except Exception as e:
+            if not isinstance(e, ImportError):
+                log.debug(
+                    "onnxruntime couldn't load %s (%s); falling back to OpenCV DNN",
+                    Path(model_path).name,
+                    e,
+                )
+            self._net = cv2_mod.dnn.readNetFromONNX(model_path)
+
+    def forward(self, blob: np.ndarray) -> np.ndarray:
+        if self._session is not None:
+            inputs = {self._input_name: np.ascontiguousarray(blob, dtype=np.float32)}
+            return np.asarray(self._session.run(None, inputs)[0], dtype=np.float32)
+        self._net.setInput(blob)
+        return np.asarray(self._net.forward(), dtype=np.float32)
+
+
 class FaceEngine:
     """The offline face models. Pictures are BGR (OpenCV's usual colour order)."""
 
@@ -1188,7 +1229,7 @@ class FaceEngine:
         try:
             self.detector = cv2.FaceDetectorYN.create(str(folder / detector), "", (640, 480), 0.8, 0.3, 20)
             self.recognizer = cv2.FaceRecognizerSF.create(str(folder / RECOGNIZER), "")
-            self.real_net = cv2.dnn.readNetFromONNX(str(folder / REAL_FACE))
+            self.real_net = _OnnxRunner(folder / REAL_FACE, cv2)
             # Some models load on an OpenCV that can't run them, so try each one once now,
             # rather than failing on every picture later.
             blank = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -1209,10 +1250,9 @@ class FaceEngine:
         strong_path = folder / STRONG_RECOGNIZER
         if want_strong and strong_path.exists():
             try:
-                net = cv2.dnn.readNetFromONNX(str(strong_path))
+                net = _OnnxRunner(strong_path, cv2)
                 test_blob = np.zeros((1, 3, 112, 112), dtype=np.float32)
-                net.setInput(test_blob)
-                out = np.asarray(net.forward(), dtype=np.float32).reshape(-1)
+                out = np.asarray(net.forward(test_blob), dtype=np.float32).reshape(-1)
                 if out.size == MODEL_DIMS["w600k_mbf"] and np.all(np.isfinite(out)):
                     self.strong_net = net
                     self.model_name = "w600k_mbf"
@@ -1236,14 +1276,21 @@ class FaceEngine:
                 if not model_path.exists():
                     continue
                 try:
-                    net = cv2.dnn.readNetFromONNX(str(model_path))
+                    net = _OnnxRunner(model_path, cv2)
                     test_blob = np.zeros((1, 3, 80, 80), dtype=np.float32)
-                    net.setInput(test_blob)
-                    out = np.asarray(net.forward(), dtype=np.float32).reshape(-1)
+                    out = np.asarray(net.forward(test_blob), dtype=np.float32).reshape(-1)
                     if out.size >= 3 and np.all(np.isfinite(out[:3])):
                         self.silent_fas_nets.append((scale, filename, net))
                 except Exception as e:
                     log.warning("Optional anti-spoof model %s couldn't run (%s); skipping it", filename, e)
+
+    @property
+    def backend(self) -> str:
+        runners = [getattr(self, "real_net", None), getattr(self, "strong_net", None)]
+        runners.extend(net for _, _, net in getattr(self, "silent_fas_nets", ()))
+        if any(getattr(r, "backend", None) == "onnxruntime" for r in runners if r is not None):
+            return "onnxruntime"
+        return "opencv"
 
     @property
     def loaded_models(self) -> dict[str, object]:
@@ -1252,6 +1299,7 @@ class FaceEngine:
             "embedding_dim": self.embedding_dim,
             "anti_spoof_multicrop": self.anti_spoof_multicrop,
             "silent_fas_models": [name for _, name, _ in self.silent_fas_nets],
+            "backend": self.backend,
         }
 
     def find(self, image: np.ndarray) -> list[Face]:
@@ -1300,8 +1348,7 @@ class FaceEngine:
                 mean=(127.5, 127.5, 127.5),
                 swapRB=True,
             )
-            self.strong_net.setInput(blob)
-            return normalized(self.strong_net.forward())
+            return normalized(self.strong_net.forward(blob))
         aligned = self.recognizer.alignCrop(image, face.row)
         return normalized(self.recognizer.feature(aligned))
 
@@ -1311,8 +1358,7 @@ class FaceEngine:
         crop = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
         crop = cv2.resize(crop, (128, 128), interpolation=cv2.INTER_AREA if crop.shape[0] > 128 else cv2.INTER_LINEAR)
         blob = crop.transpose(2, 0, 1)[None].astype(np.float32) / 255.0
-        self.real_net.setInput(blob)
-        real, fake = self.real_net.forward()[0][:2]
+        real, fake = self.real_net.forward(blob)[0][:2]
         return float(real - fake)
 
     def _real_score_silent_fas(self, image: np.ndarray, face: Face) -> float | None:
@@ -1329,8 +1375,7 @@ class FaceEngine:
             resized = cv2.resize(crop, (80, 80), interpolation=cv2.INTER_AREA if min(crop.shape[:2]) > 80 else cv2.INTER_LINEAR)
             # Silent-Face-Anti-Spoofing takes BGR float32 in [0, 255] (CHW).
             blob = resized.astype(np.float32).transpose(2, 0, 1)[None]
-            net.setInput(blob)
-            logits.append(np.asarray(net.forward(), dtype=np.float32).reshape(-1)[:3])
+            logits.append(np.asarray(net.forward(blob), dtype=np.float32).reshape(-1)[:3])
         return silent_fas_margin(logits) if logits else None
 
     def real_score(self, image: np.ndarray, face: Face) -> float:
@@ -1425,6 +1470,7 @@ def benchmark_engine(engine, runs: int = 10, image_size: tuple[int, int] = (640,
         "embedding_dim": int(getattr(engine, "embedding_dim", 128)),
         "anti_spoof_multicrop": bool(getattr(engine, "anti_spoof_multicrop", False)),
         "silent_fas_models": [name for _, name, _ in getattr(engine, "silent_fas_nets", [])],
+        "backend": getattr(engine, "backend", "opencv"),
         "runs": n_runs,
         "detect_ms": round(float(np.median(det_ms)), 1),
         "describe_ms": round(float(np.median(desc_ms)), 1),

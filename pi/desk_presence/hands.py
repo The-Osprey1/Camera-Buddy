@@ -78,8 +78,8 @@ MAGIC = b"HF"
 _CODEC = _worker.FrameCodec(MAGIC, "hand worker")
 # Legacy constant kept for callers/tests; HandTracker now downscales to `input_size`.
 SHRINK = 2
-# Default maximum width/height sent to MediaPipe (640 x 480 -> 256 x 192).
-DEFAULT_INPUT_SIZE = 256
+# Default maximum width/height sent to MediaPipe (640 x 480 -> 320 x 240).
+DEFAULT_INPUT_SIZE = 320
 # Results older than this are stale (the worker fell behind or stopped).
 FRESH_SECONDS = 0.7
 MISSING_WRIST_MODES = ("probe", "allow", "skip")
@@ -179,12 +179,18 @@ def _cosine(ax: float, ay: float, bx: float, by: float) -> float:
     return (ax * bx + ay * by) / (na * nb)
 
 
-def count_fingers(points: Sequence, handedness: str | None = None) -> int | None:
-    """Count raised fingers (0 to 5) from MediaPipe's 21 hand landmarks.
+_FINGER_NAMES = ("index", "middle", "ring", "pinky")
 
-    Geometry-aware (works on upright frames after `camera_rotate = 180`, left or right
-    hands, palm or back of hand, thumbs up/down, and moderately tilted hands). Returns
-    None when fewer than 21 valid landmarks are provided.
+
+def _finger_states(
+    points: Sequence,
+    handedness: str | None = None,
+) -> tuple[list[tuple[float, float]], float, dict[str, bool]] | None:
+    """Return `(coords, palm_size, states)` for MediaPipe's 21 hand landmarks.
+
+    `states` maps each finger name (`"thumb"`, `"index"`, `"middle"`, `"ring"`,
+    `"pinky"`) to True when raised. Returns None when fewer than 21 valid landmarks
+    are provided or the palm is collapsed.
     """
     if points is None or len(points) < 21:
         return None
@@ -202,11 +208,17 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
     if palm_size < 1e-6:
         return None
 
-    raised = 0
+    states: dict[str, bool] = {
+        "thumb": False,
+        "index": False,
+        "middle": False,
+        "ring": False,
+        "pinky": False,
+    }
 
     # Four fingers (index, middle, ring, pinky): radially extended beyond PIP & DIP,
     # and straight enough at PIP (not hooked/curled into the palm).
-    for mcp_i, pip_i, dip_i, tip_i in _FINGER_JOINTS:
+    for name, (mcp_i, pip_i, dip_i, tip_i) in zip(_FINGER_NAMES, _FINGER_JOINTS):
         mcp, pip, dip, tip = coords[mcp_i], coords[pip_i], coords[dip_i], coords[tip_i]
         tip_w = math.dist(tip, wrist)
         pip_w = math.dist(pip, wrist)
@@ -220,7 +232,7 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
             and tip_m > pip_m * 1.20
             and cos_pip > 0.35
         ):
-            raised += 1
+            states[name] = True
 
     # Thumb: compare tip against pinky knuckle and the palm's lateral axis (pinky -> index),
     # which automatically adapts to left/right hands, palm/back-of-hand, and hand tilt.
@@ -245,7 +257,7 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
             and lateral_clear > 0.05 * palm_size
             and thumb_cos > 0.25
         ):
-            raised += 1
+            states["thumb"] = True
     else:
         # Edge-on fallback where index and pinky knuckles overlap in 2D.
         tip_w = math.dist(thumb_tip, wrist)
@@ -259,9 +271,73 @@ def count_fingers(points: Sequence, handedness: str | None = None) -> int | None
             and tip_to_index > 0.35 * palm_size
             and thumb_cos > 0.40
         ):
-            raised += 1
+            states["thumb"] = True
 
-    return raised
+    return coords, palm_size, states
+
+
+def count_fingers(points: Sequence, handedness: str | None = None) -> int | None:
+    """Count raised fingers (0 to 5) from MediaPipe's 21 hand landmarks.
+
+    Geometry-aware (works on upright frames after `camera_rotate = 180`, left or right
+    hands, palm or back of hand, thumbs up/down, and moderately tilted hands). Returns
+    None when fewer than 21 valid landmarks are provided.
+    """
+    got = _finger_states(points, handedness=handedness)
+    if got is None:
+        return None
+    _, _, states = got
+    return sum(states.values())
+
+
+def classify_landmarks_sign(
+    points: Sequence,
+    handedness: str | None = None,
+) -> tuple[str | None, float]:
+    """Classify unambiguous hand signs purely from 21 hand landmarks.
+
+    Used as a fallback when MediaPipe's canned gesture classifier misses in dim or
+    angled light. Leaves 3-finger (`index+middle+ring`) and 4-finger
+    (`index+middle+ring+pinky`) poses as `(None, 0.0)` so Air Macros are never blocked.
+    """
+    got = _finger_states(points, handedness=handedness)
+    if got is None:
+        return None, 0.0
+    coords, palm_size, states = got
+    raised = frozenset(name for name, up in states.items() if up)
+    thumb_mcp, thumb_tip = coords[2], coords[4]
+    index_mcp, index_tip = coords[5], coords[8]
+    middle_mcp, middle_tip = coords[9], coords[12]
+
+    if raised == frozenset(("thumb",)):
+        if thumb_tip[1] < thumb_mcp[1] - 0.18 * palm_size and thumb_tip[1] < index_mcp[1]:
+            return "thumbs_up", 0.65
+        return None, 0.0
+
+    if raised == frozenset(("index",)):
+        if index_tip[1] < index_mcp[1] - 0.35 * palm_size:
+            return "point", 0.65
+        return None, 0.0
+
+    if raised == frozenset(("index", "middle")):
+        if (
+            index_tip[1] < index_mcp[1] - 0.30 * palm_size
+            and middle_tip[1] < middle_mcp[1] - 0.30 * palm_size
+            and math.dist(index_tip, middle_tip) >= 0.25 * palm_size
+        ):
+            return "victory", 0.65
+        return None, 0.0
+
+    if raised == frozenset(("thumb", "index", "pinky")):
+        return "love", 0.68
+
+    if len(raised) == 5:
+        return "palm", 0.65
+
+    if not raised:
+        return "fist", 0.65
+
+    return None, 0.0
 
 
 def _pose_point(keypoints: Sequence, index: int, min_score: float) -> tuple[float, float] | None:

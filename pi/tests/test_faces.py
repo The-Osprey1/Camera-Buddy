@@ -1045,3 +1045,98 @@ def test_face_engine_find_downscales_full_frame_and_rescales_box_and_landmarks()
     assert found[0].box == pytest.approx((200.0, 120.0, 80.0, 100.0))
     assert found[0].row[4:14:2] == pytest.approx([224.0, 256.0, 240.0, 228.0, 252.0])
     assert found[0].row[5:14:2] == pytest.approx([156.0, 156.0, 180.0, 200.0, 200.0])
+
+
+def _install_fake_onnxruntime(monkeypatch, *, fail_load=False, calls=None):
+    recorded = calls if calls is not None else {}
+
+    class FakeSessionOptions:
+        def __init__(self):
+            self.intra_op_num_threads = None
+            self.inter_op_num_threads = None
+            self.graph_optimization_level = None
+
+    class FakeGraphOpt:
+        ORT_ENABLE_ALL = 99
+
+    class FakeInput:
+        name = "input"
+
+    class FakeSession:
+        def __init__(self, path, sess_options=None, providers=None):
+            if fail_load:
+                raise RuntimeError("ort load failed")
+            recorded.setdefault("sessions", []).append((path, sess_options, providers))
+            self.path = path
+
+        def get_inputs(self):
+            return [FakeInput()]
+
+        def run(self, _outputs, inputs):
+            arr = next(iter(inputs.values()))
+            recorded.setdefault("runs", []).append((self.path, arr.shape, arr.dtype))
+            if faces.STRONG_RECOGNIZER in self.path:
+                return [unit_vec(512, 0).reshape(1, 512)]
+            if faces.SILENT_FAS_V2 in self.path or faces.SILENT_FAS_V1SE in self.path:
+                return [np.array([[0.0, 3.0, 0.0]], dtype=np.float32)]
+            return [np.array([[2.5, -1.0]], dtype=np.float32)]
+
+    ort = types.ModuleType("onnxruntime")
+    ort.SessionOptions = FakeSessionOptions
+    ort.GraphOptimizationLevel = FakeGraphOpt
+    ort.InferenceSession = FakeSession
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    return recorded
+
+
+def test_onnx_runner_opencv_fallback_when_ort_missing_or_fails(tmp_path, monkeypatch):
+    _install_fake_cv2(monkeypatch)
+    import cv2
+
+    model_path = tmp_path / faces.REAL_FACE
+    model_path.write_bytes(b"fake-onnx")
+    blob = np.zeros((1, 3, 128, 128), dtype=np.float32)
+
+    # Absent onnxruntime -> transparent OpenCV fallback.
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    runner_missing = faces._OnnxRunner(model_path, cv2)
+    assert runner_missing.backend == "opencv"
+    out_missing = runner_missing.forward(blob)
+    assert out_missing.shape == (1, 2) and out_missing.dtype == np.float32
+
+    # Failing onnxruntime load -> transparent OpenCV fallback.
+    _install_fake_onnxruntime(monkeypatch, fail_load=True)
+    runner_fail = faces._OnnxRunner(model_path, cv2)
+    assert runner_fail.backend == "opencv"
+    out_fail = runner_fail.forward(blob)
+    assert out_fail.shape == (1, 2) and out_fail.dtype == np.float32
+
+
+def test_face_engine_uses_onnxruntime_and_reports_backend(tmp_path, monkeypatch):
+    _seed_base_models(tmp_path)
+    for name in faces.OPTIONAL_MODEL_FILES:
+        (tmp_path / name).write_bytes(b"fake-onnx")
+    _install_fake_cv2(monkeypatch)
+
+    # Without onnxruntime -> backend is "opencv".
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    eng_cv = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"))
+    assert eng_cv.loaded_models["backend"] == "opencv"
+    assert eng_cv.benchmark(runs=2)["backend"] == "opencv"
+
+    # With onnxruntime -> backend is "onnxruntime" and session options match Pi 4B tuning.
+    recorded = _install_fake_onnxruntime(monkeypatch)
+    eng_ort = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"))
+    assert eng_ort.loaded_models["backend"] == "onnxruntime"
+    assert eng_ort.benchmark(runs=2)["backend"] == "onnxruntime"
+    assert eng_ort.real_net.backend == "onnxruntime"
+    assert eng_ort.strong_net.backend == "onnxruntime"
+    assert all(net.backend == "onnxruntime" for _, _, net in eng_ort.silent_fas_nets)
+    assert len(recorded["sessions"]) == 4
+    for _path, opts, providers in recorded["sessions"]:
+        assert opts.intra_op_num_threads == 4
+        assert opts.inter_op_num_threads == 1
+        assert opts.graph_optimization_level == 99
+        assert providers == ["CPUExecutionProvider"]
+    assert eng_ort.describe(IMAGE, make_face()).shape == (512,)
+    assert eng_ort.real_score(IMAGE, make_face()) > 2.0

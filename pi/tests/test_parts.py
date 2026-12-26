@@ -559,3 +559,57 @@ def test_receive_pin_and_toggle_pause_are_thread_safe(tmp_path):
     assert errors == []
     assert app.unlock.pin == "2468"
     assert helper.sent.count(protocol.PIN_OK) == 1
+
+
+def test_camera_low_light_and_headroom_defaults_and_validation(tmp_path):
+    from pathlib import Path
+
+    # Defaults match upgraded Pi 4B headroom settings and safe dual_stream=False.
+    defaults = config.Settings()
+    assert defaults.camera.dual_stream is False
+    assert defaults.camera.low_light_isp is True
+    assert defaults.camera.low_light_ev_boost == pytest.approx(0.75)
+    assert defaults.gestures.hand_input_size == 320
+    assert defaults.gestures.hand_fps == pytest.approx(15.0)
+    assert defaults.gestures.hand_idle_fps == pytest.approx(6.0)
+    assert defaults.expressions.fps == pytest.approx(10.0)
+    assert defaults.objects.idle_seconds == pytest.approx(10.0)
+
+    # config.example.toml stays in lockstep with config.py defaults.
+    example = config.load(Path(__file__).resolve().parents[1] / "config.example.toml")
+    assert example.camera.dual_stream == defaults.camera.dual_stream
+    assert example.camera.low_light_isp == defaults.camera.low_light_isp
+    assert example.camera.low_light_ev_boost == pytest.approx(defaults.camera.low_light_ev_boost)
+    assert example.gestures.hand_input_size == defaults.gestures.hand_input_size
+    assert example.gestures.hand_fps == pytest.approx(defaults.gestures.hand_fps)
+    assert example.gestures.hand_idle_fps == pytest.approx(defaults.gestures.hand_idle_fps)
+    assert example.expressions.fps == pytest.approx(defaults.expressions.fps)
+    assert example.objects.idle_seconds == pytest.approx(defaults.objects.idle_seconds)
+
+    # Backward compat: older config without new [camera] keys loads cleanly with defaults.
+    f = tmp_path / "c.toml"
+    f.write_text("[camera]\ndual_stream = false\n")
+    loaded = config.load(f)
+    assert loaded.camera.low_light_isp is True
+    assert loaded.camera.low_light_ev_boost == pytest.approx(0.75)
+
+    # Valid boundary overrides.
+    for ev in (0.0, 2.0, 1):
+        f.write_text(f"[camera]\nlow_light_isp = false\nlow_light_ev_boost = {ev}\n")
+        cfg = config.load(f)
+        assert cfg.camera.low_light_isp is False
+        assert cfg.camera.low_light_ev_boost == pytest.approx(float(ev))
+
+    # Reject invalid types, booleans, non-finite numbers, and out-of-range EV boost.
+    for bad in (
+        "[camera]\nlow_light_isp = 1\n",
+        "[camera]\nlow_light_isp = 'yes'\n",
+        "[camera]\nlow_light_ev_boost = -0.1\n",
+        "[camera]\nlow_light_ev_boost = 2.1\n",
+        "[camera]\nlow_light_ev_boost = nan\n",
+        "[camera]\nlow_light_ev_boost = inf\n",
+        "[camera]\nlow_light_ev_boost = true\n",
+    ):
+        f.write_text(bad)
+        with pytest.raises(ValueError):
+            config.load(f)

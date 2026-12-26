@@ -669,7 +669,7 @@ def test_webcam_test_cli_camera_flag_stays_dry_run(monkeypatch, capsys):
     camera_module = types.ModuleType("desk_presence.camera")
 
     class FakeCam:
-        def __init__(self, model, rotate=0):
+        def __init__(self, model, rotate=0, low_light_isp=True, low_light_ev_boost=0.75):
             pass
 
         def frames(self):

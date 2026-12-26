@@ -101,11 +101,11 @@ class GestureSettings:
     hand_tracking: bool = True
     hand_python: str = "/opt/desk-presence/hands-venv/bin/python"
     hand_model: str = "/opt/desk-presence/models/gesture_recognizer.task"
-    hand_fps: float = 10.0
-    hand_input_size: int = 256
+    hand_fps: float = 15.0
+    hand_input_size: int = 320
     hand_pose_gate: bool = True
     hand_missing_wrist_mode: str = "probe"
-    hand_idle_fps: float = 5.0
+    hand_idle_fps: float = 6.0
     hand_gate_grace_seconds: float = 2.0
     hand_roi_enabled: bool = True
     hand_roi_padding: float = 0.5
@@ -143,6 +143,8 @@ class AirMacroSettings:
 class CameraSettings:
     dual_stream: bool = False
     highres_size: list[int] = field(default_factory=lambda: [2028, 1520])
+    low_light_isp: bool = True
+    low_light_ev_boost: float = 0.75
 
 
 @dataclass
@@ -196,7 +198,7 @@ class GameSettings:
 @dataclass
 class ExpressionSettings:
     enabled: bool = True
-    fps: float = 6.0
+    fps: float = 10.0
     input_size: int = 192
     model: str = "/opt/desk-presence/models/face_landmarker.task"
     max_turn: float = 0.22
@@ -234,7 +236,7 @@ class ObjectSettings:
     practice_mode: bool = True
     model: str = "/opt/desk-presence/models/object_detection_nanodet_2022nov.onnx"
     fps: float = 1.5
-    idle_seconds: float = 30.0
+    idle_seconds: float = 10.0
     threads: int = 2
     phone_threshold: float = 0.45
     cup_threshold: float = 0.40
@@ -589,6 +591,8 @@ def _validate_gestures(g: GestureSettings) -> None:
 
 def _validate_camera(cam: CameraSettings) -> None:
     require_bool("camera.dual_stream", cam.dual_stream)
+    require_bool("camera.low_light_isp", cam.low_light_isp)
+    require_float("camera.low_light_ev_boost", cam.low_light_ev_boost, low=0.0, high=2.0)
     size = cam.highres_size
     if not isinstance(size, (list, tuple)) or len(size) != 2:
         raise ValueError("camera.highres_size must be a 2-element list [width, height]")

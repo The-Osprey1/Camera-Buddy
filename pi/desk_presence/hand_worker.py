@@ -15,7 +15,14 @@ import math
 import os
 import sys
 
-from desk_presence.hands import SIGNS, Hand, count_fingers, encode_hands, read_frame
+from desk_presence.hands import (
+    SIGNS,
+    Hand,
+    classify_landmarks_sign,
+    count_fingers,
+    encode_hands,
+    read_frame,
+)
 from desk_presence.worker import enhance_low_light, isolate_protocol_stdout
 
 # The recognizer's own thresholds: how sure it must be that there's a hand, that it's
@@ -55,6 +62,10 @@ def hands_from(result) -> list[Hand]:
             raw_side = getattr(handedness_list[i][0], "category_name", "")
             if isinstance(raw_side, str) and raw_side.lower() in ("left", "right"):
                 handedness = raw_side.lower()
+        if sign is None or score < 0.45:
+            fb_sign, fb_score = classify_landmarks_sign(points, handedness=handedness)
+            if fb_sign is not None:
+                sign, score = fb_sign, fb_score
         fingers = count_fingers(points, handedness=handedness)
         x0, x1 = min(xs), max(xs)
         y0, y1 = min(ys), max(ys)
