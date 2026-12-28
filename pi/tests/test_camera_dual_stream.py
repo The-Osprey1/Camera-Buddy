@@ -256,11 +256,11 @@ def _install_fake_picamera(
             idx[0] += 1
             return m
 
-        def capture_metadata(self):
+        def capture_metadata(self, wait=None):
             state["capture_metadata_calls"] += 1
             return self._next_meta()
 
-        def capture_request(self):
+        def capture_request(self, wait=None):
             state["capture_request_calls"] += 1
             return FakeRequest(self._next_meta())
 
@@ -567,13 +567,19 @@ def test_cli_run_camera_wires_dual_stream_when_enabled(monkeypatch):
 
     # Default (dual_stream=False): preserves original PoseCamera / frames signature.
     cli.run_camera(config.Settings(), "run", None)
-    assert seen["init_kwargs"] == {"rotate": 180}
+    assert seen["init_kwargs"] == {"rotate": 180, "low_light_isp": True, "low_light_ev_boost": 0.75}
     assert set(seen["frames_kwargs"]) == {"wants_images"}
 
     # Enabled (dual_stream=True): passes dual_stream, highres_size, and wants_highres.
     s = config.Settings(camera=config.CameraSettings(dual_stream=True, highres_size=[2028, 1520]))
     cli.run_camera(s, "run", None)
-    assert seen["init_kwargs"] == {"rotate": 180, "dual_stream": True, "highres_size": (2028, 1520)}
+    assert seen["init_kwargs"] == {
+        "rotate": 180,
+        "low_light_isp": True,
+        "low_light_ev_boost": 0.75,
+        "dual_stream": True,
+        "highres_size": (2028, 1520),
+    }
     assert set(seen["frames_kwargs"]) == {"wants_images", "wants_highres"}
 
 

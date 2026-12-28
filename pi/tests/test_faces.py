@@ -160,6 +160,57 @@ def test_a_missing_shoulder_in_the_middle_of_the_picture_still_refuses():
     assert faces.body_fit(face_box(), body, 0.3, 0.12)[0] == "no_shoulders"
 
 
+def test_bottom_edge_cropped_shoulders_allowed_when_enrolled_and_guarded():
+    # Low-angle desk camera: face sits low enough that predicted shoulders pass 1 - EDGE_MARGIN.
+    def low_body(shoulders=(), head_count=5, nose_y=0.75):
+        b = person(shoulder_y=nose_y + 0.2)
+        b.keypoints[5] = (0.0, 0.0, 0.0)
+        b.keypoints[6] = (0.0, 0.0, 0.0)
+        for idx, val in shoulders:
+            b.keypoints[idx] = val
+        for idx in range(head_count, 5):
+            b.keypoints[idx] = (0.0, 0.0, 0.0)
+        return b
+
+    box = face_box(nose_y=0.75, width=0.14)  # pred_shoulder_y ~= 1.01 >= 0.96
+
+    # 1. Both shoulders cropped below bottom edge: accepted with enrolled width and >= 3 head pts.
+    body_zero = low_body(head_count=3)
+    assert faces.body_fit(box, body_zero, 0.3, 0.14) == ("", None, pytest.approx(1.0))
+
+    # 2. One shoulder visible and mirrored hidden shoulder sits in the middle of the frame.
+    body_one_mid = low_body(shoulders=[(6, (0.65, 0.95, 0.9))], head_count=3)
+    assert faces.body_fit(box, body_one_mid, 0.3, 0.14) == ("", None, pytest.approx(1.0))
+
+    # 3. Never relaxed during enrollment (usual_width=None).
+    assert faces.body_fit(box, body_zero, 0.3, None)[0] == "no_shoulders"
+    assert faces.body_fit(box, body_one_mid, 0.3, None)[0] == "no_shoulders"
+
+    # 4. Photo too big or too small is still rejected against enrolled width.
+    big_box = face_box(nose_y=0.75, width=0.25)
+    assert faces.body_fit(big_box, body_zero, 0.3, 0.14)[0] == "bigger_than_usual"
+    small_body = low_body(head_count=3, nose_y=0.84)
+    small_box = face_box(nose_y=0.84, width=0.07)  # pred_shoulder_y ~= 0.97 >= 0.96, ratio 0.5
+    assert faces.body_fit(small_box, small_body, 0.3, 0.14)[0] == "smaller_than_usual"
+
+    # 5. Rejected when head is in top/middle of frame (shoulders should be visible).
+    mid_body = person(shoulder_y=0.6)
+    mid_body.keypoints[5] = (0.0, 0.0, 0.0)
+    mid_body.keypoints[6] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(nose_y=0.4, width=0.12), mid_body, 0.3, 0.12)[0] == "no_shoulders"
+
+    top_body = person(shoulder_y=0.35)
+    top_body.keypoints[5] = (0.0, 0.0, 0.0)
+    top_body.keypoints[6] = (0.0, 0.0, 0.0)
+    assert faces.body_fit(face_box(nose_y=0.15, width=0.12), top_body, 0.3, 0.12)[0] == "no_shoulders"
+
+    # 6. Rejected with fewer than 3 visible head landmarks.
+    two_pts_zero = low_body(head_count=2)
+    two_pts_one = low_body(shoulders=[(6, (0.65, 0.95, 0.9))], head_count=2)
+    assert faces.body_fit(box, two_pts_zero, 0.3, 0.14)[0] == "no_shoulders"
+    assert faces.body_fit(box, two_pts_one, 0.3, 0.14)[0] == "no_shoulders"
+
+
 def test_look_finds_you():
     engine = FakeEngine()
     check, vector = faces.look(engine, IMAGE, person(), 0.3, faceprint())
@@ -364,6 +415,12 @@ def test_assess_facing_accepts_frontal_slight_turn_and_rotated_level_pose():
     a_desk = faces.assess_facing(desk)
     assert a_desk.facing and abs(a_desk.yaw_ratio - 0.20) < 0.02 and abs(a_desk.roll_deg - 12.0) < 0.5
 
+    # Desk-offset yaw (0.40) accepted with new 0.45 default; side profile (0.50) rejected.
+    offset = make_face(yaw_shift=0.40, roll_deg=0.0, pitch_ratio=0.50)
+    a_offset = faces.assess_facing(offset)
+    assert a_offset.facing and abs(a_offset.yaw_ratio - 0.40) < 0.02
+    assert faces.assess_facing(make_face(yaw_shift=-0.40)).facing
+
     # Swapped eye order (mirrored) still evaluates cleanly.
     swapped = make_face(yaw_shift=0.0, roll_deg=5.0, pitch_ratio=0.5, swap_eyes=True)
     assert faces.assess_facing(swapped).facing
@@ -447,6 +504,73 @@ def test_silent_fas_box_margin_and_fusion():
     assert faces.fuse_spoof_scores([0.8, -3.0]) < 0.0
     assert faces.fuse_spoof_scores([2.0, 1.8], silent_score=-2.5) == pytest.approx(-2.5)
     assert faces.fuse_spoof_scores([3.0, 3.0], silent_score=2.0) == pytest.approx(2.5)
+    # Mild indoor tight-crop wobble is overridden by strong wide-crop + SilentFAS consensus.
+    assert faces.fuse_spoof_scores([-0.8, 7.3], silent_score=8.0) > 5.0
+    assert faces.fuse_spoof_scores([-0.3, 2.7], silent_score=5.9) > 3.5
+    # Strong 3-model evening-light consensus overrides moderate legacy tight-crop wobble.
+    assert faces.fuse_spoof_scores([-1.9, 0.9], silent_score=7.1) > 0.0
+    assert faces.fuse_spoof_scores([-2.2, 3.3], silent_score=7.9) > 0.0
+    # High-confidence SilentFAS monitor-glare consensus (exact 7.2 lux live frame).
+    assert faces.fuse_spoof_scores([-1.8, -0.2], silent_score=7.0) > 0.0
+    # Strict spoof rejection: severe tight spoof, negative wide crop, negative or weak SilentFAS veto.
+    assert faces.fuse_spoof_scores([-2.2, -0.3], silent_score=7.1) < 0.0
+    assert faces.fuse_spoof_scores([-1.8, -0.6], silent_score=7.0) < 0.0
+    assert faces.fuse_spoof_scores([-1.8, -0.2], silent_score=5.0) < 0.0
+    assert faces.fuse_spoof_scores([-1.9, 2.0], silent_score=-0.5) < 0.0
+    assert faces.fuse_spoof_scores([-3.5, 2.0], silent_score=7.1) < 0.0
+    assert faces.fuse_spoof_scores([-2.2, 0.2], silent_score=2.5) < 0.0
+    assert faces.fuse_spoof_scores([-3.5, 7.0], silent_score=8.0) < 0.0
+    assert faces.fuse_spoof_scores([-0.5, -1.0], silent_score=8.0) < 0.0
+    assert faces.fuse_spoof_scores([-0.5, 5.0], silent_score=1.5) < 0.0
+
+
+def test_landmark_geometry_allows_foreshortened_desk_angle_and_rejects_collapsed():
+    def with_eye_ratio(ratio: float) -> Face:
+        x, y, w, h = 100.0, 100.0, 100.0, 120.0
+        cx, ey = x + w / 2.0, y + 40.0
+        ed = w * ratio
+        row = np.array(
+            [x, y, w, h, cx - ed / 2.0, ey, cx + ed / 2.0, ey, cx, ey + 25.0, cx - 12.0, ey + 55.0, cx + 12.0, ey + 55.0, 0.95],
+            dtype=np.float32,
+        )
+        return Face((x, y, w, h), 0.95, row)
+
+    assert faces.landmark_geometry_ok(with_eye_ratio(0.15)) == (True, "")
+    assert faces.landmark_geometry_ok(with_eye_ratio(0.08)) == (False, "landmarks_invalid")
+    assert faces.landmark_geometry_ok(with_eye_ratio(0.0)) == (False, "landmarks_invalid")
+
+
+def test_steady_unlock_body_bridges_brief_shoulder_dropout_and_resets_on_shift(tmp_path):
+    from desk_presence.app import DeskPresence
+    from desk_presence.events import EventLog
+    from desk_presence.keyboard import PracticeKeyboard
+    from test_parts import FakeHelper
+
+    settings = config.Settings(event_log=str(tmp_path / "events.jsonl"))
+    app = DeskPresence(settings, PracticeKeyboard(), FakeHelper(), EventLog(settings.event_log), clock=lambda: 0.0)
+    full = person(x=0.5)
+    # Seed valid shoulders at t=1.0
+    out0 = app._steady_unlock_body(full, 1.0, 0.3)
+    assert out0.visible(5, 0.3) and out0.visible(6, 0.3)
+
+    # Drop both shoulders 0.6s later (head steady): cached shoulders fill in cleanly.
+    dropped = person(x=0.5)
+    dropped.keypoints[5] = (0.0, 0.0, 0.0)
+    dropped.keypoints[6] = (0.0, 0.0, 0.0)
+    bridged = app._steady_unlock_body(dropped, 1.6, 0.3)
+    assert bridged.visible(5, 0.3) and bridged.visible(6, 0.3)
+
+    # Past 1.0s expiry: shoulders are no longer substituted.
+    expired = app._steady_unlock_body(dropped, 2.2, 0.3)
+    assert not expired.visible(5, 0.3) and not expired.visible(6, 0.3)
+
+    # Head jump > 0.15 clears cached shoulders immediately.
+    app._steady_unlock_body(full, 3.0, 0.3)
+    shifted = person(x=0.75)
+    shifted.keypoints[5] = (0.0, 0.0, 0.0)
+    shifted.keypoints[6] = (0.0, 0.0, 0.0)
+    cleared = app._steady_unlock_body(shifted, 3.2, 0.3)
+    assert not cleared.visible(5, 0.3) and not cleared.visible(6, 0.3)
 
 
 def test_temporal_anti_spoof_frozen_frames_attacks_and_recovery():
@@ -622,6 +746,8 @@ def test_unlock_config_backward_compat_and_validation(tmp_path):
     assert s.unlock.match_top_k == 3
     assert s.unlock.facing_check is True
     assert s.unlock.anti_spoof_multicrop is True
+    assert s.unlock.max_yaw_ratio == pytest.approx(0.45)
+    assert s.unlock.min_unlock_sharpness == pytest.approx(12.0)
 
     # Invalid values, bools, nan/inf, and out-of-range settings must be rejected.
     bad_configs = [
@@ -639,6 +765,11 @@ def test_unlock_config_backward_compat_and_validation(tmp_path):
         "[unlock]\nmin_pitch_ratio = 0.8\nmax_pitch_ratio = 0.5\n",
         "[unlock]\nmin_enroll_sharpness = -1.0\n",
         "[unlock]\nmin_enroll_sharpness = inf\n",
+        "[unlock]\nmin_unlock_sharpness = -1.0\n",
+        "[unlock]\nmin_unlock_sharpness = 1000.1\n",
+        "[unlock]\nmin_unlock_sharpness = nan\n",
+        "[unlock]\nmin_unlock_sharpness = inf\n",
+        "[unlock]\nmin_unlock_sharpness = true\n",
         "[unlock]\nreal_face_threshold = nan\n",
         "[unlock]\nmatch_threshold = 0.0\n",
         "[unlock]\nmatch_threshold = 1.5\n",
@@ -793,3 +924,279 @@ def test_look_skips_crop_for_small_image():
     check, vec = faces.look(eng, small_img, person(), 0.3, faceprint())
     assert eng.shapes == [(200, 300)]
     assert check.usable and vec is not None
+
+
+def test_look_skips_blurred_textured_frame_without_burning_fake_strikes():
+    from desk_presence.presence import Observation, State
+    from desk_presence.unlock import UnlockPolicy
+
+    # Smooth gradient face region: real pixel variation (std >> 1) but near-zero sharpness.
+    blurred = np.zeros((H, W, 3), dtype=np.uint8)
+    ramp = np.linspace(40, 200, W, dtype=np.uint8)
+    blurred[:, :, :] = ramp[None, :, None]
+
+    # High-frequency checkerboard face region: sharp (sharpness >> 12).
+    sharp = np.zeros((H, W, 3), dtype=np.uint8)
+    sharp[::2, ::2] = 220
+    sharp[1::2, 1::2] = 40
+
+    class CountingSpoofEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.real_calls = 0
+
+        def real_score(self, _image, _face):
+            self.real_calls += 1
+            return -2.5  # would burn a fake strike if reached
+
+    eng = CountingSpoofEngine()
+    spoof = faces.TemporalAntiSpoof()
+    unlock = UnlockSettings(min_unlock_sharpness=12.0, fake_frames=2)
+    policy = UnlockPolicy(unlock, enrolled=True, live=False)
+    policy.note_lock(0.0)
+
+    # 1. Blurred textured frame is skipped as too_blurry BEFORE anti-spoof and burns 0 strikes.
+    check_blur, vec_blur = faces.look(eng, blurred, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.0)
+    assert check_blur.found and check_blur.too_blurry and not check_blur.usable
+    assert check_blur.spoof_reason == "too_blurry" and check_blur.real_score is None
+    assert vec_blur is None and eng.real_calls == 0
+
+    obs = Observation(time=1.0, state=State.SEATED, second_person=False)
+    decisions = policy.step(obs, check_blur, None, paused=False)
+    assert decisions == [] and policy.fakes == 0 and policy.streak == []
+
+    # 2. Sharp textured frame passes blur gate and reaches anti-spoof normally.
+    check_sharp, vec_sharp = faces.look(eng, sharp, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.2)
+    assert check_sharp.usable and not check_sharp.too_blurry
+    assert check_sharp.real_score == pytest.approx(-2.5) and eng.real_calls == 1 and vec_sharp is not None
+
+    # 3. Blank flat synthetic image (std == 0) remains safe and reaches anti-spoof.
+    check_flat, _ = faces.look(eng, IMAGE, person(), 0.3, faceprint(), unlock=unlock, temporal_spoof=spoof, now=1.4)
+    assert check_flat.usable and not check_flat.too_blurry
+    assert eng.real_calls == 2
+
+    # 4. Setting min_unlock_sharpness=0 disables the blur gate on textured frames too.
+    check_off, _ = faces.look(
+        eng, blurred, person(), 0.3, faceprint(),
+        unlock=UnlockSettings(min_unlock_sharpness=0.0), temporal_spoof=spoof, now=1.6,
+    )
+    assert check_off.usable and eng.real_calls == 3
+
+
+def test_real_score_silent_early_exit_and_multicrop_fast_path(tmp_path, monkeypatch):
+    _seed_base_models(tmp_path)
+    for name in faces.OPTIONAL_MODEL_FILES:
+        (tmp_path / name).write_bytes(b"fake-onnx")
+    _install_fake_cv2(monkeypatch)
+
+    eng = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto", anti_spoof_multicrop=True))
+    assert eng.anti_spoof_multicrop and len(eng.silent_fas_nets) == 2
+    sample = make_face()
+
+    primary_calls: list[float] = []
+    silent_value: list[float | None] = [-2.5]
+    primary_map = {1.5: 2.0, 2.0: 1.8}
+
+    def fake_primary(_image, _face, scale):
+        primary_calls.append(scale)
+        return primary_map[scale]
+
+    def fake_silent(_image, _face):
+        return silent_value[0]
+
+    monkeypatch.setattr(eng, "_real_score_primary", fake_primary)
+    monkeypatch.setattr(eng, "_real_score_silent_fas", fake_silent)
+
+    # a) Negative SilentFAS early-exits with 0 MiniFAS primary calls.
+    score = eng.real_score(IMAGE, sample)
+    assert score == pytest.approx(-2.5)
+    assert primary_calls == []
+    assert eng.last_real_parts == {"silent": -2.5}
+
+    # b) Strong real consensus (silent >= 3.0 and tight >= 1.5) skips crop_2.0.
+    primary_calls.clear()
+    silent_value[0] = 4.0
+    primary_map[1.5] = 2.0
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5]
+    assert eng.last_real_parts == {"crop_1.5": 2.0, "silent": 4.0}
+    assert score == pytest.approx(faces.fuse_spoof_scores([2.0], 4.0))
+
+    # c) Borderline / negative tight crop runs full multi-crop (both 1.5 and 2.0).
+    primary_calls.clear()
+    silent_value[0] = 5.0
+    primary_map[1.5] = -0.3
+    primary_map[2.0] = 2.7
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5, 2.0]
+    assert eng.last_real_parts == {"crop_1.5": -0.3, "crop_2.0": 2.7, "silent": 5.0}
+    assert score == pytest.approx(faces.fuse_spoof_scores([-0.3, 2.7], 5.0))
+
+    # d) Mild positive SilentFAS (< 3.0) also runs full multi-crop.
+    primary_calls.clear()
+    silent_value[0] = 2.2
+    primary_map[1.5] = 2.5
+    primary_map[2.0] = 2.0
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5, 2.0]
+    assert eng.last_real_parts == {"crop_1.5": 2.5, "crop_2.0": 2.0, "silent": 2.2}
+    assert score == pytest.approx(faces.fuse_spoof_scores([2.5, 2.0], 2.2))
+
+    # e) When silent returns None, runs both crops without a "silent" key.
+    primary_calls.clear()
+    silent_value[0] = None
+    score = eng.real_score(IMAGE, sample)
+    assert primary_calls == [1.5, 2.0]
+    assert eng.last_real_parts == {"crop_1.5": 2.5, "crop_2.0": 2.0}
+    assert score == pytest.approx(faces.fuse_spoof_scores([2.5, 2.0], None))
+
+    # f) When anti_spoof_multicrop is False, only runs crop_1.5 and never SilentFAS.
+    eng.anti_spoof_multicrop = False
+    primary_calls.clear()
+    silent_called = False
+
+    def fail_silent(_image, _face):
+        nonlocal silent_called
+        silent_called = True
+        return -5.0
+
+    monkeypatch.setattr(eng, "_real_score_silent_fas", fail_silent)
+    primary_map[1.5] = 1.9
+    score = eng.real_score(IMAGE, sample)
+    assert not silent_called and primary_calls == [1.5]
+    assert eng.last_real_parts == {"crop_1.5": 1.9}
+    assert score == pytest.approx(1.9)
+
+
+def test_face_engine_find_downscales_full_frame_and_rescales_box_and_landmarks():
+    seen = {}
+
+    class FakeDetector:
+        def setInputSize(self, size):
+            seen["input_size"] = size
+
+        def detect(self, img):
+            seen["img_shape"] = img.shape[:2]
+            # Box + 5 landmarks in 320x240 space
+            row = np.array([
+                100.0, 60.0, 40.0, 50.0,
+                112.0, 78.0, 128.0, 78.0, 120.0, 90.0, 114.0, 100.0, 126.0, 100.0,
+                0.95,
+            ], dtype=np.float32)
+            return 1, row.reshape(1, 15)
+
+    class FakeCV2:
+        INTER_AREA = 3
+
+        @staticmethod
+        def resize(img, size, interpolation=None):
+            seen["resize"] = size
+            return np.zeros((size[1], size[0], 3), dtype=img.dtype)
+
+    eng = object.__new__(faces.FaceEngine)
+    eng.cv2 = FakeCV2()
+    eng.detector = FakeDetector()
+
+    found = eng.find(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert seen["resize"] == (320, 240)
+    assert seen["input_size"] == (320, 240)
+    assert seen["img_shape"] == (240, 320)
+    assert len(found) == 1
+    assert found[0].box == pytest.approx((200.0, 120.0, 80.0, 100.0))
+    assert found[0].row[4:14:2] == pytest.approx([224.0, 256.0, 240.0, 228.0, 252.0])
+    assert found[0].row[5:14:2] == pytest.approx([156.0, 156.0, 180.0, 200.0, 200.0])
+
+
+def _install_fake_onnxruntime(monkeypatch, *, fail_load=False, calls=None):
+    recorded = calls if calls is not None else {}
+
+    class FakeSessionOptions:
+        def __init__(self):
+            self.intra_op_num_threads = None
+            self.inter_op_num_threads = None
+            self.graph_optimization_level = None
+
+    class FakeGraphOpt:
+        ORT_ENABLE_ALL = 99
+
+    class FakeInput:
+        name = "input"
+
+    class FakeSession:
+        def __init__(self, path, sess_options=None, providers=None):
+            if fail_load:
+                raise RuntimeError("ort load failed")
+            recorded.setdefault("sessions", []).append((path, sess_options, providers))
+            self.path = path
+
+        def get_inputs(self):
+            return [FakeInput()]
+
+        def run(self, _outputs, inputs):
+            arr = next(iter(inputs.values()))
+            recorded.setdefault("runs", []).append((self.path, arr.shape, arr.dtype))
+            if faces.STRONG_RECOGNIZER in self.path:
+                return [unit_vec(512, 0).reshape(1, 512)]
+            if faces.SILENT_FAS_V2 in self.path or faces.SILENT_FAS_V1SE in self.path:
+                return [np.array([[0.0, 3.0, 0.0]], dtype=np.float32)]
+            return [np.array([[2.5, -1.0]], dtype=np.float32)]
+
+    ort = types.ModuleType("onnxruntime")
+    ort.SessionOptions = FakeSessionOptions
+    ort.GraphOptimizationLevel = FakeGraphOpt
+    ort.InferenceSession = FakeSession
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    return recorded
+
+
+def test_onnx_runner_opencv_fallback_when_ort_missing_or_fails(tmp_path, monkeypatch):
+    _install_fake_cv2(monkeypatch)
+    import cv2
+
+    model_path = tmp_path / faces.REAL_FACE
+    model_path.write_bytes(b"fake-onnx")
+    blob = np.zeros((1, 3, 128, 128), dtype=np.float32)
+
+    # Absent onnxruntime -> transparent OpenCV fallback.
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    runner_missing = faces._OnnxRunner(model_path, cv2)
+    assert runner_missing.backend == "opencv"
+    out_missing = runner_missing.forward(blob)
+    assert out_missing.shape == (1, 2) and out_missing.dtype == np.float32
+
+    # Failing onnxruntime load -> transparent OpenCV fallback.
+    _install_fake_onnxruntime(monkeypatch, fail_load=True)
+    runner_fail = faces._OnnxRunner(model_path, cv2)
+    assert runner_fail.backend == "opencv"
+    out_fail = runner_fail.forward(blob)
+    assert out_fail.shape == (1, 2) and out_fail.dtype == np.float32
+
+
+def test_face_engine_uses_onnxruntime_and_reports_backend(tmp_path, monkeypatch):
+    _seed_base_models(tmp_path)
+    for name in faces.OPTIONAL_MODEL_FILES:
+        (tmp_path / name).write_bytes(b"fake-onnx")
+    _install_fake_cv2(monkeypatch)
+
+    # Without onnxruntime -> backend is "opencv".
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    eng_cv = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"))
+    assert eng_cv.loaded_models["backend"] == "opencv"
+    assert eng_cv.benchmark(runs=2)["backend"] == "opencv"
+
+    # With onnxruntime -> backend is "onnxruntime" and session options match Pi 4B tuning.
+    recorded = _install_fake_onnxruntime(monkeypatch)
+    eng_ort = faces.FaceEngine(str(tmp_path), unlock=UnlockSettings(face_model="auto"))
+    assert eng_ort.loaded_models["backend"] == "onnxruntime"
+    assert eng_ort.benchmark(runs=2)["backend"] == "onnxruntime"
+    assert eng_ort.real_net.backend == "onnxruntime"
+    assert eng_ort.strong_net.backend == "onnxruntime"
+    assert all(net.backend == "onnxruntime" for _, _, net in eng_ort.silent_fas_nets)
+    assert len(recorded["sessions"]) == 4
+    for _path, opts, providers in recorded["sessions"]:
+        assert opts.intra_op_num_threads == 4
+        assert opts.inter_op_num_threads == 1
+        assert opts.graph_optimization_level == 99
+        assert providers == ["CPUExecutionProvider"]
+    assert eng_ort.describe(IMAGE, make_face()).shape == (512,)
+    assert eng_ort.real_score(IMAGE, make_face()) > 2.0

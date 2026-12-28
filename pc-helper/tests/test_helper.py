@@ -256,6 +256,7 @@ def test_one_copy_runs_in_the_background_until_uninstalled(tmp_path):
     # What double-clicking start-helper.cmd does, with a pretend Startup folder and a signal of
     # its own, so a helper you're running on this PC keeps running.
     shutil.copy(HELPER, tmp_path)
+    shutil.copytree(HELPER.parent / "buddy_helper", tmp_path / "buddy_helper")
     startup = tmp_path / "Startup"
     link = startup / desk_helper.SHORTCUT_NAME
     env = dict(os.environ, DESK_HELPER_SIGNAL=f"Local\\DeskPresenceHelperTest{os.getpid()}")
@@ -1613,3 +1614,163 @@ def test_ui_host_runs_on_single_daemon_thread_and_handles_init_failure():
     assert broken_host.broken is True
     assert dimmer_errors == [1]
     assert broken_host.show_note("Nope", "Broken") is False
+
+
+def test_format_and_parse_vitals_protocol_matches_pi():
+    from buddy_helper import protocol as helper_protocol
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pi"))
+    from desk_presence import protocol as pi_protocol
+
+    assert helper_protocol.VITALS_PREFIX == pi_protocol.VITALS_PREFIX == "VITALS "
+    assert helper_protocol.VITALS_PATTERN.pattern == pi_protocol.VITALS_PATTERN.pattern
+
+    assert helper_protocol.format_vitals(42, 61) == "VITALS 42 61 - -"
+    assert helper_protocol.format_vitals(120, -5, 140, 200) == "VITALS 100 0 100 150"
+    assert helper_protocol.format_vitals(10, 20, -3, -9) == "VITALS 10 20 0 0"
+    assert helper_protocol.parse_vitals(b"VITALS 42 61 - -\n") == (42, 61, None, None)
+    assert helper_protocol.parse_vitals("VITALS 0 100 55 150") == (0, 100, 55, 150)
+
+    for bad in (
+        b"VITALS 101 50 - -\n",
+        b"VITALS 50 101 - -\n",
+        b"VITALS 50 50 101 -\n",
+        b"VITALS 50 50 - 151\n",
+        b"VITALS 05 50 - -\n",
+        b"VITALS 50 50 - -; cmd\n",
+        b"VITALS 50 50 - -\r\nPAUSE",
+        "VITALS 50 50 - - \u00e9",
+        b"VITALS 50 50 - -" + b" " * 30,
+    ):
+        assert helper_protocol.parse_vitals(bad) is None
+        assert pi_protocol.parse_vitals(bad) is None
+
+    for bad_arg in (True, False, 12.5, "12"):
+        with pytest.raises(ValueError):
+            helper_protocol.format_vitals(bad_arg, 50)  # type: ignore[arg-type]
+
+
+def test_pc_vitals_sampler_edge_handling():
+    from buddy_helper import win32
+
+    # First sample captures baseline and returns None; second computes CPU% delta (kernel includes idle).
+    times_seq = iter([
+        (1000, 2000, 500),  # baseline
+        (1500, 2800, 700),  # d_idle=500, d_kernel=800, d_user=200 -> total=1000, busy=500 -> 50%
+        (1500, 2800, 700),  # zero delta -> None
+        (1400, 2700, 600),  # negative delta (counter reset) -> None
+        (1600, 3000, 700),  # d_idle=200, d_kernel=300, d_user=100 -> total=400, busy=200 -> 50%
+    ])
+    mem_seq = iter([64, 150])  # second clamped to 100
+    sampler = win32.PcVitalsSampler(
+        times_reader=lambda: next(times_seq),
+        memory_reader=lambda: next(mem_seq),
+    )
+    assert sampler.sample() is None
+    assert sampler.sample() == (50, 64, None, None)
+    assert sampler.sample() is None
+    assert sampler.sample() is None
+    assert sampler.sample() == (50, 100, None, None)
+
+    # Erroring / invalid readers return None cleanly without raising.
+    def boom():
+        raise OSError("kernel error")
+
+    assert win32.PcVitalsSampler(times_reader=boom, memory_reader=lambda: 50).sample() is None
+    bad_mem = win32.PcVitalsSampler(
+        times_reader=lambda: (0, 100, 0),
+        memory_reader=boom,
+    )
+    assert bad_mem.sample() is None
+    assert bad_mem.sample() is None
+
+    bool_mem = win32.PcVitalsSampler(
+        times_reader=lambda: (0, 100, 0),
+        memory_reader=lambda: True,
+    )
+    assert bool_mem.sample() is None
+    assert bool_mem.sample() is None
+
+    # Live Windows smoke test: baseline returns None, then a second reading shortly after yields valid tuple or None.
+    if sys.platform == "win32":
+        live = win32.PcVitalsSampler()
+        assert live.sample() is None
+        time.sleep(0.05)
+        reading = live.sample()
+        if reading is not None:
+            cpu, ram, gpu, temp = reading
+            assert 0 <= cpu <= 100 and 0 <= ram <= 100 and gpu is None and temp is None
+
+
+def test_helper_emits_vitals_periodically(monkeypatch):
+    from buddy_helper import helper as helper_mod
+
+    pc = FakePC(monkeypatch)
+    mono = [100.0]
+    monkeypatch.setattr(helper_mod.time, "monotonic", lambda: mono[0])
+
+    samples = [
+        None,                 # t=100.0 (baseline)
+        (33, 58, None, None), # t=105.0
+        (44, 60, None, None), # t=110.0 (write timeout tolerated)
+        (55, 62, None, None), # t=115.0
+    ]
+
+    class FakeSampler:
+        def __init__(self):
+            self.calls = 0
+
+        def sample(self):
+            val = samples[self.calls]
+            self.calls += 1
+            return val
+
+    stop = threading.Event()
+    sampler = FakeSampler()
+    helper = desk_helper.Helper(None, stop=stop, clock=lambda: pc.now, vitals_sampler=sampler)
+
+    steps = [102.0, 105.0, 108.0, 110.0, 115.0]
+    idx = [0]
+
+    def advance():
+        if idx[0] < len(steps):
+            mono[0] = steps[idx[0]]
+            idx[0] += 1
+
+    port = FakePort([b"\n"] * 5, each_line=advance, done=stop.set)
+    helper.port = port
+    helper.talk(port, FakeTimeout)
+
+    vitals_lines = [line for line in port.written if line.startswith(b"VITALS ")]
+    assert vitals_lines == [
+        b"VITALS 33 58 - -\n",
+        b"VITALS 44 60 - -\n",
+        b"VITALS 55 62 - -\n",
+    ]
+    assert sampler.calls == 4
+
+    # When Pi isn't reading, vitals emission is skipped without raising.
+    helper.pi_not_reading = True
+    assert helper.send_vitals(None) is False
+    stop.clear()
+    port2 = FakePort([], refuse=2, done=stop.set)
+    helper.port = port2
+    helper.talk(port2, FakeTimeout)
+    assert [line for line in port2.written if line.startswith(b"VITALS ")] == []
+    assert sampler.calls == 4
+
+    # A write timeout while sending vitals is tolerated without crashing talk().
+    helper.pi_not_reading = False
+    samples.append((66, 64, None, None))
+    stop.clear()
+    port3 = FakePort([], done=stop.set)
+
+    def write_vitals_timeout(data):
+        if data.startswith(b"VITALS "):
+            raise FakeTimeout("Write timeout")
+        port3.written.append(data)
+
+    port3.write = write_vitals_timeout
+    helper.port = port3
+    helper.talk(port3, FakeTimeout)
+    assert sampler.calls == 5

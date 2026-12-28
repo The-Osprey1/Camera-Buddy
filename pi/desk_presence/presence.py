@@ -41,7 +41,7 @@ class SteadyState:
     Darkness counts at once.
     """
 
-    CHANGE_SECONDS = 0.5
+    CHANGE_SECONDS = 0.2
 
     def __init__(self, presence: PresenceSettings):
         self.p = presence
@@ -94,11 +94,12 @@ class PresenceTracker:
                 bodies.append(b)
         return bodies
 
-    def update(self, frame: Frame) -> Observation:
+    def update_with_bodies(self, frame: Frame) -> tuple[Observation, list[Person]]:
+        """Classify presence and return the deduplicated body list computed once."""
         light = self.p.min_lux * (LIGHT_MARGIN if self._dark else 1.0)
         self._dark = self.p.min_lux > 0 and frame.lux is not None and frame.lux < light
         if self._dark:
-            return Observation(frame.time, State.TOO_DARK)
+            return Observation(frame.time, State.TOO_DARK), []
 
         bodies = self.bodies(frame)
         if not bodies:
@@ -107,7 +108,7 @@ class PresenceTracker:
             elif frame.time - self._away_since > self.p.return_confirm_seconds:
                 self.seated_shoulder_y = None
                 self._standing = False
-            return Observation(frame.time, State.AWAY)
+            return Observation(frame.time, State.AWAY), []
 
         self._away_since = None
 
@@ -130,4 +131,7 @@ class PresenceTracker:
                 # Follow very slow changes in posture without chasing someone standing up.
                 self.seated_shoulder_y = 0.995 * self.seated_shoulder_y + 0.005 * shoulder
             self._standing = state is State.STOOD_UP
-        return Observation(frame.time, state, second)
+        return Observation(frame.time, state, second), bodies
+
+    def update(self, frame: Frame) -> Observation:
+        return self.update_with_bodies(frame)[0]

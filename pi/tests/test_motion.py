@@ -153,3 +153,54 @@ def test_shrink_matches_float_mean_for_bgr_and_grey():
     assert np.array_equal(shrink(bgr), expected)
     grey = bgr[:, :, 0]
     assert np.array_equal(shrink(grey), grey[::STEP, ::STEP].astype(np.int16))
+
+
+def _low_light_frame(bg=20, hand_x=None, hand_level=36, noise=2):
+    img = np.full((H, W, 3), bg, np.int16)
+    yy, xx = np.ogrid[:H, :W]
+    cx, cy = NOSE_X * W, NOSE_Y * H
+    img[(xx - cx) ** 2 + (yy - cy) ** 2 < 55 ** 2] = bg + 28
+    if hand_x is not None:
+        hx = int(hand_x * W)
+        img[int(cy) - 35:int(cy) + 25, hx - 20:hx + 20] = hand_level
+    if noise > 0:
+        img += rng.integers(-noise, noise + 1, img.shape, dtype=np.int16)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def test_low_light_wave_uses_lower_adaptive_threshold():
+    from desk_presence.motion import CHANGE
+
+    middle = NOSE_X + 0.95 * 0.3
+    dim_wave = [
+        _low_light_frame(bg=20, hand_x=middle + 0.06 * math.sin(2 * math.pi * 1.5 * i * 0.1), hand_level=36, noise=2)
+        for i in range(25)
+    ]
+    m = MotionWave()
+    person = armless(body())
+    fired = False
+    for i, img in enumerate(dim_wave):
+        if m.update(img, person, 0.3, i * 0.1):
+            fired = True
+            break
+    assert fired
+    assert m.last_threshold < CHANGE
+
+
+def test_high_iso_dark_noise_raises_threshold_and_never_false_waves():
+    noisy_dark = [_low_light_frame(bg=20, hand_x=None, noise=10) for _ in range(30)]
+    m = MotionWave()
+    person = armless(body())
+    assert not any(m.update(img, person, 0.3, i * 0.1) for i, img in enumerate(noisy_dark))
+    assert m.last_threshold >= 12
+
+
+def test_bright_room_keeps_default_threshold_floor():
+    from desk_presence.motion import CHANGE
+
+    bright = [picture(light=80) for _ in range(3)]
+    m = MotionWave()
+    person = armless(body())
+    for i, img in enumerate(bright):
+        m.update(img, person, 0.3, i * 0.1)
+    assert m.last_threshold >= CHANGE

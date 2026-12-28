@@ -48,8 +48,8 @@ if diff -rq -x __pycache__ "$NEW/desk_presence" "$DEST/desk_presence" >/dev/null
         echo "Face models missing; downloading..."
         bash "$DEST/setup/get-models.sh" || echo "Face unlock will work once they're downloaded: type desk-face when the Pi is online."
     fi
-    if [ ! -f "$HANDS_VENV/.installed-3" ] && [ -f "$DEST/setup/get-hands.sh" ]; then
-        echo "Hand tracking missing; setting up..."
+    if { [ ! -f "$HANDS_VENV/.installed-3" ] || [ ! -f "$MODELS_DIR/face_landmarker.task" ]; } && [ -f "$DEST/setup/get-hands.sh" ]; then
+        echo "Hand tracking or face expression model missing; setting up..."
         bash "$DEST/setup/get-hands.sh" || echo "Gestures will use the body points only until hand tracking installs."
     fi
     if [ ! -f "$MODELS_DIR/object_detection_nanodet_2022nov.onnx" ] && [ -f "$DEST/setup/get-objects.sh" ]; then

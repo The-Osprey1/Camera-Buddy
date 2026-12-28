@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 # Keep the event log bounded so months of state changes never fill the SD card.
@@ -19,6 +22,7 @@ class EventLog:
         self.max_bytes = max_bytes
         self.backup_count = backup_count
         self._lock = threading.Lock()
+        self._write_error_logged = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _rotate_if_needed(self) -> None:
@@ -30,29 +34,45 @@ class EventLog:
         except OSError:
             return
         if self.backup_count <= 0:
-            self.path.unlink(missing_ok=True)
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                pass
             return
         for i in range(self.backup_count, 0, -1):
             src = self.path if i == 1 else self.path.with_name(f"{self.path.name}.{i - 1}")
             dst = self.path.with_name(f"{self.path.name}.{i}")
             if src.exists():
-                src.replace(dst)
+                try:
+                    src.replace(dst)
+                except OSError:
+                    pass
 
     def write(self, event: str, **details) -> None:
         entry = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "event": event, **details}
         line = json.dumps(entry) + "\n"
         with self._lock:
             self._rotate_if_needed()
-            with open(self.path, "a", encoding="utf-8") as f:
-                f.write(line)
+            try:
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(line)
+                self._write_error_logged = False
+            except OSError as e:
+                if not self._write_error_logged:
+                    log.warning("Could not write event log %s: %s", self.path, e)
+                    self._write_error_logged = True
 
 
 SHOWN = {
     "would_lock", "locked", "lock_failed", "second_person", "paused", "resumed", "started",
     "would_unlock", "unlocked", "unlock_failed", "unlock_skipped", "not_recognized",
     "fake_face", "pin_received", "face_unlock_off", "lock_held",
+    "would_hold_lock_call", "lock_held_call", "focus_started", "focus_done",
     "would_card_action", "card_action",
     "would_block_unlock_phone", "unlock_blocked_phone",
+    "ble_phone_near", "ble_phone_away", "would_block_unlock_no_phone", "unlock_blocked_no_phone",
+    "drowsy_nudge", "eye_rest_due", "drink_reminder",
+    "would_macro", "macro",
     "hand_tracking_off", "objects_off", "expressions_off", "body_part_off",
 }
 

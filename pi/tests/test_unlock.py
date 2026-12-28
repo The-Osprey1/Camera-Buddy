@@ -447,3 +447,17 @@ def test_giving_up_says_why_faces_didnt_sit_on_the_body():
         "why": "big_for_shoulders", "to_shoulders": 1.12, "to_usual": 1.04, "width": 0.15,
     }
     assert len(gave_up.details["off_body_notes"]) == 5
+
+
+def test_too_blurry_skip_reason_is_logged_clearly():
+    blurry = FaceCheck(found=True, fits_body=True, too_dark=False, facing_screen=True,
+                       similarity=0.8, real_score=None, spoof_reason="too_blurry", too_blurry=True)
+    p = practice()
+    decisions = []
+    for i in range(200):
+        obs = Observation(10.0 + i * 0.2, SEATED, False)
+        decisions += p.step(obs, blurry, None, paused=False)
+    (gave_up,) = decisions
+    assert gave_up.action == "not_recognized"
+    assert gave_up.details["skipped"] == {"too_blurry": 151}
+    assert p.fakes == 0

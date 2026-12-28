@@ -26,6 +26,7 @@ import logging
 import math
 import os
 import re
+import statistics
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
@@ -59,7 +60,40 @@ BASELINE_MIN = 60
 BASELINE_PERCENTILE = 0.8
 # Upright for this long ends a slouch (so one good frame doesn't reset the nudge).
 POSTURE_GRACE = 3.0
+# Bounds for plausible head-above-shoulders / shoulder-width ratios.
+MIN_VALID_HEIGHT = 0.05
+MAX_VALID_HEIGHT = 3.0
+# Calibration: minimum valid samples per phase and allowed personalized slouch_drop range.
+MIN_CALIBRATION_SAMPLES = 5
+CALIBRATED_DROP_MIN = 0.10
+CALIBRATED_DROP_MAX = 0.35
+CALIBRATED_MIN_RAW_DROP = 0.05
 FILE_PATTERN = re.compile(r"(\d{4}-\d{2}-\d{2})\.json")
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    """Write a new copy and swap it in, so a power cut leaves the old or the new file, never half."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _valid_height(value: object) -> float | None:
+    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and MIN_VALID_HEIGHT < value < MAX_VALID_HEIGHT):
+        return float(value)
+    return None
+
+
+def _valid_drop(value: object) -> float | None:
+    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and 0.0 < value < 1.0):
+        return float(value)
+    return None
 
 
 @dataclass
@@ -177,9 +211,10 @@ def posture_reading(person: Person, min_score: float) -> tuple[float, float] | N
 class PostureJudge:
     """Upright, slouched or leaning, against your own upright head height."""
 
-    def __init__(self, settings: HabitSettings, baseline: float | None = None):
+    def __init__(self, settings: HabitSettings, baseline: float | None = None, slouch_drop: float | None = None):
         self.s = settings
         self.baseline = baseline
+        self.slouch_drop = slouch_drop
         self.recent: deque[float] = deque(maxlen=BASELINE_SAMPLES)
         self.last_sample = float("-inf")
 
@@ -187,7 +222,7 @@ class PostureJudge:
         if reading is None:
             return None
         height, tilt = reading
-        if not (0.05 < height < 3.0):
+        if _valid_height(height) is None:
             return None  # a wild guess by the pose model
         if now - self.last_sample >= 1.0:  # one sample a second makes the baseline
             self.last_sample = now
@@ -201,9 +236,132 @@ class PostureJudge:
             return None
         if tilt >= self.s.lean_degrees:
             return "leaning"
-        if height < self.baseline * (1 - self.s.slouch_drop):
+        drop = self.slouch_drop if self.slouch_drop is not None else self.s.slouch_drop
+        if height < self.baseline * (1 - drop):
             return "slouched"
         return "upright"
+
+
+class PostureCalibrator:
+    """Collects upright and slouched posture-height numbers from keypoints only.
+
+    Never stores, reads, or touches camera images.
+    """
+
+    def __init__(self, min_score: float = 0.3):
+        self.min_score = min_score
+        self.upright: list[float] = []
+        self.slouch: list[float] = []
+
+    def _height(self, person: Person) -> float | None:
+        reading = posture_reading(person, self.min_score)
+        if reading is None:
+            return None
+        return _valid_height(reading[0])
+
+    def add_upright(self, person: Person) -> bool:
+        height = self._height(person)
+        if height is None:
+            return False
+        self.upright.append(height)
+        return True
+
+    def add_slouch(self, person: Person) -> bool:
+        height = self._height(person)
+        if height is None:
+            return False
+        self.slouch.append(height)
+        return True
+
+    def result(self) -> dict:
+        if len(self.upright) < MIN_CALIBRATION_SAMPLES:
+            raise ValueError(
+                f"Need at least {MIN_CALIBRATION_SAMPLES} valid upright samples, got {len(self.upright)}"
+            )
+        upright_height = float(statistics.median(self.upright))
+        data: dict[str, float] = {"upright_height": round(upright_height, 4)}
+        if len(self.slouch) >= MIN_CALIBRATION_SAMPLES:
+            slouch_height = float(statistics.median(self.slouch))
+            raw_drop = (upright_height - slouch_height) / upright_height
+            if raw_drop >= CALIBRATED_MIN_RAW_DROP:
+                midpoint_drop = raw_drop * 0.5
+                clamped = max(CALIBRATED_DROP_MIN, min(CALIBRATED_DROP_MAX, midpoint_drop))
+                data["slouch_drop"] = round(clamped, 4)
+        return data
+
+
+def save_calibrated_baseline(folder: Path, upright_height: float, slouch_drop: float | None = None) -> Path:
+    """Atomically write calibrated posture numbers to `<folder>/posture.json`."""
+    valid_upright = _valid_height(upright_height)
+    if valid_upright is None:
+        raise ValueError(f"Invalid upright_height: {upright_height!r}")
+    data: dict[str, float] = {"upright_height": round(valid_upright, 4)}
+    if slouch_drop is not None:
+        valid_drop = _valid_drop(slouch_drop)
+        if valid_drop is None:
+            raise ValueError(f"Invalid slouch_drop: {slouch_drop!r}")
+        data["slouch_drop"] = round(valid_drop, 4)
+    path = Path(folder).expanduser() / "posture.json"
+    _write_json_atomic(path, data)
+    return path
+
+
+def run_posture_calibration(
+    settings: HabitSettings,
+    camera,
+    *,
+    upright_seconds: float = 20.0,
+    slouch_seconds: float = 15.0,
+    min_score: float = 0.3,
+    out=print,
+) -> int:
+    """Run an offline two-phase posture calibration using pose keypoints only."""
+    calibrator = PostureCalibrator(min_score=min_score)
+    phase = "upright"
+    phase_start: float | None = None
+    out(f"Posture calibration: sit upright for {upright_seconds:.0f}s (keypoints only; no images saved).")
+    for frame in camera.frames(wants_images=lambda: False):
+        if phase_start is None:
+            phase_start = frame.time
+        person = max(frame.people, key=lambda p: p.area(min_score)) if frame.people else None
+        elapsed = frame.time - phase_start
+        if phase == "upright":
+            if person is not None:
+                calibrator.add_upright(person)
+            if elapsed >= upright_seconds:
+                if slouch_seconds > 0:
+                    phase = "slouch"
+                    phase_start = frame.time
+                    out(f"Captured {len(calibrator.upright)} upright samples. "
+                        f"Now slouch comfortably for {slouch_seconds:.0f}s.")
+                else:
+                    break
+        else:
+            if person is not None:
+                calibrator.add_slouch(person)
+            if elapsed >= slouch_seconds:
+                break
+
+    if len(calibrator.upright) < MIN_CALIBRATION_SAMPLES:
+        out(f"Calibration failed: only {len(calibrator.upright)} valid upright samples "
+            f"(need {MIN_CALIBRATION_SAMPLES}).")
+        return 1
+
+    res = calibrator.result()
+    path = save_calibrated_baseline(
+        Path(settings.folder).expanduser(),
+        res["upright_height"],
+        res.get("slouch_drop"),
+    )
+    if "slouch_drop" in res:
+        out(f"Saved calibrated posture baseline to {path} "
+            f"(upright_height={res['upright_height']:.4f}, slouch_drop={res['slouch_drop']:.4f}, "
+            f"upright={len(calibrator.upright)}, slouch={len(calibrator.slouch)}).")
+    else:
+        out(f"Saved calibrated posture baseline to {path} "
+            f"(upright_height={res['upright_height']:.4f}, slouch_drop=default {settings.slouch_drop:.2f}, "
+            f"upright={len(calibrator.upright)}, slouch={len(calibrator.slouch)}).")
+    return 0
 
 
 class HabitTracker:
@@ -211,7 +369,7 @@ class HabitTracker:
 
     update() returns what happened this frame, for the app to show or send:
     "new_day" (first time at the desk today, with yesterday's totals ready),
-    "back_from_break", "break_due" and "posture_nudge".
+    "back_from_break", "break_due", "posture_nudge" and "posture_fixed".
     """
 
     def __init__(
@@ -242,9 +400,21 @@ class HabitTracker:
         self.slouch_since: float | None = None
         self.upright_since: float | None = None
         self.last_nudge = float("-inf")
+        self._posture_nudged = False
+        self.posture_tier: int = 0
+        self._slouch_nudges: int = 0
         self.greeted_day = ""
-        self.judge = PostureJudge(settings, self._load_baseline())
+        self._calibrated_slouch_drop: float | None = None
+        baseline = self._load_baseline()
+        self.judge = PostureJudge(settings, baseline, slouch_drop=self._calibrated_slouch_drop)
         self.posture: str | None = None
+        self.last_height_pct: float = 100.0
+        self.last_tilt_deg: float = 0.0
+        self._weekly_cache: tuple[str, bool, tuple[float, ...], float, float, int] | None = None
+
+    @property
+    def posture_warning(self) -> bool:
+        return self.posture_tier == 1
 
     # ----- the date -----
 
@@ -281,20 +451,18 @@ class HabitTracker:
         state = self.folder / "posture.json"
         try:
             with open(state, encoding="utf-8") as f:
-                value = json.load(f).get("upright_height")
-        except (OSError, ValueError, AttributeError):
+                data = json.load(f)
+        except (OSError, ValueError):
+            self._calibrated_slouch_drop = None
             return None
-        return float(value) if isinstance(value, (int, float)) and 0.05 < value < 3.0 else None
+        if not isinstance(data, dict):
+            self._calibrated_slouch_drop = None
+            return None
+        self._calibrated_slouch_drop = _valid_drop(data.get("slouch_drop"))
+        return _valid_height(data.get("upright_height"))
 
     def _write(self, path: Path, data: dict) -> None:
-        """Write a new copy and swap it in, so a power cut leaves the old or the new file, never half."""
-        self.folder.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, separators=(",", ":"))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _write_json_atomic(path, data)
 
     def save(self) -> None:
         if not self.s.enabled or self.today is None or not self.dirty:
@@ -302,8 +470,12 @@ class HabitTracker:
         try:
             self._write(self.path_for(self.today.date), self.today.to_json())
             if self.judge.baseline is not None:
-                self._write(self.folder / "posture.json", {"upright_height": round(self.judge.baseline, 4)})
+                posture_data: dict[str, float] = {"upright_height": round(self.judge.baseline, 4)}
+                if self.judge.slouch_drop is not None:
+                    posture_data["slouch_drop"] = round(self.judge.slouch_drop, 4)
+                self._write(self.folder / "posture.json", posture_data)
             self.dirty = False
+            self._weekly_cache = None
         except OSError as e:
             log.warning("Could not save the habit history: %s", e)
 
@@ -333,6 +505,7 @@ class HabitTracker:
         self.today.add(self.pending)
         self.pending = DayStats()
         self.dirty = True
+        self._weekly_cache = None
         self.prune(day)
 
     # ----- each frame -----
@@ -427,8 +600,20 @@ class HabitTracker:
         if not self.s.posture or state is not State.SEATED or person is None:
             self.posture = None
             self.slouch_since = None
+            self.upright_since = None
+            if not self.s.posture or state is not State.SEATED:
+                self._posture_nudged = False
+                self.posture_tier = 0
+                self._slouch_nudges = 0
             return []
-        self.posture = self.judge.judge(posture_reading(person, self.min_score), t)
+        reading = posture_reading(person, self.min_score)
+        self.posture = self.judge.judge(reading, t)
+        if reading is not None and self.judge.baseline is not None and self.judge.baseline > 0:
+            height, tilt = reading
+            if _valid_height(height) is not None and math.isfinite(tilt):
+                pct = (height / self.judge.baseline) * 100.0
+                self.last_height_pct = max(0.0, min(150.0, pct))
+                self.last_tilt_deg = max(0.0, tilt)
         if self.posture is None:
             return []
         setattr(stats, f"{self.posture}_seconds", getattr(stats, f"{self.posture}_seconds") + dt)
@@ -437,17 +622,28 @@ class HabitTracker:
                 self.upright_since = t
             if t - self.upright_since >= POSTURE_GRACE:
                 self.slouch_since = None
+                self.posture_tier = 0
+                self._slouch_nudges = 0
+                if self._posture_nudged:
+                    self._posture_nudged = False
+                    return ["posture_fixed"]
             return []
         self.upright_since = None
         if self.slouch_since is None:
             self.slouch_since = t
         wait = self.s.posture_nudge_seconds
-        if (wait > 0 and not paused and t - self.slouch_since >= wait
-                and t - self.last_nudge >= self.s.posture_nudge_again_minutes * 60):
-            self.last_nudge = t
-            self.slouch_since = t
-            stats.posture_nudges += 1
-            return ["posture_nudge"]
+        if wait > 0 and not paused:
+            elapsed = t - self.slouch_since
+            if elapsed >= wait and t - self.last_nudge >= self.s.posture_nudge_again_minutes * 60:
+                self.last_nudge = t
+                self.slouch_since = t
+                self._posture_nudged = True
+                self._slouch_nudges += 1
+                self.posture_tier = 2 if self._slouch_nudges == 1 else 3
+                stats.posture_nudges += 1
+                return ["posture_nudge"]
+            if self._slouch_nudges == 0 and elapsed >= max(15.0, wait * 0.5):
+                self.posture_tier = 1
         return []
 
     # ----- summaries -----
@@ -467,6 +663,86 @@ class HabitTracker:
         before = (date.fromisoformat(self.today.date) - timedelta(days=1)).isoformat()
         stats = self.load_day(before)
         return stats if stats is not None and stats.desk_seconds >= 60 else None
+
+    def weekly_summary(self, today_str: str | None = None) -> tuple[tuple[float, ...], int | None, int]:
+        """Last 7 calendar days mapped to Mon..Sun (minutes), weekly weighted upright %, and streak.
+
+        Uses live ``self.current()`` for today so today's bar, upright %, and streak update
+        in real time while historical days stay cached in memory (invalidated on ``save()``
+        or day change).
+        """
+        if today_str is not None:
+            anchor_str = today_str
+            use_live_today = self.today is not None and self.today.date == anchor_str
+        elif self.today is not None and self.today.date:
+            anchor_str = self.today.date
+            use_live_today = True
+        else:
+            saved = self.days()
+            if not saved:
+                cur = self.current()
+                return (0.0,) * 7, cur.upright_percent, 0
+            anchor_str = saved[-1]
+            use_live_today = False
+
+        try:
+            anchor = date.fromisoformat(anchor_str)
+        except ValueError:
+            return (0.0,) * 7, None, 0
+
+        cache = self._weekly_cache
+        if cache is None or cache[0] != anchor_str or cache[1] != use_live_today:
+            mins = [0.0] * 7
+            upright_s = 0.0
+            posture_s = 0.0
+            loaded_by_date: dict[str, DayStats | None] = {}
+            start_offset = 1 if use_live_today else 0
+            for offset in range(start_offset, 7):
+                d = anchor - timedelta(days=offset)
+                d_str = d.isoformat()
+                st = self.load_day(d_str)
+                loaded_by_date[d_str] = st
+                if st is not None:
+                    mins[d.weekday()] = st.desk_seconds / 60.0
+                    upright_s += st.upright_seconds
+                    posture_s += st.posture_seconds
+
+            saved_set = set(self.days())
+            streak = 0
+            offset = 1 if use_live_today else 0
+            while True:
+                d_str = (anchor - timedelta(days=offset)).isoformat()
+                if d_str not in saved_set:
+                    break
+                if d_str in loaded_by_date:
+                    st = loaded_by_date[d_str]
+                else:
+                    st = self.load_day(d_str)
+                if st is None or st.desk_seconds < 60:
+                    break
+                streak += 1
+                offset += 1
+
+            cache = (anchor_str, use_live_today, tuple(mins), upright_s, posture_s, streak)
+            self._weekly_cache = cache
+
+        _, _, hist_mins, hist_upright_s, hist_posture_s, hist_streak = cache
+        if use_live_today:
+            cur = self.current()
+            mins_out = list(hist_mins)
+            mins_out[anchor.weekday()] = cur.desk_seconds / 60.0
+            total_upright = hist_upright_s + cur.upright_seconds
+            total_posture = hist_posture_s + cur.posture_seconds
+            streak_out = (1 + hist_streak) if cur.desk_seconds >= 60 else 0
+            week_mins = tuple(mins_out)
+        else:
+            week_mins = hist_mins
+            total_upright = hist_upright_s
+            total_posture = hist_posture_s
+            streak_out = hist_streak
+
+        week_upright = round(100 * total_upright / total_posture) if total_posture >= 60 else None
+        return week_mins, week_upright, streak_out
 
     def card(self, title: str, stats: DayStats | None = None) -> Card:
         stats = stats if stats is not None else self.current()

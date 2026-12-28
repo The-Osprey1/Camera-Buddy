@@ -28,6 +28,7 @@ from desk_presence.objects import (
     encode_objects,
     read_frame,
 )
+from desk_presence.worker import isolate_protocol_stdout
 
 INPUT_SIZE = 416
 STRIDES = (8, 16, 32)
@@ -369,10 +370,7 @@ def main(argv: list[str]) -> int:
         return int(e.code) if isinstance(e.code, int) else 2
 
     # Reserve original fd 1 strictly for JSON protocol lines; redirect stray stdout to stderr.
-    proto_fd = os.dup(1)
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    out = os.fdopen(proto_fd, "w", encoding="utf-8", buffering=1)
+    out = isolate_protocol_stdout()
     try:
         try:
             thresholds = dict(DEFAULT_THRESHOLDS)

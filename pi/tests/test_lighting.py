@@ -193,6 +193,30 @@ def test_ergonomics_hints_hold_cooldown_and_presence_gating():
     assert quiet.update(0.0, lux=10.0, colour_temperature=2500.0, present=True).hints == ()
 
 
+def test_away_dim_protects_oled_and_restores_immediately_on_return():
+    from desk_presence.lighting import AWAY_DIM_SCALE, AWAY_DIM_SECONDS
+
+    s = LightingSettings(smoothing=1.0, update_interval_seconds=2.0, contrast_deadband=8, min_contrast=8)
+    mon = LightingMonitor(s)
+
+    first = mon.update(0.0, lux=200.0, present=True)
+    assert first.contrast is not None
+    awake_level = first.contrast
+
+    # Away less than 60s keeps full brightness.
+    assert mon.update(10.0, lux=200.0, present=False).contrast is None
+    assert mon.update(10.0 + AWAY_DIM_SECONDS - 1.0, lux=200.0, present=False).contrast is None
+
+    # After 60s away, contrast dims to ~45% to protect the OLED.
+    dimmed = mon.update(10.0 + AWAY_DIM_SECONDS, lux=200.0, present=False)
+    assert dimmed.contrast == max(8, int(round(awake_level * AWAY_DIM_SCALE)))
+    assert dimmed.contrast < awake_level
+
+    # Returning restores full contrast IMMEDIATELY (even within update_interval_seconds).
+    restored = mon.update(10.5 + AWAY_DIM_SECONDS, lux=200.0, present=True)
+    assert restored.contrast == awake_level
+
+
 def test_ssd1306_backend_set_contrast_clamps_and_handles_errors(monkeypatch):
     levels = []
     should_fail = [False]

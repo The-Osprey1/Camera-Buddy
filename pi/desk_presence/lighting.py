@@ -16,6 +16,8 @@ from .config import LightingSettings
 LOW_DESK_LIGHT = "low_desk_light"
 HARSH_GLARE = "harsh_glare"
 WARM_NIGHT_LIGHT = "warm_night_light"
+AWAY_DIM_SECONDS = 60.0
+AWAY_DIM_SCALE = 0.45
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,8 @@ class LightingMonitor:
         self.smoothed_kelvin: float | None = None
         self.applied_contrast: int | None = None
         self._last_contrast_at: float = float("-inf")
+        self._away_since: float | None = None
+        self._away_dimmed: bool = False
         self._active_since: dict[str, float | None] = {
             LOW_DESK_LIGHT: None,
             HARSH_GLARE: None,
@@ -139,25 +143,40 @@ class LightingMonitor:
                 val if self.smoothed_kelvin is None else alpha * val + (1.0 - alpha) * self.smoothed_kelvin
             )
 
-        contrast = self._next_contrast(now)
+        contrast = self._next_contrast(now, present)
         hints = self._next_hints(now, present)
         return LightingUpdate(contrast=contrast, hints=hints)
 
-    def _next_contrast(self, now: float) -> int | None:
+    def _next_contrast(self, now: float, present: bool = True) -> int | None:
         s = self.settings
         if not s.auto_contrast or self.smoothed_lux is None:
             return None
-        desired = target_contrast(self.smoothed_lux, self.smoothed_kelvin, s)
+        base_desired = target_contrast(self.smoothed_lux, self.smoothed_kelvin, s)
+        min_c = max(0, min(255, int(s.min_contrast)))
+        woke_from_away = False
+        if present:
+            woke_from_away = self._away_dimmed
+            self._away_since = None
+            self._away_dimmed = False
+            desired = base_desired
+        else:
+            if self._away_since is None:
+                self._away_since = now
+            if now - self._away_since >= AWAY_DIM_SECONDS:
+                self._away_dimmed = True
+                desired = max(min_c, int(round(base_desired * AWAY_DIM_SCALE)))
+            else:
+                desired = base_desired
         if self.applied_contrast is None:
             self.applied_contrast = desired
             self._last_contrast_at = now
             return desired
         elapsed = now - self._last_contrast_at
-        if elapsed < s.update_interval_seconds:
+        if not woke_from_away and elapsed < s.update_interval_seconds:
             return None
         deadband = max(0, int(s.contrast_deadband))
         delta = abs(desired - self.applied_contrast)
-        if delta == 0 or delta < deadband:
+        if delta == 0 or (not woke_from_away and delta < deadband):
             return None
         self.applied_contrast = desired
         self._last_contrast_at = now

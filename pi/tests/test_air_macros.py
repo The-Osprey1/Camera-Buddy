@@ -21,6 +21,7 @@ from desk_presence.air_macros import (
     MacroTrigger,
     action_caption,
     format_progress_bar,
+    hold_caption,
 )
 from desk_presence.app import DeskPresence
 from desk_presence.config import AirMacroSettings
@@ -161,6 +162,15 @@ def test_long_dropout_resets_hold_and_sustained_switch_starts_new_hold():
 
     # Hold 3f for 0.6s, drop for 0.4s (> 0.25s grace), hold 3f for 0.6s -> must NOT fire.
     assert run_steps(det, [three] * 7 + [empty] * 4 + [three] * 7, start=0.0, step=0.1) == []
+
+    # Default grace_seconds (0.45) bridges a 3-frame (0.3s) dim-light dropout cleanly
+    # and still re-arms after a 0.5s empty window.
+    det_default = AirMacroDetector(AirMacroSettings())
+    assert det_default.s.grace_seconds == 0.45
+    assert det_default.s.hold_seconds == 1.2
+    dim_steps = [three] * 6 + [empty] * 3 + [three] * 6
+    got_dim = run_steps(det_default, dim_steps, start=0.0, step=0.1)
+    assert len(got_dim) == 1 and got_dim[0][1].fingers == 3
 
     # Now switch cleanly from 3f to sustained 4f: transitions after grace and fires 4f.
     det2 = AirMacroDetector(AirMacroSettings(hold_seconds=1.0, grace_seconds=0.2))
@@ -742,6 +752,55 @@ def test_formatters_and_macro_test_cli_without_hardware(tmp_path, capsys):
 
 
 # --- 10. Privacy, pure-stdlib & Python 3.11 AST hygiene ---
+
+
+def test_hold_caption_covers_all_actions_and_truncates_prefix_over_20_chars():
+    for action, label in air_macros.ACTION_LABELS.items():
+        prog = MacroProgress(fingers=3, action=action, progress=0.5, held_seconds=0.6, hold_seconds=1.2)
+        cap = hold_caption(prog)
+        assert cap == cap.upper()
+        assert cap == f"HOLD 3F: {label}"
+        assert len(cap) <= 20
+
+    # Unknown action falls back to MACRO.
+    unknown = MacroProgress(fingers=4, action="unknown", progress=0.25, held_seconds=0.3, hold_seconds=1.2)
+    assert hold_caption(unknown) == "HOLD 4F: MACRO"
+
+    # Over-20-char caption drops "HOLD " prefix to fit 128px OLED cleanly.
+    long_prog = MacroProgress(fingers=100000, action="media_play_pause", progress=0.5, held_seconds=0.6, hold_seconds=1.2)
+    assert hold_caption(long_prog) == "100000F: PLAY/PAUSE"
+
+
+def test_person_shoulder_y_gates_low_hands_and_handles_invalid_values():
+    det = AirMacroDetector(AirMacroSettings(hold_seconds=0.5, min_hand_y_above_desk=0.20))
+
+    # Shoulder at y=0.50 -> hands allowed up to y=0.58; y=0.65 (still above desk min_hand_y=0.80) is blocked.
+    low_resting = mk_reading(mk_hand(3, y=0.65))
+    assert run_steps(det, [low_resting] * 10, start=0.0, step=0.1, person_shoulder_y=0.50) == []
+    det.reset()
+
+    # Hand right at the IEEE-754 boundary (0.60 + 0.08) and clearly raised (0.35) are both allowed.
+    at_boundary = mk_reading(mk_hand(3, y=0.68))
+    got_edge = run_steps(det, [at_boundary] * 7, start=2.0, step=0.1, person_shoulder_y=0.60)
+    assert len(got_edge) == 1 and got_edge[0][1].action == "mic_mute"
+    det.reset()
+
+    raised = mk_reading(mk_hand(3, y=0.35))
+    got_up = run_steps(det, [raised] * 7, start=6.0, step=0.1, person_shoulder_y=0.50)
+    assert len(got_up) == 1 and got_up[0][1].action == "mic_mute"
+    det.reset()
+
+    # Shoulder near bottom clamps max_hand_y at 1.0 (never drops hands below 1.0 because of shoulder math).
+    near_bottom = mk_reading(mk_hand(3, y=0.80))
+    got_bottom = run_steps(det, [near_bottom] * 7, start=10.0, step=0.1, person_shoulder_y=0.96)
+    assert len(got_bottom) == 1
+    det.reset()
+
+    # None, NaN, inf, -inf, out-of-range, and bool are ignored safely (no filtering or crash).
+    for bad_sy in (None, float("nan"), float("inf"), float("-inf"), 0.0, -0.5, 1.2, True):
+        det_b = AirMacroDetector(AirMacroSettings(hold_seconds=0.5, min_hand_y_above_desk=0.20))
+        got = run_steps(det_b, [mk_reading(mk_hand(3, y=0.65))] * 7, start=0.0, step=0.1, person_shoulder_y=bad_sy)  # type: ignore[arg-type]
+        assert len(got) == 1 and got[0][1].action == "mic_mute"
 
 
 def test_air_macros_module_is_pure_stdlib_offline_and_py311_compatible():

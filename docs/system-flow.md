@@ -52,6 +52,14 @@ The overview combines two existing policies; their actual conditions are:
   refusal or an unsuccessful PIN attempt requires a manual unlock. The existing
   policy also expires old lock eligibility and handles helper silence.
 
+## V2 architecture notes
+
+- **Single-pass frame context (`pi/desk_presence/pipeline.py`):** deduplication and duplicate-copy merging run once per frame into a `FrameContext` shared by body, gestures, expressions, habits, webcam, and face unlock.
+- **Shared subprocess worker framework (`pi/desk_presence/worker.py`):** hand tracking, facial expressions, and desk objects share one binary pipe codec (`FrameCodec`), `downscale`, `isolate_protocol_stdout`, `RollingFps`, and `SubprocessWorker` lifecycle/backoff manager.
+- **Thread-safe UI state (`pi/desk_presence/ui_state.py`) and personality (`pi/desk_presence/mind.py`):** ephemeral OLED banners, face hints, and summary cards share one lock; Buddy's inner life (`Mind`) adjusts only display-side mood/gaze/quirks from numbers and labels.
+- **In-memory PIN zeroization (`pi/desk_presence/unlock.py`):** `SecurePin` holds PIN bytes in a mutable `bytearray`, redacts `repr`/`str`, and overwrites every byte with `0` on failure or shutdown.
+- **Modular Windows PC helper (`pc-helper/buddy_helper/`):** `protocol`, `audio`, `win32`, `ui`, `records`, `helper`, and `cli` live in focused modules behind the drop-in `pc-helper/desk_helper.py` facade.
+
 ## What crosses into the OLED worker
 
 Only an immutable status snapshot crosses the display mailbox: observation,

@@ -137,6 +137,57 @@ def test_read_uptime_seconds(tmp_path):
     assert linux_runtime.read_uptime_seconds(tmp_path / "missing") is None
 
 
+def test_cpu_percent_sampler(tmp_path):
+    # Missing file returns None cleanly (simulating non-Linux or unreadable /proc/stat).
+    missing = linux_runtime.CpuPercentSampler(tmp_path / "missing")
+    assert missing.sample() is None
+
+    stat = tmp_path / "stat"
+    sampler = linux_runtime.CpuPercentSampler(stat)
+
+    # First call primes cached counters and returns None.
+    stat.write_text(
+        "cpu  100 20 30 300 50 0 0 0 10 5\n"
+        "cpu0 50 10 15 150 25 0 0 0 5 2\n",
+        encoding="utf-8",
+    )
+    assert sampler.sample() is None
+
+    # Second call: total delta = (130-100)+(20-20)+(50-30)+(340-300)+(60-50) = 100
+    # idle delta = (340-300)+(60-50) = 50 -> 50.0% busy (guest/guest_nice not double-counted).
+    stat.write_text(
+        "cpu  130 20 50 340 60 0 0 0 99 99\n"
+        "cpu0 65 10 25 170 30 0 0 0 50 50\n",
+        encoding="utf-8",
+    )
+    assert sampler.sample() == pytest.approx(50.0)
+
+    # Zero-delta snapshot returns None without crashing.
+    assert sampler.sample() is None
+
+    # 4-column snapshot without iowait still works cleanly (idle_delta=0 -> 100.0%).
+    s4 = linux_runtime.CpuPercentSampler(tmp_path / "stat4")
+    (tmp_path / "stat4").write_text("cpu  10 0 10 80\n", encoding="utf-8")
+    assert s4.sample() is None
+    (tmp_path / "stat4").write_text("cpu  30 0 20 80\n", encoding="utf-8")
+    assert s4.sample() == pytest.approx(100.0)
+
+    # Clamp bounds: idle delta > total delta clamps to 0.0; negative idle delta clamps to 100.0.
+    (tmp_path / "stat4").write_text("cpu  20 0 20 110\n", encoding="utf-8")
+    assert s4.sample() == pytest.approx(0.0)
+    (tmp_path / "stat4").write_text("cpu  60 0 60 80\n", encoding="utf-8")
+    assert s4.sample() == pytest.approx(100.0)
+
+    # Negative total delta (counter reset) returns None.
+    (tmp_path / "stat4").write_text("cpu  1 0 1 1\n", encoding="utf-8")
+    assert s4.sample() is None
+
+    # Missing aggregate 'cpu ' line returns None.
+    bad = tmp_path / "bad_stat"
+    bad.write_text("cpu0 1 2 3 4\n", encoding="utf-8")
+    assert linux_runtime.CpuPercentSampler(bad).sample() is None
+
+
 def test_read_disk_usage(tmp_path):
     usage = linux_runtime.read_disk_usage(tmp_path)
     assert usage is not None

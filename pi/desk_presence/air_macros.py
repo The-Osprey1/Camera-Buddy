@@ -130,6 +130,15 @@ def action_map_from(settings: AirMacroSettings) -> dict[int, str]:
     return mapping
 
 
+def hold_caption(prog: MacroProgress) -> str:
+    """Short uppercase OLED caption for an in-progress air macro hold."""
+    label = ACTION_LABELS.get(prog.action, "MACRO")
+    caption = f"HOLD {prog.fingers}F: {label}"
+    if len(caption) > 20:
+        return f"{prog.fingers}F: {label}"
+    return caption
+
+
 def action_caption(result: MacroDispatchResult) -> str:
     """Short uppercase caption for the OLED status strip."""
     label = ACTION_LABELS.get(result.trigger.action, "MACRO")
@@ -239,12 +248,22 @@ class AirMacroDetector:
         self._last_match_at = float("-inf")
         self._positions.clear()
 
-    def _select_candidate(self, reading: HandReading | None) -> tuple[Hand | None, int | None]:
+    def _select_candidate(
+        self,
+        reading: HandReading | None,
+        person_shoulder_y: float | None = None,
+    ) -> tuple[Hand | None, int | None]:
         if reading is None:
             return None, None
         hands = getattr(reading, "hands", None)
         if not hands:
             return None, None
+
+        max_hand_y: float | None = None
+        if _is_real_number(person_shoulder_y):
+            sy = float(person_shoulder_y)
+            if 0.0 < sy <= 1.0:
+                max_hand_y = min(1.0, sy + 0.08)
 
         raised: list[Hand] = []
         for h in hands:
@@ -252,6 +271,8 @@ class AirMacroDetector:
                 continue
             x, y = float(h.x), float(h.y)
             if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+                continue
+            if max_hand_y is not None and y > max_hand_y + 1e-9:
                 continue
             height_above_desk = 1.0 - y
             if height_above_desk + 1e-9 >= self.s.min_hand_y_above_desk:
@@ -289,6 +310,7 @@ class AirMacroDetector:
         gesture_fired: bool = False,
         gesture_in_progress: bool = False,
         wave_active: bool = False,
+        person_shoulder_y: float | None = None,
     ) -> MacroTrigger | None:
         """Advance the detector with one HandReading frame; return MacroTrigger when fired."""
         if not _is_real_number(now):
@@ -311,7 +333,7 @@ class AirMacroDetector:
             self._reset_hold()
             return None
 
-        hand, count = self._select_candidate(reading)
+        hand, count = self._select_candidate(reading, person_shoulder_y=person_shoulder_y)
 
         # Re-arm once the user lowers their hand or changes count past the grace window.
         if self._fired_fingers is not None:
