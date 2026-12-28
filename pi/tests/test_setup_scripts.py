@@ -680,6 +680,10 @@ def test_enable_v3_hardware_installs_rules_dropin_and_is_idempotent(tmp_path):
     # Servo board on the two-wire bus, ring on SPI (pin 19), sound on a USB card.
     assert "dtparam=i2c_arm=on" in expected_boot
     assert "dtparam=spi=on" in expected_boot and "core_freq_min=500" in expected_boot
+    # Screen straight to the Pi on bus 6 (pins 15 and 16); touch powered from GPIO4 (pin 7).
+    assert "dtoverlay=i2c6,baudrate=400000" in expected_boot
+    assert "gpio=4=op,dh" in expected_boot
+    assert "i2c_bus = 6 under [display]" in first.stdout
     for not_needed in ("pwm-2chan", "googlevoicehat-soundcard"):
         assert not_needed not in expected_boot
     assert "dtparam=audio=off" in expected_boot
@@ -698,6 +702,8 @@ def test_enable_v3_hardware_installs_rules_dropin_and_is_idempotent(tmp_path):
     assert (boot.with_name("config.txt.before-v3")).read_text(encoding="utf-8") == "dtparam=audio=on\n"
     assert expected_boot.count("dtparam=i2c_arm=on") == 1
     assert expected_boot.count("dtparam=spi=on") == 1
+    assert expected_boot.count("dtoverlay=i2c6") == 1
+    assert expected_boot.count("gpio=4=") == 1
     assert expected_boot.count("core_freq_min=500") == 1
     assert expected_boot.count("dtparam=audio=off") == 1
 
@@ -727,6 +733,7 @@ def test_enable_v3_hardware_reloads_udev_and_systemd_best_effort(tmp_path):
 
 def test_v3_pwm_udev_rule_and_systemd_dropin_contents():
     rules = V3_RULES.read_text(encoding="utf-8")
+    assert 'KERNEL=="i2c-6", GROUP="i2c", MODE="0660"' in rules  # the version 3 screen's bus
     assert 'SUBSYSTEM=="pwm*"' in rules
     assert 'PROGRAM="/bin/sh -c ' in rules
     for token in ("gpio", "export", "unexport", "period", "duty_cycle", "enable", "0660", "0770", "g+x"):
