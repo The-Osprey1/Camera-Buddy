@@ -44,6 +44,27 @@ def test_leaves_a_working_camera_and_other_chips_alone(tmp_path):
 
 
 @posix
+def test_keeps_the_chip_on_so_it_is_awake_when_the_camera_opens(tmp_path):
+    bind = bus(tmp_path, bound=True)
+    control = tmp_path / "devices" / "10-0040" / "power" / "control"
+    control.parent.mkdir()
+    control.write_text("auto\n")
+    done = run(tmp_path)
+    assert done.returncode == 0 and control.read_text() == "on\n" and not bind.exists()
+    assert "Keeping" in done.stdout
+    assert run(tmp_path).stdout == ""  # already on: nothing to do or wait for
+
+
+@posix
+def test_a_chip_that_never_woke_is_not_switched_on(tmp_path):
+    bus(tmp_path, bound=False)
+    control = tmp_path / "devices" / "10-0040" / "power" / "control"
+    control.parent.mkdir()
+    control.write_text("auto\n")
+    assert run(tmp_path).returncode == 0 and control.read_text() == "auto\n"
+
+
+@posix
 def test_without_an_ai_camera_it_does_nothing(tmp_path):
     assert run(tmp_path).returncode == 0
 

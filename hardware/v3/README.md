@@ -4,7 +4,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 ![Version 3, front three-quarter view](images/front-three-quarter.png)
 
-> **Status: designed and checked in the 3D model only.** Nothing for version 3 has been bought, printed or assembled yet, and its software (added in pull request 55) hasn't run on real parts. The checks below were all done in the model. Expect to adjust a few sizes once the real parts arrive. Have someone qualified check the design before you build or use it.
+> **Status: parts arrived, not built yet.** All the version 3 parts arrived on December 27, and some sizes in the model now come from photos of them. Printing has started, but nothing has been assembled, and the software (added in pull request 55) hasn't run on the real parts. The checks below were all done in the model. Expect to adjust a few sizes once the real parts arrive. Have someone qualified check the design before you build or use it.
 
 ## At a glance
 
@@ -15,7 +15,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 | Printed parts | 12, all support-free: about 190 g of PLA and 120 g of PETG |
 | Fasteners | Button-head M2, M2.5 and M3 machine screws into metal nuts; no self-tapping screws, no heat-set inserts |
 | Parts cost | About $107 for the essential parts, $137 with the light ring, NeoDriver and radar ([parts list](parts-list.md)) |
-| Power | The Pi gets its own 5.1 V 3 A supply through a USB-C power and data splitter (the PC gets data only); the servos and lights get a separate 5 V 3 A adapter |
+| Power | The Pi gets its own 5.1 V 3 A supply through a GODIYMODULES USB-C power and data splitter (the PC gets data only); the servos and lights get a separate 5 V 3 A adapter |
 
 ![Version 3, back view](images/back.png)
 
@@ -34,7 +34,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 ## Printed parts
 
-> **Measure the bearing before printing `foot.stl`, `deck.stl`, or plates 1 and 3 (which hold them).** The bearing is now an HSTECH 3 inch bearing, and its 57 mm screw spacing is only a placeholder scaled from a photo. Measure your bearing and, if the spacing differs by more than 0.3 mm, change Bearing hole spacing in `model-source/turntable.part` and export again (see step 1 of [Before you start](BUILD.md#before-you-start)). Don't print a deck from an earlier version of these files (model version 1798074648-9368 or before): two of its bearing screws would hit the speaker.
+> **What can print now, and what waits.** The foot top (`foot.stl`) and the light ring carrier (`ring_carrier.stl`) can print now. Their sizes come from the arrived parts: the bearing's holes are 58.5 mm apart, measured from a photo, and its 4.8 mm holes take M3 screws at anything from 57.5 to 59.5 mm. **Hold `deck.stl` and `body.stl`** (plate 3) until the splitter, speaker, servo board, touch board, USB pieces and servo power socket are checked, and try the bearing on the printed foot top before printing the deck. The bearing's 8 M3 x 6 screws must be button heads, because taller cap heads hit each other as Buddy turns; cap heads fit everywhere else. Don't print a foot, deck or body from an earlier version of these files (model version 1798323485-1317 or before), or a body from before 1798429199-32d8.
 
 | File | Part | Material | Walls / infill | Lies on the bed |
 |---|---|---|---|---|
@@ -56,7 +56,7 @@ All at 0.2 mm layers with a 0.4 mm nozzle, no supports.
 
 - **One two-wire (I2C) bus:** four female-to-female jumpers from the Pi's pins 1, 3, 5 and 6 to the PCA9685 servo board (address 0x40: pan on channel 0, tilt on channel 1), then on to the screen (0x3C) from the board's pass-through pins.
 - **Touch pad:** a TTP223 touch board on GPIO17 (pin 11). **Radar presence output:** GPIO27 (pin 13).
-- **Sound:** a Waveshare USB sound card (two microphones and an amplifier) in the Pi's lower USB 2 port, driving a CQRobot enclosed speaker (70 x 31 x 16 mm).
+- **Sound:** a Waveshare USB sound card (two microphones and an amplifier) in the Pi's lower USB 2 port, driving a CQRobot enclosed speaker (70 x 31 x 16 mm). The card sits with its label to the back, because its speaker socket opens through the label side. The speaker uses the socket's VOLP and VOLN pins; tape off VORP and VORN separately and never join them.
 - **Light ring:** a 16-light WS2812B ring, 48 mm across, with its signal straight from Pi pin 19 (GPIO10). Its 5 V and ground come from servo board channel 15, never from the Pi. Three lever connectors inside the head join its wires, so nothing is soldered. The head's back wall stays free for a signal converter in case the lights flicker.
 - **Left out:** the NeoDriver and the Qwiic SHIM. Two glued M2 nuts in the deck stay for a light driver later.
 - **Power:** the servo board takes the separate 5 V 3 A adapter through a barrel socket on the deck (with 22 AWG wire, not thin jumpers). The camera ribbon is the 200 mm one that comes with the camera, with one 90 degree twist through the neck.
@@ -82,12 +82,12 @@ These are model checks and estimates, not tests of a real build.
 
 Before printing the big parts, measure with calipers and compare with the model:
 
-- The radar's pin header: which edge it's on, and whether pins are fitted at all
 - The speaker's ear hole spacing (the model uses 63 mm; one drawing says 64)
 - The servo shaft height, horn arm length (10.5 mm) and tab hole spacing (27.6 to 29.7 mm; the holes are slotted to take either)
-- The bearing: plate size (71.1 mm in the model), height (8 mm) and above all the screw spacing (57 mm placeholder)
+- Try the real bearing on the printed foot top before printing the deck
 - The speaker's size and mounting holes (the model uses CQRobot's 70 x 31 x 16 mm speaker)
-- The splitter, the USB extension's end lengths, and the screen glass position
+- The splitter board (25 x 30 mm, its USB and PWR sockets together on one long side), the USB extension's end lengths, and the screen glass position
+- With a multimeter, that the splitter keeps the PC's 5 V apart from the power supply's: the GODIYMODULES listing doesn't say (see the [splitter notes](../../docs/usb-c-power-data-splitter.md))
 
 The [fit tests](fit-tests/README.md) check most of these in about 2 hours of printing.
 
@@ -97,7 +97,6 @@ The [fit tests](fit-tests/README.md) check most of these in about 2 hours of pri
 - The upper speaker nuts sit about 1 mm under the sound card and radar: hold them by their side flats.
 - The light cap is 11 mm tall, so the lights glow through it rather than showing as sharp dots. Print it in translucent natural PLA or PETG. Fit the cap only after the lights pass `desk-body ring`.
 - The ring's signal comes straight from the Pi's 3.3 V pin into a 5 V ring. Most rings accept it; if the lights flicker, add a signal converter on the head's back wall.
-- The splitter's bay may still change if a different splitter board is chosen. That would change the body and deck.
 - The servo board's hole spacing comes from Adafruit's 815 board. Copies can differ.
 
 ## Software
@@ -115,6 +114,8 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - The light cap grew from 5 mm to 11 mm tall so the ring's 20 LEDs blend into one glow. The same two M2 x 16 screws hold it: their heads now sit down pockets in the cap's top. The touch pad on top moved up 6 mm with it.
 - The servo board moved 10 mm left and now takes three screws, and the sound card moved 3 mm left, so the real right-angle USB adapter and extension fit. The cap's screw pockets got small bridge steps so they print cleanly upside down.
 - For a first build with parts that ship free, the NeoDriver and Qwiic SHIM were left out, the servo board wires straight to the Pi's pins, the speaker became CQRobot's 70 x 31 x 16 mm one, and the touch pad a TTP223 board. The light ring became a 16-light, 48 mm WS2812B ring wired straight from Pi pin 19, with a new carrier.
+- The deck's splitter bay was redrawn for the GODIYMODULES USB-C splitter in place of the Geekworm one.
+- Once the parts arrived, sizes from photos went into the model: the bearing's holes 58.5 mm apart (with 8 new M3 flat washers under its screws), the sound card turned label side to the back, the radar's pins on its long edge, and a wider cup for the light ring. The body's microphone holes then moved to its two front corners, beside the opening in the sound card's end.
 - The bearing became an HSTECH 3 inch bearing, the lever connectors DIANN SPL-2, and every screw, nut and washer was drawn in the model and given its own build step.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)

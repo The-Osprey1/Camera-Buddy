@@ -7,7 +7,7 @@ part "Bearing top plate" {
   mass 25 g
   use turntable = part("turntable.part")
   // The bearing's top plate (it comes with the bearing). Four M3 x 6 screws from between the plates hold it to the deck, so it turns with the deck
-  sketch top_plan on xy(20.74) { plate = rect(turntable.plate_w, turntable.plate_w) - circle(d: 35.6) - repeat(circle(d: 4.2), at: grid(center: [0, 0], count: [2, 2], step: [turntable.pitch, turntable.pitch])) }
+  sketch top_plan on xy(20.74) { plate = rect(turntable.plate_w, turntable.plate_w) - circle(d: 35.6) - repeat(circle(d: turntable.plate_hole), at: grid(center: [0, 0], count: [2, 2], step: [turntable.pitch, turntable.pitch])) }
   top_plate = extrude(top_plan, 1.2)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

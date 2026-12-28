@@ -1,15 +1,17 @@
 partdown 2
 part "USB-C power and data splitter" {
   material "PA12"
-  color "#2f6b3a"
+  color "#26282b"
   bought
-  designation "Geekworm USB-C power and data splitter (geekworm.com; not sold on Amazon)"
+  designation "GODIYMODULES USB-C power and data splitter (Amazon B0DNS52HXZ)"
   mass 5 g
-  // rough: 25 x 30 mm board; the maker publishes only two 2.75 mm holes 23 mm apart, so measure it when it arrives
-  // Sits on 1 mm foam tape between the deck's rails; the PC and power sockets face the rear window
-  sketch plan on xy(26.94) { board = rect(25, 30, center: [-14, 27]) }
+  // 25 x 30 mm board from the drawing of the open BliKVM splitter that it copies: three USB-C sockets that stand about 1 mm past the board's edges in the maker's picture, and two 2.75 mm holes 23 mm apart beside the RPI4 socket
+  // rough: board thickness and socket height are the usual sizes; measure it when it arrives
+  // Sits on two layers of 1 mm foam tape between the deck's rails. Seen from behind, USB (to the PC) is on the left and PWR (power supply) on the right; RPI4 faces the front
+  // why: two layers, so the sockets' solder tails and the board stay clear of the bearing's nut below
+  sketch plan on xy(27.94) { board = rect(30, 25, center: [-14, 29.5], corner: 2.5) - repeat(circle(d: 2.75), at: [[-25.5, 21.2], [-2.5, 21.2]]) }
   board = extrude(plan, 1.6)
-  sketch port_plan on xy(28.54) { ports = rect(8.94, 7.35, center: [-21.5, 39.325]) + rect(8.94, 7.35, center: [-6.5, 39.325]) + rect(8.94, 7.35, center: [-14, 14.675]) }
+  sketch port_plan on xy(29.54) { ports = rect(8.94, 7.5, center: [-21.5, 39.25]) + rect(8.94, 7.5, center: [-6.5, 39.25]) + rect(8.94, 7.5, center: [-14, 19.75]) }
   ports = extrude(port_plan, 3.26)
   color ports.end "#b9bcc0"
   color ports.sides "#b9bcc0"

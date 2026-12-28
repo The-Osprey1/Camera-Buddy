@@ -4,9 +4,9 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 
 ![Camera Buddy version 3, front three-quarter view](hardware/v3/images/front-three-quarter.png)
 
-> **Where it stands (December 26, 2026)**
-> - **Software:** the V2 clean-architecture rewrite (`rewrite-v2`, Draft PR #59) runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard. The Windows PC helper is organized into the modular `buddy_helper/` package behind `desk_helper.py`.
-> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and checked in the 3D model, but **not bought, printed or built yet**.
+> **Where it stands (December 27, 2026)**
+> - **Software:** the V2 clean-architecture rewrite runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard. The Windows PC helper is organized into the modular `buddy_helper/` package behind `desk_helper.py`.
+> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and its parts have arrived, but it **isn't built yet**: the deck and body wait for a few more part checks.
 >
 > The full story is in the [project history](docs/history.md).
 
