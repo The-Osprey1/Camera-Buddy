@@ -30,7 +30,7 @@
   },
   {
    "name": "Female-to-female jumper wires, 30 cm",
-   "note": "4 for the bus from the Pi to the servo board, 4 for the screen, 3 for the radar, 3 for the touch sensor, and 3 for the light ring with one end cut off",
+   "note": "4 from the Pi to the servo board, 4 from the Pi to the screen, 3 for the radar, 3 for the touch sensor, and 3 for the light ring with one end cut off",
    "count": 17
   },
   {
@@ -90,7 +90,7 @@
   },
   {
    "title": "Print the other parts",
-   "note": "Same printer settings, and each part is already turned onto its bed side. Safe to print once the fit tests pass: the head, both arms, the foot tray, the foot top and the light ring carrier in PLA, and the cap in translucent PLA. Wait with these: the deck until the bearing's screws have dropped into the printed foot top and the splitter is measured, and the body until the splitter, the boards, the speaker, the USB pieces and the servo power socket are checked. Deck and body are PETG, because they sit over the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head and the body. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
+   "note": "Same printer settings, and each part is already turned onto its bed side. Safe to print once the fit tests pass: the head, both arms, the foot tray, the foot top and the light ring carrier in PLA, and the cap in translucent PLA. Wait with these: the body until the boards, the speaker, the USB pieces and the servo power socket are checked, and the deck until those, the splitter and the bearing's screws in the printed foot top are checked. The body doesn't need the splitter: its back window has room to spare, and the deck takes up any difference. Deck and body are PETG, because they sit over the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head and the body. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
   },
   {
    "title": "Center both servos",
@@ -499,7 +499,7 @@
   },
   {
    "title": "Screw the servo board under the roof",
-   "note": "Still upside down. Parts side facing you, servo headers toward the front, power terminal toward the back. Three M2 x 6 through its corner holes into the nuts in the bosses (wider screw heads would sit on the board's 6-pin headers); the back-left hole, under the left arm's boss, stays empty.",
+   "note": "Still upside down, front toward you. Parts side facing you, servo headers toward the front, power terminal toward the back. Three M2 x 6 through its corner holes into the nuts in the bosses (wider heads would sit on the parts beside them). The end with the six sideways pins goes to the right, over the middle of the body; the end with bare holes goes to the left wall. The back-left hole, under the left arm's boss, stays empty.",
    "moves": [
     {
      "add": "servo_board",
@@ -929,7 +929,7 @@
   },
   {
    "title": "Connect everything",
-   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen jumpers onto the servo board's right-hand 6-pin header: VCC, GND, SDA, SCL to the same names on the screen. Four jumpers from the Pi to the servo board's left-hand 6-pin header: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Touch: VCC to Pi pin 17, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. Light ring: RING SIGNAL to Pi pin 19, RING 5V to the V+ pin and RING GND to the GND pin of servo board channel 15, leaving that channel's signal pin empty. The ring's 5 V must come from the servo board, never from the Pi. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back beside the right end of the servo board; its cable runs over the top of the Pi's USB sockets and down to its plug.",
+   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen straight to the Pi: VCC to pin 17, SDA to pin 15, SCL to pin 16, GND to pin 20. Four jumpers from the Pi to the servo board's six sideways pins: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Touch: VCC to Pi pin 7, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. Light ring: RING SIGNAL to Pi pin 19, RING 5V to the V+ pin and RING GND to the GND pin of servo board channel 15, leaving that channel's signal pin empty. The ring's 5 V must come from the servo board, never from the Pi. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back until it stops just in front of the servo board's jumpers; its cable runs under them, over the top of the Pi's USB sockets and down to its plug.",
    "wires": [
     {
      "color": [
@@ -959,9 +959,14 @@
        76
       ],
       [
-       -29.23,
-       -2,
+       -1,
+       0,
        62
+      ],
+      [
+       1.8,
+       6,
+       54
       ]
      ],
      "from": [
@@ -972,8 +977,8 @@
      ],
      "to": [
       "servo_board",
-      -39.23,
-      4.7,
+      1.79,
+      10.7,
       56.94
      ]
     },
@@ -995,9 +1000,14 @@
        50
       ],
       [
-       -40,
+       -44,
        0,
-       56
+       58
+      ],
+      [
+       0,
+       2,
+       55
       ]
      ],
      "from": [
@@ -1008,8 +1018,8 @@
      ],
      "to": [
       "servo_board",
-      -41.77,
-      4.7,
+      4.33,
+      10.7,
       56.94
      ]
     },
@@ -1023,7 +1033,7 @@
      "d": 1.5,
      "ends": [
       "attached",
-      "attached"
+      "plug"
      ],
      "via": [
       [
@@ -1042,19 +1052,14 @@
        76
       ],
       [
-       0,
-       -5,
+       -4,
+       -3,
        64
       ],
       [
-       6,
-       4,
-       57
-      ],
-      [
-       10,
-       12.04,
-       56
+       -10,
+       28,
+       63
       ]
      ],
      "from": [
@@ -1064,10 +1069,30 @@
       94.6
      ],
      "to": [
-      "servo_board",
-      10,
-      12.04,
-      60.94
+      [
+       "raspi",
+       -19.81,
+       34.73,
+       58.85
+      ],
+      [
+       "raspi",
+       -17.27,
+       37.27,
+       58.85
+      ],
+      [
+       "raspi",
+       -22.35,
+       34.73,
+       58.85
+      ],
+      [
+       "raspi",
+       -22.35,
+       37.27,
+       58.85
+      ]
      ]
     },
     {
@@ -1081,14 +1106,19 @@
      ],
      "via": [
       [
-       -46,
-       30,
-       65
+       -20,
+       37,
+       66
       ],
       [
-       -49.5,
-       20,
-       58
+       25,
+       36,
+       66
+      ],
+      [
+       36,
+       18.5,
+       73
       ]
      ],
      "from": [
@@ -1099,9 +1129,9 @@
      ],
      "to": [
       "servo_board",
-      -49.5,
-      17.12,
-      60.94
+      31,
+      15.495,
+      76.42
      ]
     },
     {
@@ -1115,14 +1145,19 @@
      ],
      "via": [
       [
-       -46,
-       30,
-       65
+       -20,
+       37,
+       66
       ],
       [
-       -49.5,
-       20,
-       58
+       25,
+       36,
+       66
+      ],
+      [
+       36,
+       21,
+       73
       ]
      ],
      "from": [
@@ -1133,9 +1168,9 @@
      ],
      "to": [
       "servo_board",
-      -49.5,
-      14.58,
-      60.94
+      31,
+      18.035,
+      76.42
      ]
     },
     {
@@ -1149,14 +1184,19 @@
      ],
      "via": [
       [
-       -46,
-       30,
-       65
+       -20,
+       37,
+       66
       ],
       [
-       -49.5,
-       20,
-       58
+       25,
+       36,
+       66
+      ],
+      [
+       36,
+       23.6,
+       73
       ]
      ],
      "from": [
@@ -1167,9 +1207,9 @@
      ],
      "to": [
       "servo_board",
-      -49.5,
-      12.04,
-      60.94
+      31,
+      20.575,
+      76.42
      ]
     },
     {
@@ -1183,14 +1223,19 @@
      ],
      "via": [
       [
-       -46,
-       30,
-       65
+       -20,
+       37,
+       66
       ],
       [
-       -49.5,
-       20,
-       58
+       25,
+       36,
+       66
+      ],
+      [
+       36,
+       28.6,
+       73
       ]
      ],
      "from": [
@@ -1201,9 +1246,9 @@
      ],
      "to": [
       "servo_board",
-      -49.5,
-      6.96,
-      60.94
+      31,
+      25.655,
+      76.42
      ]
     },
     {
@@ -1234,7 +1279,7 @@
        76
       ],
       [
-       -1.5,
+       -4,
        -3,
        64
       ],
@@ -1246,14 +1291,14 @@
      ],
      "from": [
       "touch",
-      10,
+      6,
       0,
       137.74
      ],
      "to": [
       [
        "raspi",
-       -19.81,
+       -32.51,
        34.73,
        58.85
       ],
@@ -1352,7 +1397,7 @@
      "to": [
       "servo_board",
       -19.75,
-      22,
+      28,
       69.94
      ]
     },
@@ -1436,7 +1481,7 @@
        76
       ],
       [
-       -1.5,
+       -4,
        -3,
        64
       ],
@@ -1496,9 +1541,14 @@
        76
       ],
       [
-       -3,
        -6,
-       62
+       -4,
+       64
+      ],
+      [
+       -43,
+       2,
+       63
       ]
      ],
      "from": [
@@ -1509,8 +1559,8 @@
      ],
      "to": [
       "servo_board",
-      -3.67,
-      4.7,
+      -44,
+      10.7,
       69.44
      ]
     }
@@ -1518,7 +1568,7 @@
   },
   {
    "title": "Test before closing",
-   "note": "Plug in the servo supply first, then the Pi's supply and the PC, so the ring has power before it gets a signal. Check the screen, camera, both servos, speaker, microphones, radar and touch. With the cap still off, run desk-body ring on the Pi to test the light ring, at no more than half brightness: all 16 lights should show the same steady color. If none light, check that you used the input lead. If they flicker or show wrong colors, the Pi's 3.3 V signal is too weak for this ring, and a small converter chip on the head's back wall fixes it. Then swing both servos end to end at once with sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
+   "note": "Plug in the servo supply first, then the Pi's supply and the PC, so the ring has power before it gets a signal. The Pi needs three settings for this wiring: the lines dtoverlay=i2c6 (screen on pins 15 and 16) and gpio=4=op,dh (power for the touch sensor on pin 7) in /boot/firmware/config.txt, and i2c_bus = 6 under [display] in Buddy's settings file. Check the screen, camera, both servos, speaker, microphones, radar and touch. With the cap still off, run desk-body ring on the Pi to test the light ring, at no more than half brightness: all 16 lights should show the same steady color. If none light, check that you used the input lead. If they flicker or show wrong colors, the Pi's 3.3 V signal is too weak for this ring, and a small converter chip on the head's back wall fixes it. Then swing both servos end to end at once with sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
    "show": [
     "deck",
     "body"
