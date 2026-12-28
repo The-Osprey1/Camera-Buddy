@@ -34,7 +34,7 @@ Version 3 turns Buddy from a camera on a stand into a small desk robot. The body
 
 ## Printed parts
 
-> **What can print now, and what waits.** The foot top (`foot.stl`) and the light ring carrier (`ring_carrier.stl`) can print now. Their sizes come from the arrived parts: the bearing's holes are 58.5 mm apart, measured from a photo, and its 4.8 mm holes take M3 screws at anything from 57.5 to 59.5 mm. **Hold `deck.stl` and `body.stl`** (plate 3) until the splitter, speaker, servo board, touch board, USB pieces, servo power socket and the sound card's microphone openings are checked, and try the bearing on the printed foot top before printing the deck. Don't print a foot, deck or body from an earlier version of these files (model version 1798323485-1317 or before).
+> **What can print now, and what waits.** The foot top (`foot.stl`) and the light ring carrier (`ring_carrier.stl`) can print now. Their sizes come from the arrived parts: the bearing's holes are 58.5 mm apart, measured from a photo, and its 4.8 mm holes take M3 screws at anything from 57.5 to 59.5 mm. **Hold `deck.stl` and `body.stl`** (plate 3) until the splitter, speaker, servo board, touch board, USB pieces and servo power socket are checked, and try the bearing on the printed foot top before printing the deck. The bearing's 8 M3 x 6 screws must be button heads, because taller cap heads hit each other as Buddy turns; cap heads fit everywhere else. Don't print a foot, deck or body from an earlier version of these files (model version 1798323485-1317 or before), or a body from before 1798429199-32d8.
 
 | File | Part | Material | Walls / infill | Lies on the bed |
 |---|---|---|---|---|
@@ -82,7 +82,6 @@ These are model checks and estimates, not tests of a real build.
 
 Before printing the big parts, measure with calipers and compare with the model:
 
-- The sound card's microphone openings (the body's microphone holes may have to move)
 - The speaker's ear hole spacing (the model uses 63 mm; one drawing says 64)
 - The servo shaft height, horn arm length (10.5 mm) and tab hole spacing (27.6 to 29.7 mm; the holes are slotted to take either)
 - Try the real bearing on the printed foot top before printing the deck
@@ -116,7 +115,7 @@ Version 3 went through several rounds in a few days (see the [project history](.
 - The servo board moved 10 mm left and now takes three screws, and the sound card moved 3 mm left, so the real right-angle USB adapter and extension fit. The cap's screw pockets got small bridge steps so they print cleanly upside down.
 - For a first build with parts that ship free, the NeoDriver and Qwiic SHIM were left out, the servo board wires straight to the Pi's pins, the speaker became CQRobot's 70 x 31 x 16 mm one, and the touch pad a TTP223 board. The light ring became a 16-light, 48 mm WS2812B ring wired straight from Pi pin 19, with a new carrier.
 - The deck's splitter bay was redrawn for the GODIYMODULES USB-C splitter in place of the Geekworm one.
-- Once the parts arrived, sizes from photos went into the model: the bearing's holes 58.5 mm apart (with 8 new M3 flat washers under its screws), the sound card turned label side to the back, the radar's pins on its long edge, and a wider cup for the light ring.
+- Once the parts arrived, sizes from photos went into the model: the bearing's holes 58.5 mm apart (with 8 new M3 flat washers under its screws), the sound card turned label side to the back, the radar's pins on its long edge, and a wider cup for the light ring. The body's microphone holes then moved to its two front corners, beside the opening in the sound card's end.
 - The bearing became an HSTECH 3 inch bearing, the lever connectors DIANN SPL-2, and every screw, nut and washer was drawn in the model and given its own build step.
 
 ![Front, before and after making it symmetrical](images/front-symmetry-before-after.png)

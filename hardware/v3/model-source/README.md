@@ -1,6 +1,6 @@
 # Version 3 model source
 
-These are the source files of the version 3 model, as of model version `1798418005-940f` (December 28, 2026: taller light cap, real USB adapter fit, the free-shipping parts set, the 16-light ring, the HSTECH bearing, every fastener drawn the GODIYMODULES splitter, and sizes from the arrived parts). The STL, 3MF and STEP files in the folder above were exported from exactly this version.
+These are the source files of the version 3 model, as of model version `1798429199-32d8` (December 28, 2026: taller light cap, real USB adapter fit, the free-shipping parts set, the 16-light ring, the HSTECH bearing, every fastener drawn the GODIYMODULES splitter, and sizes from the arrived parts). The STL, 3MF and STEP files in the folder above were exported from exactly this version.
 
 The model is written in **Partdown**, the text-based CAD language of Claude's 3D Builds tool: plain text, in millimetres, with Z up. You can read every size and the reason for each feature in these files, even without the tool.
 
