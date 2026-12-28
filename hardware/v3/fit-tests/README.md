@@ -1,8 +1,8 @@
 # Camera Buddy V3 fit test pieces
 
-> **Out of date for the bearing:** the bearing seat test below was made for the earlier Triangle 3C bearing. The model now uses an HSTECH 3 inch bearing, so measure that bearing's screw spacing instead (step 1 of [Before you start](../BUILD.md#before-you-start)). The other tests still apply.
+> **Out of date for the bearing:** the bearing seat test below was made for the earlier Triangle 3C bearing. The model now uses an HSTECH 3 inch bearing, with holes 58.5 mm apart measured from a photo, so try the real bearing on the printed foot top instead. The other tests still apply.
 
-_Dec 23, 2026 · not printed yet_
+_Dec 23, 2026_
 
 Print these six small pieces once the parts arrive, before any big part. Together they take about 40 g of PLA and under 2 hours, and they test every fit that a big print depends on. The files are in this folder: `fit-test-pieces.3mf` holds the first four pieces, and `visor.3mf` and `keeper.3mf` are the real parts.
 

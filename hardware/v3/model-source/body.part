@@ -84,7 +84,8 @@ part "Body" {
 
   // why: the arms screw down from above (2 M3 x 14 each) into nuts pressed into the bosses under the roof, so the head goes on with the body already built
   // why: the bosses end 82 mm up, well above the plugs in the Pi's top USB ports
-  sketch arm_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 10), at: arm_points) }
+  sketch arm_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 10), at: arm_points) - rect(6, 4, center: [-42.7, -26.6]) }
+  // why: the front-left boss is notched where the sound card's end passes under it
   arm_bosses = extrude(arm_boss_plan, 3.54, down: true)
   arm_holes = hole(body.end, at: arm_points, d: 3.4, depth: 5.94)
   sketch arm_nut_plan on xy(top - wall - 3.54 + 2.5) { nuts = repeat(ngon(6, across: 5.76), at: arm_points) }
@@ -97,11 +98,13 @@ part "Body" {
 
 
   // Sound card: the Waveshare USB stick stands on its long edge against the front wall above the speaker, its microphone end to the left
-  // why: these holes sit over the microphone end so the two microphones hear through the front; a matching set on the right, in front of the radar, keeps the face symmetrical (the radar sees through plastic or holes alike)
-  sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.95], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.95], count: [3, 3], step: [3, 3])) }
-  mic_holes = cut(mic_hole_plan, depth: 3.4)
+  // why: the card's opening is in its end face, so these holes go through the front corner just past that end, into the space the opening looks out on; a matching set on the right corner keeps the face symmetrical
+  sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-49.6, 71.95], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [49.6, 71.95], count: [3, 3], step: [3, 3])) }
+  // why: 10.6 mm deep, because the wall curves back round the corner
+  mic_holes = cut(mic_hole_plan, depth: 10.6)
   // why: two ribs hanging from the roof keep the stick on 1.5 mm of foam tape on the front wall, clear of the roof's chamfer
-  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-33, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
+  // why: the left rib leaves the speaker socket on the card's label side free
+  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-31, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
   card_ribs = extrude(card_rib_plan, 12, down: true)
   // why: the card is pushed up against these two pads, which sets its height: it clears the speaker by about 0.8 mm and its microphones meet their holes
   sketch card_stop_plan on xy(top - wall) { stops = rect(6, 6, center: [-33, -33]) + rect(6, 6, center: [-8, -33]) }
@@ -113,7 +116,7 @@ part "Body" {
   radar_window = cut(radar_window_plan, depth: 1.2)
   // why: the wall curves into the corner there, so two ribs hold the radar's foam tape 3 mm behind it
   // why: they start 1.5 mm under the roof, so their tops stay inside the wall under the top bevel instead of poking through it
-  sketch radar_rib_plan on xy(top - wall - 1.5) { ribs = rect(2, 3.5, center: [39.5, -40.85]) + rect(2, 2.6, center: [45.5, -40.4]) }
+  sketch radar_rib_plan on xy(top - wall - 1.5) { ribs = rect(2, 3.5, center: [39.5, -40.85]) + rect(2, 3, center: [44.6, -40.6]) }
   radar_ribs = extrude(radar_rib_plan, 22, down: true)
 
   // Servo board: hangs under the roof over the back half of the Pi, servo plugs pointing down

@@ -6,7 +6,7 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 
 > **Where it stands (December 23, 2026)**
 > - **Software:** runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard.
-> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and checked in the 3D model, but **not bought, printed or built yet**.
+> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and its parts have arrived, but it **isn't built yet**: the deck and body wait for a few more part checks.
 >
 > The full story is in the [project history](docs/history.md).
 
