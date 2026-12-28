@@ -23,6 +23,8 @@ pause_button_pin = 0
 # hardware never stops the camera. Set false to disable display access.
 # The installer leaves I2C enabled; reserve BCM 2/3 for its data/clock signals.
 enabled = true
+# 1 for today's Buddy (pins 3 and 5). The version 3 body wires the screen straight to
+# pins 15, 16, 17 and 20 on its own bus: set 6 there, after enable-v3-hardware.sh.
 i2c_bus = 1
 address = 0x3c # Some modules use 0x3d instead.
 rotate = 180 # Camera Buddy's screen sits upside down; set 0 if yours reads upside down.

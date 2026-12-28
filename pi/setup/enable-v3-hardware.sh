@@ -2,11 +2,15 @@
 # Turns on the Pi features the version 3 body needs. Run it once, after building the body:
 #   sudo /opt/desk-presence/setup/enable-v3-hardware.sh
 # then restart the Pi, run desk-body to try each part, and switch the parts on in
-# ~/desk-presence/config.toml ([motors], [light_ring], [touch], [speaker]).
+# ~/desk-presence/config.toml ([motors], [light_ring], [touch], [speaker], [radar]), and
+# set i2c_bus = 6 under [display] (the screen moves to its own bus, below).
 #
 # What it changes (each line only once, so running it again is harmless):
 #   - the two-wire bus on (pins 3 and 5), for the PCA9685 servo board at 0x40
-#     (the screen at 0x3C already uses it)
+#   - a second two-wire bus for the screen, wired straight to the Pi: bus 6 on pins 15
+#     (data) and 16 (clock), at 400 kHz so the eyes stay smooth (dtoverlay=i2c6).
+#     The screen takes 3.3 V from pin 17 and ground from pin 20.
+#   - GPIO4 (pin 7) switched on at boot as the touch sensor's 3.3 V supply (gpio=4=op,dh)
 #   - SPI on, for the light ring's data wire on pin 19 (GPIO10), with a steady core
 #     clock so the ring's timing holds
 #   - the built-in headphone audio off, so the USB sound card is the only sound card
@@ -50,6 +54,8 @@ if ! grep -q '^# Camera Buddy version 3' "$BOOT_CONFIG"; then
     printf '\n[all]\n# Camera Buddy version 3 body\n' >> "$BOOT_CONFIG"
 fi
 add_line '^dtparam=i2c_arm=on' 'dtparam=i2c_arm=on'
+add_line '^dtoverlay=i2c6' 'dtoverlay=i2c6,baudrate=400000'
+add_line '^gpio=4=' 'gpio=4=op,dh'
 add_line '^dtparam=spi=on' 'dtparam=spi=on'
 add_line '^core_freq_min=' 'core_freq_min=500'
 if grep -q '^dtparam=audio=on' "$BOOT_CONFIG"; then
@@ -84,4 +90,5 @@ fi
 
 echo
 echo "Done. The old settings are saved as $BOOT_CONFIG.before-v3."
+echo "In ~/desk-presence/config.toml, set i2c_bus = 6 under [display] (the screen is now on pins 15 and 16)."
 echo "Restart the Pi (sudo reboot), then type desk-body to try each part."
