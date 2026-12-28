@@ -51,10 +51,11 @@ part "Body" {
   rear_vents = cut(vent_plan, depth: 4)
   // The splitter's PC and power sockets face out of this window
   // why: open at the bottom edge, because the sockets stand 0.4 mm into the wall and the body has to slide down past them; the top corners are rounded and a shallow frame runs round it
-  sketch splitter_frame_plan on xz(-(dp / 2 - 1)) { bezel = rect(40, 24, center: [-14, 26.64], corner: 5.5) }
+  // why: 2 mm of sideways play and 1 mm of height for two plugs 13 mm wide and 8 mm tall, so the body can print before the splitter is measured; the deck then takes up any difference
+  sketch splitter_frame_plan on xz(-(dp / 2 - 1)) { bezel = rect(40, 24.5, center: [-14, 26.89], corner: 5.5) }
   splitter_frame = cut(splitter_frame_plan, depth: 1)
   splitter_frame_bevel = chamfer(edges(splitter_frame.walls, body.sides), 0.6)
-  sketch window_plan on xz(-(dp / 2 - 3.4)) { window = rect(34, 20.7, center: [-14, 25.29], corner: 3) }
+  sketch window_plan on xz(-(dp / 2 - 3.4)) { window = rect(34, 22.2, center: [-14, 26.04], corner: 2.5) }
   splitter_window = cut(window_plan, depth: 4.4)
 
   // Openings in the right side for the Pi's USB and network ports, two of them so each top edge bridges when printed upside down
@@ -93,7 +94,7 @@ part "Body" {
 
 
   // why: female jumpers on the Pi's pin header stand 16.5 mm tall; this recess gives them about 4.9 mm under the roof to bend over (3.5 mm without it)
-  sketch jumper_recess_plan on xy(top - wall + 1.4) { recess = rect(56, 8.6, center: [-16, 34.3]) }
+  sketch jumper_recess_plan on xy(top - wall + 1.4) { recess = rect(46, 8.6, center: [-21, 34.3]) }
   jumper_recess = cut(jumper_recess_plan, depth: 1.4)
 
 
@@ -121,16 +122,17 @@ part "Body" {
 
   // Servo board: hangs under the roof over the back half of the Pi, servo plugs pointing down
   // why: 6 mm bosses, so the plugs and their wires clear the Pi; M2 x 6 go up through the board into nuts slid into side slots, with the body upside down on the bench
+  // why: 6 mm further back than before, so the jumpers on its right-angle bus header pass behind the USB extension's socket end
   // why: 10 mm further left than before, so the USB extension's socket end has room to run back beside it; the back-left corner hole would land on the left arm's boss, so the board takes three screws
   // why: M2, not M2.5: a wider screw head would sit on the plastic of the board's 6-pin headers
-  let servo_board_holes = [[-47.69, 3.78], [8.19, 3.78], [8.19, 22.83]]
+  let servo_board_holes = [[-47.69, 9.78], [8.19, 9.78], [8.19, 28.83]]
   sketch servo_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 8), at: servo_board_holes) }
   servo_bosses = extrude(servo_boss_plan, 6, down: true)
   sketch servo_boss_hole_plan on xy(top - wall) { holes = repeat(circle(d: 2.2), at: servo_board_holes) }
   servo_boss_holes = cut(servo_boss_hole_plan, depth: 6)
   // why: each slot ends in the nut's hex shape, so the boss keeps about 1 mm of wall behind the nut (a square end left 0.07 mm)
   sketch servo_nut_plan on xy(top - wall - 6 + 3.94) {
-    slots = polygon([[-49.85, -0.72], [-45.53, -0.72], [-45.53, 5.027], [-47.69, 6.274], [-49.85, 5.027]]) + polygon([[6.03, -0.72], [10.35, -0.72], [10.35, 5.027], [8.19, 6.274], [6.03, 5.027]]) + polygon([[6.03, 27.33], [6.03, 21.583], [8.19, 20.336], [10.35, 21.583], [10.35, 27.33]])
+    slots = polygon([[-49.85, 5.28], [-45.53, 5.28], [-45.53, 11.027], [-47.69, 12.274], [-49.85, 11.027]]) + polygon([[6.03, 5.28], [10.35, 5.28], [10.35, 11.027], [8.19, 12.274], [6.03, 11.027]]) + polygon([[6.03, 33.33], [6.03, 27.583], [8.19, 26.336], [10.35, 27.583], [10.35, 33.33]])
   }
   servo_nut_slots = cut(servo_nut_plan, depth: 2.2)
 
