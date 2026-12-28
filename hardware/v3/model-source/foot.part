@@ -9,7 +9,7 @@ part "Foot top" {
   param h: length = 16 in 14..24 "Foot height"
   // why: the foot is two pieces, so neither prints over a long bridge; this top piece is solid and prints flat side down
   param split_z: length = 8 in 7..10 "Height of the tray under it"
-  // MEASURE BEFORE PRINTING: the bearing's hole spacing is a placeholder read off a photo; set it in the bearing's own file
+  // The bearing's hole spacing is set in the bearing's own file
   use turntable = part("turntable.part")
   // why: 0.5 mm a side around the bearing plate
   let seat_w = turntable.plate_w + 1
@@ -27,7 +27,7 @@ part "Foot top" {
   top_edge = chamfer(edges(foot.end, foot.sides), 5)
   bottom_edge = chamfer(edges(foot.start, foot.sides), 0.5)
 
-  // The bearing's bottom plate sits in a 2 mm seat and is held by 4 M3 x 6 screws into nuts underneath
+  // The bearing's bottom plate sits in a 2 mm seat and is held by 4 M3 x 6 screws with washers, into nuts underneath
   sketch seat_plan on foot.end { seat = rect(seat_w, seat_w) }
   bearing_seat = cut(seat_plan, depth: 2)
   bearing_holes = hole(bearing_seat.floor, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 3.4)

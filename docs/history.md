@@ -69,6 +69,7 @@ The ask: a version with a splitter, microphone and speaker, motors, a touch sens
 7. **Final check.** No collisions over the whole pan and tilt range, all 12 printed parts support-free, all 40 build steps clear.
 8. **Taller light cap.** The cap grew from 5 mm to 11 mm so the LEDs blend into one glow instead of 20 dots; the touch pad moved up with it, and Buddy is now about 177 mm tall.
 9. **First-build parts.** The inside was moved around so the real USB adapter fits. For a first build with parts that ship free, the NeoDriver and Qwiic SHIM were left out, the speaker became CQRobot's, the touch pad a TTP223 board, and the light ring a 16-light, 48 mm ring wired straight from Pi pin 19. The bearing became an HSTECH 3 inch bearing, and every screw, nut and washer was drawn into the build steps. On December 26 the deck's splitter bay was redrawn for the GODIYMODULES splitter.
+10. **Parts arrived (December 27).** Sizes from photos of the real parts went into the model: the bearing's holes are 58.5 mm apart, the sound card turned round, the radar's pins sit on its long edge, and the ring carrier's cup grew. The foot top and ring carrier can print; the deck and body wait for more checks.
 
 [#43](https://github.com/The-Osprey1/Camera-Buddy/pull/43) and [#52](https://github.com/The-Osprey1/Camera-Buddy/pull/52) added software for the version 3 parts, off by default; [#55](https://github.com/The-Osprey1/Camera-Buddy/pull/55) moved it to the final parts list. Files: [`hardware/v3`](../hardware/v3/README.md).
 
@@ -76,4 +77,4 @@ The ask: a version with a splitter, microphone and speaker, motors, a touch sens
 
 - **Locking and face unlock are in practice mode.** Buddy writes down what it would do and presses no keys. Real locking waits for the USB-C power and data splitter, so the PC can receive the Pi's keys without powering it, and then for the scorecard to show fewer than 5% wrong and 5% missed locks.
 - **Face unlock** recognizes the enrolled face in practice, but its fake-photo check still turns the real user away too often. Tuning it needs more time at the desk.
-- **Version 3** is designed and checked in the model only. Nothing has been bought or printed. The next steps are to buy the parts, measure them, print the [fit tests](../hardware/v3/fit-tests/README.md), then print and build.
+- **Version 3:** all the parts arrived on December 27, and printing has started with the [fit tests](../hardware/v3/fit-tests/README.md). The deck and body wait until the remaining parts are checked. Nothing has been assembled yet.

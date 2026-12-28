@@ -84,7 +84,8 @@ part "Body" {
 
   // why: the arms screw down from above (2 M3 x 14 each) into nuts pressed into the bosses under the roof, so the head goes on with the body already built
   // why: the bosses end 82 mm up, well above the plugs in the Pi's top USB ports
-  sketch arm_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 10), at: arm_points) }
+  sketch arm_boss_plan on xy(top - wall) { bosses = repeat(circle(d: 10), at: arm_points) - rect(6, 4, center: [-42.7, -26.6]) }
+  // why: the front-left boss is notched where the sound card's end passes under it
   arm_bosses = extrude(arm_boss_plan, 3.54, down: true)
   arm_holes = hole(body.end, at: arm_points, d: 3.4, depth: 5.94)
   sketch arm_nut_plan on xy(top - wall - 3.54 + 2.5) { nuts = repeat(ngon(6, across: 5.76), at: arm_points) }
@@ -101,7 +102,8 @@ part "Body" {
   sketch mic_hole_plan on xz(dp / 2) { holes = repeat(circle(d: 1.8), at: grid(center: [-34, 71.95], count: [3, 3], step: [3, 3])) + repeat(circle(d: 1.8), at: grid(center: [34, 71.95], count: [3, 3], step: [3, 3])) }
   mic_holes = cut(mic_hole_plan, depth: 3.4)
   // why: two ribs hanging from the roof keep the stick on 1.5 mm of foam tape on the front wall, clear of the roof's chamfer
-  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-33, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
+  // why: the left rib leaves the speaker socket on the card's label side free
+  sketch card_rib_plan on xy(top - wall) { ribs = rect(6, 2, center: [-31, -23.6]) + rect(6, 2, center: [-8, -23.6]) }
   card_ribs = extrude(card_rib_plan, 12, down: true)
   // why: the card is pushed up against these two pads, which sets its height: it clears the speaker by about 0.8 mm and its microphones meet their holes
   sketch card_stop_plan on xy(top - wall) { stops = rect(6, 6, center: [-33, -33]) + rect(6, 6, center: [-8, -33]) }

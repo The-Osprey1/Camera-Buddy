@@ -51,6 +51,11 @@
    "count": 1
   },
   {
+   "name": "M3 flat washers, 7 mm across, for the bearing's screws",
+   "note": "many M3 screw kits include them",
+   "count": 8
+  },
+  {
    "name": "1 mm double-sided foam tape (splitter, power socket, sound card, radar, touch sensor, washers, light ring and its connectors)"
   },
   {
@@ -73,11 +78,11 @@
  "before": [
   {
    "title": "Measure the bearing first",
-   "note": "Do not print the foot top or the deck before this. Measure the bearing's plates (the model uses 71.1 mm) and the distance between the centers of two neighboring screw holes on one plate. The model uses 57 mm, which was only scaled off the listing's photo. If yours differs by more than 0.3 mm, change Bearing hole spacing in the bearing's file first; the foot top and the deck both follow it. Also check that the plates' corners lie flat and that the bearing is 8 mm tall."
+   "note": "The model uses 58.5 mm between neighboring screw holes, measured from a photo of this bearing beside a ruler, and 71.1 mm plates. The plates' 4.8 mm holes give each M3 screw some play, so anything from 57.5 to 59.5 mm fits. Check it for real with the printed foot top: push four M3 screws through the plate and into the foot's holes. All four should drop in by hand. If they don't, change Bearing hole spacing in the bearing's file before printing the deck."
   },
   {
    "title": "Measure the bought parts",
-   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; light ring 48 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 25 x 15 x 15 mm; bearing plates about 1.2 mm thick; lever connectors 39.4 x 13.4 x 14.7 mm; servo horn arms 10.5 mm long; splitter board 25 x 30 mm, its USB and PWR sockets together on one 30 mm side, 15 mm apart, and RPI4 in the middle of the other. If one differs, change the model first."
+   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm without its plug, and where its microphone openings are; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; light ring 47 to 49 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 25 x 15 x 15 mm; bearing plates about 1.2 mm thick; lever connectors 39.4 x 13.4 x 14.7 mm; servo horn arms 10.5 mm long; splitter board 25 x 30 mm, its USB and PWR sockets together on one 30 mm side, 15 mm apart, and RPI4 in the middle of the other. If one differs, change the model first."
   },
   {
    "title": "Print the fit tests first",
@@ -85,7 +90,7 @@
   },
   {
    "title": "Print the other parts",
-   "note": "Same printer settings, and each part is already turned onto its bed side. Safe to print once the fit tests pass: the head, both arms and the foot tray in PLA, and the cap in translucent PLA. Wait with these: the foot top until the bearing is measured, the light ring carrier until the ring is measured, the deck until the bearing and the splitter are measured, and the body until the splitter, the boards and the speaker are measured. Deck and body are PETG, because they sit over the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head and the body. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
+   "note": "Same printer settings, and each part is already turned onto its bed side. Safe to print once the fit tests pass: the head, both arms, the foot tray, the foot top and the light ring carrier in PLA, and the cap in translucent PLA. Wait with these: the deck until the bearing's screws have dropped into the printed foot top and the splitter is measured, and the body until the splitter, the boards, the speaker, the USB pieces and the sound card's microphone openings are checked. Deck and body are PETG, because they sit over the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head and the body. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
   },
   {
    "title": "Center both servos",
@@ -235,11 +240,16 @@
   },
   {
    "title": "Screw the bearing under the deck",
-   "note": "Deck upside down. Turn the bearing's plates 45 degrees apart, so the holes of the plate against the deck are clear of the other plate. Drive four M3 x 6 through that plate, up into the nuts, with the 2 mm hex key.",
+   "note": "Deck upside down. Turn the bearing's plates 45 degrees apart, so the holes of the plate against the deck are clear of the other plate. Put an M3 washer on each of four M3 x 6 (the plate's holes are wide, so the heads need it) and drive them through that plate, up into the nuts, with the 2 mm hex key.",
    "moves": [
     {
      "add": "bearing_top",
      "on": "deck",
+     "from": "-z"
+    },
+    {
+     "add": "deck_bearing_washers",
+     "on": "bearing_top",
      "from": "-z"
     },
     {
@@ -252,8 +262,13 @@
   },
   {
    "title": "Load the foot's four screws",
-   "note": "Hold the deck right side up. Turn the bearing's lower plate 45 degrees, until two of its holes sit under the two round holes at the deck's left and right. Drop an M3 x 6 through each round hole, so it hangs in the lower plate with its tip down. Turn the lower plate 90 degrees and drop in the last two, then turn it straight. All four screws are now trapped between the plates. Keep the deck right side up from here. (The animation shows the lower plate on its own, so you can see its screws.)",
+   "note": "Hold the deck right side up. Turn the bearing's lower plate 45 degrees, until two of its holes sit under the two round holes at the deck's left and right. Put a washer on each M3 x 6, then drop one through each round hole, so it hangs in the lower plate with its tip down. Turn the lower plate 90 degrees and drop in the last two, then turn it straight. All four screws are now trapped between the plates. Keep the deck right side up from here. (The animation shows the lower plate on its own, so you can see its screws.)",
    "moves": [
+    {
+     "add": "foot_bearing_washers",
+     "on": "turntable",
+     "from": "+z"
+    },
     {
      "add": "foot_bearing_screws",
      "on": "turntable",
@@ -420,7 +435,7 @@
   },
   {
    "title": "Stick the sound card to the front wall",
-   "note": "Body upside down. Two layers of 1 mm foam tape on the card's label side, keeping clear of the microphone end. Plug the 4-pin speaker lead into its end socket first. Slide it in between the front wall and the two ribs, label side forward, microphone end to the left over the small holes, until its long edge rests on the two small pads under the roof, and press it onto the wall. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back (use whichever of the up and down adapters does that).",
+   "note": "Body upside down. Three layers of 1 mm foam tape on the card's plain side (the one without the label), keeping clear of the microphone end. Plug the 4-pin speaker lead into the socket on the label side first. Slide it in between the front wall and the two ribs, label side to the back, microphone end to the left over the small holes, until its long edge rests on the two small pads under the roof, and press it onto the wall. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back (use whichever of the up and down adapters does that).",
    "moves": [
     {
      "add": "sound_card",
@@ -441,7 +456,7 @@
   },
   {
    "title": "Stick the radar behind the front right",
-   "note": "Plug three jumpers onto its header first. Foam tape on the two ribs, antenna side forward, header at the bottom (toward the speaker when the body stands up).",
+   "note": "Plug three jumpers onto its header first. Foam tape on the two ribs, antenna side forward, the long edge with the header toward the middle of the body.",
    "moves": [
     {
      "add": "radar",
@@ -501,7 +516,7 @@
   },
   {
    "title": "Join the speaker's wires",
-   "note": "Still upside down. Plug the speaker into its 2-pin lead. Strip 10 mm off both leads' loose ends and join them in one lever connector: the 4-pin lead's wires go in one end, the 2-pin lead's in the other, red opposite red. Each wire joins only the one straight across from it. The 4-pin lead's first two pins are one speaker output; the sound card's wiki shows which pair is left. Tug each wire, then stick the connector under the roof behind the sound card on foam tape, levers facing you.",
+   "note": "Still upside down. Plug the speaker into its 2-pin lead. Strip 10 mm off both leads' loose ends and join them in one lever connector: the 4-pin lead's wires go in one end, the 2-pin lead's in the other, red opposite red. Each wire joins only the one straight across from it. Use the two wires that go to the pins marked VOLP (red side) and VOLN (black side) on the card's label. Tape off the other two, VORP and VORN, each on its own, and never join them to anything. Go by the label, not the lead's colors. Tug each wire, then stick the connector under the roof behind the sound card on foam tape, levers facing you.",
    "moves": [
     {
      "add": "speaker_lever",
@@ -527,7 +542,7 @@
        52
       ],
       [
-       2,
+       9,
        -16,
        66
       ]
@@ -540,7 +555,7 @@
      ],
      "to": [
       "speaker_lever",
-      -1.8,
+      5.1,
       -14.5,
       74
      ]
@@ -557,21 +572,21 @@
      ],
      "via": [
       [
-       -52,
-       -20,
-       72
+       -40,
+       -13,
+       73
       ]
      ],
      "from": [
       "speaker_lever",
-      -41.2,
+      -34.3,
       -14.5,
       74
      ],
      "to": [
       "sound_card",
-      -50.9,
-      -32.2,
+      -41.4,
+      -15.9,
       71.95
      ]
     }
@@ -1269,9 +1284,9 @@
      ],
      "via": [
       [
-       39,
-       -15,
-       62
+       29,
+       -14,
+       68
       ],
       [
        20,
@@ -1281,9 +1296,9 @@
      ],
      "from": [
       "radar",
-      39,
-      -22,
-      62
+      32.6,
+      -22.1,
+      71.5
      ],
      "to": [
       [

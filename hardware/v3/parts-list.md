@@ -1,6 +1,6 @@
 # Camera Buddy version 3: final parts list
 
-_Dec 23, 2026 · written while designing version 3; nothing has been bought yet_
+_Dec 23, 2026 · written while designing version 3; the parts arrived on December 27_
 
 > **Update, Dec 23 (later):** the model now uses a free-shipping parts set for the first build. The NeoDriver and Qwiic SHIM (rows 11 and 15, and the bus cables in row 12) are left out. The Grove ring (row 16) is replaced by a 16-light WS2812B ring, 48 mm across, with its signal straight from Pi pin 19 and its power from servo board channel 15, joined with three lever connectors. The servo board connects straight to the Pi's pins 1, 3, 5 and 6 with female-to-female jumpers. The speaker is CQRobot's 70 x 31 x 16 mm enclosed speaker in place of the Adafruit 3351, and the touch sensor is a TTP223 board. The bearing (row 6) is now an HSTECH 3 inch bearing: measure its screw spacing before printing, because the model's 57 mm is a placeholder. The lever connectors are DIANN SPL-2. The [build guide](BUILD.md) has the current supplies and jumper counts. The rest of this list is as first written.
 
