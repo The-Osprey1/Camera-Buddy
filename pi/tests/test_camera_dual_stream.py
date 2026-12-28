@@ -256,11 +256,11 @@ def _install_fake_picamera(
             idx[0] += 1
             return m
 
-        def capture_metadata(self):
+        def capture_metadata(self, wait=None):
             state["capture_metadata_calls"] += 1
             return self._next_meta()
 
-        def capture_request(self):
+        def capture_request(self, wait=None):
             state["capture_request_calls"] += 1
             return FakeRequest(self._next_meta())
 

@@ -186,7 +186,7 @@ def _install_fake_picamera(monkeypatch, frame_script, *, raise_on_set_controls=N
         def start(self, cfg, show_preview=False):
             pass
 
-        def capture_metadata(self):
+        def capture_metadata(self, wait=None):
             meta = frame_script[min(idx[0], len(frame_script) - 1)]
             idx[0] += 1
             return meta

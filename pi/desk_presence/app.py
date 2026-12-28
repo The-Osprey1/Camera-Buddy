@@ -31,6 +31,7 @@ from .habits import HabitTracker, day_line
 from .hands import HandReading
 from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
+from .leaving import LeavingNote
 from .lighting import LightingMonitor
 from .media_hid import MediaController, MediaHid
 from .objects import DeskObjectMonitor, Pacer
@@ -104,6 +105,9 @@ class DeskPresence:
         self.tracker = PresenceTracker(settings.presence, settings.second_person)
         self.steady = SteadyState(settings.presence)
         self.policy = LockPolicy(settings.presence, settings.second_person)
+        self.leaving = LeavingNote(
+            settings.presence.min_keypoint_score, settings.presence.return_confirm_seconds
+        )
         self.pause = PauseSwitch(settings.pause_seconds)
         self.state: State | None = None
         self.camera_sent: State | None = None
@@ -658,6 +662,7 @@ class DeskPresence:
 
     def _apply_lock_policy(self, ctx: FrameContext, pc_locked: bool | None, paused: bool) -> None:
         frame, seen = ctx.frame, ctx.seen
+        self.leaving.update(frame, seen, ctx.body)
         input_age = self.input_age()
         call_holding = self._call_lock_holding(seen, pc_locked, paused, input_age)
         for decision in self.policy.step(seen, pc_locked, paused or call_holding, input_age):
@@ -687,7 +692,8 @@ class DeskPresence:
                         )
                 if seen.state is State.AWAY and self.media.on_leave(frame.time, decision.reason, self.events):
                     self.typed_at = self.clock()
-                self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True)
+                left = self.leaving.details(frame.lux) if seen.state is State.AWAY else {}
+                self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True, left=left)
 
         if self.policy.absent_since is None:
             self.focus.reset_absence_hold()
@@ -718,9 +724,13 @@ class DeskPresence:
             countdown = min(1.0, (frame.time - self.policy.dimmed_at) / (p.away_seconds - p.dim_seconds))
         self.body.update(frame.time, obs.state, person, paused, countdown)
 
-    def press_lock(self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool) -> None:
+    def press_lock(
+        self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool, left: dict | None = None
+    ) -> None:
         radar = self.body.radar_present() if self.body is not None else None
-        extra = {} if radar is None else {"radar_present": radar}
+        extra = dict(left or {})
+        if radar is not None:
+            extra["radar_present"] = radar
         if self.settings.practice_mode:
             self.ui.set_action("WOULD LOCK", now + RESULT_SECONDS)
             self._record_recent("WOULD LOCK", now)
