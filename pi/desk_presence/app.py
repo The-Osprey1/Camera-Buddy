@@ -33,6 +33,7 @@ from .helper_link import HelperLink
 from .keyboard import PracticeKeyboard, UsbKeyboard
 from .leaving import LeavingNote
 from .lighting import LightingMonitor
+from .lock_watch import TRIES_BEFORE_ALARM, LockWatch
 from .media_hid import MediaController, MediaHid
 from .objects import DeskObjectMonitor, Pacer
 from .pause import PauseSwitch
@@ -105,6 +106,7 @@ class DeskPresence:
         self.tracker = PresenceTracker(settings.presence, settings.second_person)
         self.steady = SteadyState(settings.presence)
         self.policy = LockPolicy(settings.presence, settings.second_person)
+        self.lock_watch = LockWatch()
         self.leaving = LeavingNote(
             settings.presence.min_keypoint_score, settings.presence.return_confirm_seconds
         )
@@ -624,6 +626,7 @@ class DeskPresence:
         pc_locked = self.helper.pc_locked
         self.report_camera(obs, pc_locked)
         self._apply_lock_policy(ctx, pc_locked, paused)
+        self._watch_lock(frame.time, pc_locked, paused)
 
         confirmed_seated = (
             self.policy.armed and obs.state is State.SEATED and not paused and pc_locked is not True
@@ -693,7 +696,10 @@ class DeskPresence:
                 if seen.state is State.AWAY and self.media.on_leave(frame.time, decision.reason, self.events):
                     self.typed_at = self.clock()
                 left = self.leaving.details(frame.lux) if seen.state is State.AWAY else {}
-                self.press_lock(decision.reason, frame.time, pc_locked, face_unlock=True, left=left)
+                self.press_lock(
+                    decision.reason, frame.time, pc_locked, face_unlock=True, left=left,
+                    away=seen.state is State.AWAY,
+                )
 
         if self.policy.absent_since is None:
             self.focus.reset_absence_hold()
@@ -725,7 +731,8 @@ class DeskPresence:
         self.body.update(frame.time, obs.state, person, paused, countdown)
 
     def press_lock(
-        self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool, left: dict | None = None
+        self, reason: str, now: float, pc_locked: bool | None, face_unlock: bool, left: dict | None = None,
+        away: bool = False,
     ) -> None:
         radar = self.body.radar_present() if self.body is not None else None
         extra = dict(left or {})
@@ -742,13 +749,11 @@ class DeskPresence:
                 self.unlock.note_lock(now)
             return
         self.helper.send(protocol.LOCKING)
-        self.typed_at = self.clock()
-        try:
-            self.keyboard.lock_pc()
-        except OSError as e:
+        error = self._press_windows_l()
+        self.lock_watch.start(now, away=away, face_unlock=face_unlock, pressed=error is None)
+        if error is not None:
             self.ui.set_action("LOCK FAILED", now + RESULT_SECONDS)
-            self.events.write("lock_failed", reason=reason, error=str(e))
-            log.warning("Could not press Windows+L: %s", e)
+            self.events.write("lock_failed", reason=reason, error=str(error))
         else:
             self.ui.set_action("LOCK SENT", now + RESULT_SECONDS)
             self._record_recent("LOCKED", now)
@@ -756,6 +761,45 @@ class DeskPresence:
             self.events.write("locked", reason=reason, **extra)
             if face_unlock:
                 self.unlock.note_lock(now)
+
+    def _press_windows_l(self) -> OSError | None:
+        """Presses Windows+L. Returns what went wrong, if the keys didn't get through."""
+        self.typed_at = self.clock()
+        try:
+            self.keyboard.lock_pc()
+        except OSError as e:
+            log.warning("Could not press Windows+L: %s", e)
+            return e
+        return None
+
+    def _watch_lock(self, now: float, pc_locked: bool | None, paused: bool) -> None:
+        """After a real lock, checks that the PC locked and tries again if it didn't."""
+        watch = self.lock_watch
+        result = watch.step(
+            now, pc_locked, getattr(self.helper, "silent_for", None),
+            back=self.policy.absent_since is None,
+            using_pc=self.policy.typing(self.input_age()),
+            paused=paused,
+        )
+        if result == "confirmed":
+            self.events.write("lock_confirmed", tries=watch.tries)
+            if watch.face_unlock and self.unlock.locked_at is None:
+                self.unlock.note_lock(now)
+        elif result == "unconfirmed":
+            self.events.write("lock_unconfirmed", reason="the PC helper isn't running, so nobody can say")
+        elif result == "stopped":
+            self.unlock.forget_lock()  # it never locked, so there's nothing of ours to unlock
+        elif result == "alarm":
+            self.ui.set_action("LOCK FAILED", now + RESULT_SECONDS)
+            self._record_recent("LOCK FAILED", now)
+            self.events.write("lock_failed", reason=f"the PC is still open after {watch.tries} tries")
+            log.warning("The PC is still open after %d tries to lock it", watch.tries)
+            self.helper.send(protocol.LOCK_FAILED)
+        elif result == "retry":
+            if watch.tries <= TRIES_BEFORE_ALARM:  # after the alarm, the log has said enough
+                self.events.write("lock_retry", tries=watch.tries)
+            self.helper.send(protocol.LOCK_NOW)
+            watch.tried(now, self._press_windows_l() is None)
 
     def handle_gesture(
         self,

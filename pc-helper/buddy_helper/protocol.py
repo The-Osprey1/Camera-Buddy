@@ -22,7 +22,7 @@ DAY_PATTERN = re.compile(r"DAY (\d{8}) (\d{1,4}) (\d{1,3}) (\d{1,3}|-) (\d{1,4})
 PIN_PATTERN = re.compile(r"[A-Za-z0-9]{4,20}")
 
 # Security and recovery alerts still chirp while on a call; routine chirps stay quiet.
-CRITICAL_SOUNDS = frozenset({"someone_behind", "face_refused", "unlock_failed"})
+CRITICAL_SOUNDS = frozenset({"someone_behind", "face_refused", "unlock_failed", "lock_failed"})
 
 TO_PI = {"LOCKED", "LOCK_SCREEN", "UNLOCKED", "PAUSE", "CALL ON", "CALL OFF", "FOCUS START", "FOCUS STOP"}
 FROM_PI = {
@@ -30,6 +30,8 @@ FROM_PI = {
     "RESUMED": ("Desk presence resumed", "resumed"),
     "WARN SECOND_PERSON": ("Someone is standing behind you", "someone_behind"),
     "LOCKING": ("Locking: you walked away", "locking"),
+    "LOCK_NOW": ("The Pi's Windows+L didn't lock the PC, so it asked this helper to",),
+    "LOCK_FAILED": ("You walked away, but the PC won't lock. Buddy keeps trying", "lock_failed"),
     "WOULD_LOCK": ("Practice mode: would have locked now", "would_lock"),
     "UNLOCKING": ("Unlocking: it recognized you", "unlocking"),
     "WOULD_UNLOCK": ("Practice mode: would have unlocked now (it recognized you)", "would_unlock"),

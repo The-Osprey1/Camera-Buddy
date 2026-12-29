@@ -770,9 +770,9 @@ def test_sounds_suppressed_while_on_call_except_critical_alerts(monkeypatch, cap
     assert played == []
 
     # Critical security/recovery alerts still chirp!
-    for msg in ("WARN SECOND_PERSON", "FACE_REFUSED", "UNLOCK_FAILED"):
+    for msg in ("WARN SECOND_PERSON", "FACE_REFUSED", "UNLOCK_FAILED", "LOCK_FAILED"):
         helper.on_message(msg)
-    assert played == ["someone_behind", "face_refused", "unlock_failed"]
+    assert played == ["someone_behind", "face_refused", "unlock_failed", "lock_failed"]
 
     # LOCK_HELD CALL logs cleanly with no sound
     played.clear()
@@ -972,7 +972,7 @@ def _decode_wav(wav_bytes: bytes):
     return params, samples
 
 
-def test_all_13_sounds_48khz_padding_no_clipping_and_uniform_loudness():
+def test_all_sounds_48khz_padding_no_clipping_and_uniform_loudness():
     import math
     import numpy as np
 
@@ -980,7 +980,7 @@ def test_all_13_sounds_48khz_padding_no_clipping_and_uniform_loudness():
         "hello", "paused", "resumed", "play_pause", "wink", "smile_back",
         "game_you_win", "game_buddy_wins", "game_draw",
         "would_lock", "locking", "would_unlock", "unlocking",
-        "someone_behind", "unlock_failed", "face_refused", "break_due", "sit_up",
+        "someone_behind", "unlock_failed", "lock_failed", "face_refused", "break_due", "sit_up",
     }
     assert set(desk_helper.SOUNDS) == expected_cues
     assert set(desk_helper.SOUND_STYLES) == {"marimba", "chime", "soft"}
@@ -1774,3 +1774,30 @@ def test_helper_emits_vitals_periodically(monkeypatch):
     helper.port = port3
     helper.talk(port3, FakeTimeout)
     assert sampler.calls == 5
+
+
+# --- the helper as the lock's backup ---
+
+
+def test_lock_now_locks_an_open_pc_and_leaves_a_locked_one_alone(monkeypatch):
+    pc = FakePC(monkeypatch)
+    asked = []
+    monkeypatch.setattr(desk_helper, "lock_workstation", lambda: asked.append(1) or True)
+    helper = desk_helper.Helper(None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer())
+    helper.check_pc()
+    helper.on_message("LOCK_NOW")
+    assert asked == [1]
+    pc.locked = True
+    helper.check_pc()
+    helper.on_message("LOCK_NOW")
+    assert asked == [1]
+
+
+def test_lock_now_says_when_windows_refuses(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="desk_helper")
+    pc = FakePC(monkeypatch)
+    monkeypatch.setattr(desk_helper, "lock_workstation", lambda: False)
+    helper = desk_helper.Helper(None, stop=threading.Event(), clock=lambda: pc.now, dimmer=FakeDimmer())
+    helper.check_pc()
+    helper.on_message("LOCK_NOW")
+    assert caplog.messages[-1].endswith("but Windows refused")

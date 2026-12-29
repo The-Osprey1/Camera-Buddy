@@ -129,6 +129,7 @@ from buddy_helper.win32 import (
     helper_is_running,
     kernel32,
     lock_screen_showing,
+    lock_workstation,
     pc_is_locked,
     press_play_pause,
     seconds_since_input,

@@ -65,6 +65,9 @@ class PretendPC:
         self.pin_box = ""
         self.last_input = -3600.0  # when a person or the Pi last pressed a key
         self.keys_from_pi: list[str] = []  # what Windows saw, by name (never the PIN)
+        self.ignore_windows_l = 0  # how many more times Windows ignores Windows+L
+        self.helper_can_lock = True  # whether Windows locks when the helper asks it to
+        self.helper_lock_asks = 0
         self.clock = lambda: 0.0
 
     def person_types(self) -> None:
@@ -72,6 +75,13 @@ class PretendPC:
 
     def lock_by_hand(self) -> None:
         self.locked = self.lock_screen = True
+
+    def lock_for_helper(self) -> bool:
+        """LockWorkStation: Windows says yes, and usually locks."""
+        self.helper_lock_asks += 1
+        if self.helper_can_lock:
+            self.lock_by_hand()
+        return True
 
     def unlock_by_hand(self) -> None:
         self.locked = self.lock_screen = False
@@ -96,7 +106,10 @@ class PretendPC:
     def _press(self, modifiers: int, key: int) -> None:
         if modifiers & LEFT_GUI and key == KEY_L:
             self.keys_from_pi.append("Windows+L")
-            self.lock_by_hand()
+            if self.ignore_windows_l > 0:
+                self.ignore_windows_l -= 1
+            else:
+                self.lock_by_hand()
             return
         if not key:
             self.keys_from_pi.append("Ctrl" if modifiers else "?")
@@ -181,8 +194,9 @@ class VirtualDesk:
             "seconds_since_input": self.pc.seconds_since_input,
             "play": lambda name, wait=False: None,
             "press_play_pause": lambda: None,
+            "lock_workstation": self.pc.lock_for_helper,
         }.items():
-            monkeypatch.setattr(desk_helper, name, value)
+            monkeypatch.setattr(desk_helper, name, value, raising=False)
         self.pin_asked = 0
 
         def ask_pin():

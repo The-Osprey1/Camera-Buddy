@@ -296,6 +296,13 @@ if sys.platform == "win32":
             kernel32.CloseHandle(handle)
         return False
 
+    user32.LockWorkStation.restype = wintypes.BOOL
+    user32.LockWorkStation.argtypes = []
+
+    def lock_workstation() -> bool:
+        """Asks Windows to lock. True means it agreed to, not that it's locked yet."""
+        return bool(user32.LockWorkStation())
+
     def press_play_pause() -> None:
         VK_MEDIA_PLAY_PAUSE, KEYEVENTF_KEYUP = 0xB3, 0x0002
         user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 0, 0)
@@ -423,6 +430,9 @@ else:
 
     def stop_running_helper(timeout: float = 10.0) -> bool | None:
         return None
+
+    def lock_workstation() -> bool:
+        return False
 
     def press_play_pause() -> None:
         pass

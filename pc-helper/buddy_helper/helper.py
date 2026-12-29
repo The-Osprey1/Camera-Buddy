@@ -327,6 +327,11 @@ class Helper:
             if self.locked is not False:
                 return
             get_hook("press_play_pause", win32.press_play_pause)()
+        if message == "LOCK_NOW":
+            if self.locked:
+                return
+            if not get_hook("lock_workstation", win32.lock_workstation)():
+                text += ", but Windows refused"
         idle = get_hook("seconds_since_input", win32.seconds_since_input)()
         if message == "LOCKING":
             idle = self.idle_before(mono, idle)
