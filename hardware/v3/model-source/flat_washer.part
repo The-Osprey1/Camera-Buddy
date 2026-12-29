@@ -1,11 +1,11 @@
-partdown 2
+partdown 3
 part "Flat washer" {
   material "304 stainless"
   color "#6f747b"
   bought
   designation "M3 flat washer, 7 mm across"
   // why: the bearing's 4.8 mm holes leave a 5.7 mm screw head only 0.45 mm of rim to hold on to, so each bearing screw gets a washer
-  sketch plan on xy { ring = circle(d: 7) - circle(d: 3.2) }
-  ring = extrude(plan, 0.5)
+  sketch plan on xy { ring = circle(d: 7 mm) - circle(d: 3.2 mm) }
+  ring = extrude(plan, 0.5 mm)
   frame seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

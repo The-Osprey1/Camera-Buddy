@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "Light ring" {
   material "PA12"
   color "#1a1a1a"
@@ -7,15 +7,15 @@ part "Light ring" {
   mass 6 g
   // 48 mm across with a 31 mm hole, from the listing
   // rough: thickness (1.6 mm board, 1.6 mm lights) and where the leads leave, read off the listing's photo
-  sketch plan on xy(147.14) { pcb = circle(d: 48) - circle(d: 31) }
-  pcb = extrude(plan, 1.6)
-  sketch led_plan on xy(148.74) { leds = spin(rect(5, 5, center: [19.75, 0]), count: 16) }
-  leds = extrude(led_plan, 1.6)
+  sketch plan on xy(147.14 mm) { pcb = circle(d: 48 mm) - circle(d: 31 mm) }
+  pcb = extrude(plan, 1.6 mm)
+  sketch led_plan on xy(148.74 mm) { leds = spin(rect(5 mm, 5 mm, center: [19.75 mm, 0]), count: 16) }
+  leds = extrude(led_plan, 1.6 mm)
   // The input lead, on the left, with its first bend; the output lead is cut short at the back
-  sketch lead_plan on xy(141.14) { lead = rect(2, 6, center: [-23, 0]) }
-  lead = extrude(lead_plan, 6)
-  sketch stub_plan on xy(144.64) { stub = polygon([[6.36, 21.1], [11.75, 18.47], [13.07, 21.17], [7.68, 23.8]]) }
-  stub = extrude(stub_plan, 2.5)
+  sketch lead_plan on xy(141.14 mm) { lead = rect(2 mm, 6 mm, center: [-23 mm, 0]) }
+  lead = extrude(lead_plan, 6 mm)
+  sketch stub_plan on xy(144.64 mm) { stub = polygon([[6.36 mm, 21.1 mm], [11.75 mm, 18.47 mm], [13.07 mm, 21.17 mm], [7.68 mm, 23.8 mm]]) }
+  stub = extrude(stub_plan, 2.5 mm)
   color leds.end "#f2f2f2"
   color leds.sides "#f2f2f2"
   color lead.sides "#c23b2e"

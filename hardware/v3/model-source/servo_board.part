@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "Servo board" {
   material "PA12"
   color "#1f5fbf"
@@ -8,26 +8,26 @@ part "Servo board" {
   // Published 62.5 x 25.4 mm. Hangs upside down under the roof: parts face down toward the Pi, servo pins to the front
   // Three screws hold it; the back-left corner hole stays empty (the left arm's boss is above it)
   // Hole spacing 55.88 x 19.05 mm: Adafruit's own 815 model; the owner's board measures 55.6 x 18.9 mm in a photo, within its 0.5 mm error
-  sketch board_plan on xy(77.94) { board = rect(62.5, 25.4, center: [-19.75, 19.305], corner: 2) - repeat(circle(d: 2.6), at: [[-47.69, 9.78], [8.19, 9.78], [-47.69, 28.83], [8.19, 28.83]]) }
-  board = extrude(board_plan, 1.6)
+  sketch board_plan on xy(77.94 mm) { board = rect(62.5 mm, 25.4 mm, center: [-19.75 mm, 19.305 mm], corner: 2 mm) - repeat(circle(d: 2.6 mm), at: [[-47.69 mm, 9.78 mm], [8.19 mm, 9.78 mm], [-47.69 mm, 28.83 mm], [8.19 mm, 28.83 mm]]) }
+  board = extrude(board_plan, 1.6 mm)
   // 16 servo headers, 3 pins each, along the front edge; hung this way up, channel 0 is at the right-hand end
-  sketch servo_header_plan on xy(69.44) { header = rect(51, 7.6, center: [-19.9, 10.7]) }
-  servo_headers = extrude(servo_header_plan, 8.5)
+  sketch servo_header_plan on xy(69.44 mm) { header = rect(51 mm, 7.6 mm, center: [-19.9 mm, 10.7 mm]) }
+  servo_headers = extrude(servo_header_plan, 8.5 mm)
   // The owner's board has one bus header, at the right-hand end: 6 right-angle pins that stick out about 7 mm past the edge. The left-hand end has bare holes
-  sketch bus_header_plan on xy(76.1) { pins = repeat(rect(8.4, 0.64), at: [[14.2, 12.955], [14.2, 15.495], [14.2, 18.035], [14.2, 20.575], [14.2, 23.115], [14.2, 25.655]]) }
-  bus_pins = extrude(bus_header_plan, 0.64)
+  sketch bus_header_plan on xy(76.1 mm) { pins = repeat(rect(8.4 mm, 0.64 mm), at: [[14.2 mm, 12.955 mm], [14.2 mm, 15.495 mm], [14.2 mm, 18.035 mm], [14.2 mm, 20.575 mm], [14.2 mm, 23.115 mm], [14.2 mm, 25.655 mm]]) }
+  bus_pins = extrude(bus_header_plan, 0.64 mm)
   // Power terminal for the servos' own 5 V, middle of the back edge
-  sketch terminal_plan on xy(69.94) { terminal = rect(10, 7.5, center: [-19.75, 28]) }
-  power_terminal = extrude(terminal_plan, 8)
+  sketch terminal_plan on xy(69.94 mm) { terminal = rect(10 mm, 7.5 mm, center: [-19.75 mm, 28 mm]) }
+  power_terminal = extrude(terminal_plan, 8 mm)
   // rough: the capacitor, beside the terminal toward the bus header
-  sketch cap_plan on xy(65.94) { cap_outline = circle(d: 8, center: [-1.2, 25.6]) }
-  capacitor = extrude(cap_plan, 12)
+  sketch cap_plan on xy(65.94 mm) { cap_outline = circle(d: 8 mm, center: [-1.2 mm, 25.6 mm]) }
+  capacitor = extrude(cap_plan, 12 mm)
   // The pan and tilt servo plugs on channels 0 and 1, with the first bend of their wires
-  sketch plug_plan on xy(56.94) { plugs = rect(5.08, 7.6, center: [3.06, 10.7]) }
-  servo_plugs = extrude(plug_plan, 12.5)
+  sketch plug_plan on xy(56.94 mm) { plugs = rect(5.08 mm, 7.6 mm, center: [3.06 mm, 10.7 mm]) }
+  servo_plugs = extrude(plug_plan, 12.5 mm)
   // The Pi's four jumpers on the right-angle pins (VCC, SDA, SCL, GND), with the first bend of their wires
-  sketch socket_plan on xy(75.15) { sockets = rect(18.5, 7.62, center: [21.75, 18.035]) + rect(18.5, 2.54, center: [21.75, 25.655]) }
-  bus_sockets = extrude(socket_plan, 2.54)
+  sketch socket_plan on xy(75.15 mm) { sockets = rect(18.5 mm, 7.62 mm, center: [21.75 mm, 18.035 mm]) + rect(18.5 mm, 2.54 mm, center: [21.75 mm, 25.655 mm]) }
+  bus_sockets = extrude(socket_plan, 2.54 mm)
   color servo_headers.sides "#1a1a1a"
   color bus_pins.sides "#c9b26a"
   color power_terminal.sides "#2f8f3f"

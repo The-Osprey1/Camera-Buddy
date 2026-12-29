@@ -1,13 +1,13 @@
-partdown 2
+partdown 3
 part "Horn screw" {
   material "304 stainless"
   color "#6f747b"
   bought
   // rough: the small screw from the servo's own bag, drawn plain
-  param d: length = 2 in 2..3 "Thread size"
-  param l: length = 4.5 in 4..20 "Length under the head"
-  param head_d: length = 4.4 in 3..6 "Head diameter"
-  param head_h: length = 1.4 in 1..2 "Head height"
+  param d: length = 2 mm in 2..3 mm "Thread size"
+  param l: length = 4.5 mm in 4..20 mm "Length under the head"
+  param head_d: length = 4.4 mm in 3..6 mm "Head diameter"
+  param head_h: length = 1.4 mm in 1..2 mm "Head height"
   designation "Tilt horn screw (comes with the servo)"
   sketch shank_plan on xy { shank = circle(d: d) }
   shank = extrude(shank_plan, l, down: true)

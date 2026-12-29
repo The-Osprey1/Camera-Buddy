@@ -1,28 +1,33 @@
-partdown 2
+partdown 3
 part "Foot tray" {
   material "PLA"
   color "#5a5d61"
   made by print(walls: 3, infill: 20)
   or made by print(process: "SLS"), material "PA12"
 
-  param d: length = 128 in 110..150 "Foot diameter"
-  param tray_h: length = 8 in 7..10 "Tray height"
-  param floor_t: length = 1.6 in 1.2..2.4 "Tray floor"
+  param d: length = 128 mm in 110..150 mm "Foot diameter"
+  param tray_h: length = 8 mm in 7..10 mm "Tray height"
+  param floor_t: length = 1.6 mm in 1.2..2.4 mm "Tray floor"
   // why: 11 washers 24 mm across fit round a 44.5 mm radius with 1.5 mm to spare at each edge
-  param ring_od: length = 116 "Washer ring outer diameter"
-  param ring_id: length = 62 "Washer ring inner diameter"
-  let tray_screws = [[16.97, 16.97], [-16.97, 16.97], [16.97, -16.97], [-16.97, -16.97]]
+  param ring_od: length = 116 mm "Washer ring outer diameter"
+  param ring_id: length = 62 mm "Washer ring inner diameter"
+  let tray_screws = [[16.97 mm, 16.97 mm], [-16.97 mm, 16.97 mm], [16.97 mm, -16.97 mm], [-16.97 mm, -16.97 mm]]
 
   sketch plan on xy { outline = circle(d: d) }
   tray = extrude(plan, tray_h)
-  bottom_edge = chamfer(edges(tray.start, tray.sides), 1)
+  bottom_edge = chamfer(edges(tray.start, tray.sides), 1 mm)
 
   // why: the washer pocket opens upward, so the tray prints flat with no bridge; the foot top closes it
   sketch pocket_plan on tray.end { ring = circle(d: ring_od) - circle(d: ring_id) }
   washer_pocket = cut(pocket_plan, depth: tray_h - floor_t)
 
   // Four M3 x 8 socket screws from underneath into nuts in the foot top; heads sit 3.5 mm up so the desk pad lies flat
-  screw_holes = hole(tray.start, at: tray_screws, d: 3.4, counterbore_d: 6.5, counterbore_depth: 3.5)
+  screw_holes = hole(tray.start, at: tray_screws, d: 3.4 mm, counterbore_d: 6.5 mm, counterbore_depth: 3.5 mm)
+  // why: two 0.2 mm bridge layers step the pocket down to the screw hole (first a band from wall to wall, then a square), so no layer starts a hole's edge in mid-air
+  sketch band_plan on xy(3.7 mm) { bands = repeat(circle(d: 6.5 mm) & rect(9 mm, 3.4 mm), at: tray_screws) }
+  bands = cut(band_plan, depth: 0.2 mm)
+  sketch square_plan on xy(3.9 mm) { squares = repeat(rect(3.4 mm, 3.4 mm), at: tray_screws) }
+  squares = cut(square_plan, depth: 0.4 mm)
 
   frame print_bed = place(tray.start, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])

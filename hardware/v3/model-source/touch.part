@@ -1,17 +1,18 @@
-partdown 2
+partdown 3
 part "Touch sensor" {
   material "PA12"
   color "#1f5fbf"
   bought
   designation "TTP223 capacitive touch board, 15 x 11 mm, with three pins or wires soldered on"
   mass 2 g
-  // On 1 mm foam tape under the cap's top, below the round dish, above the middle of the light ring
+  // On 1 mm foam tape under the cap's top, below the engraved ring, above the middle of the light ring
   // why: the touch pad must lie flat toward the cap, so the pins have to be on the other side
-  sketch plan on xy(157.74) { board = rect(15, 11, corner: 0.5) }
-  board = extrude(plan, 1.6)
+  sketch plan on xy(157.74 mm) { board = rect(15 mm, 11 mm, center: [2 mm, 0], corner: 0.5 mm) }
+  board = extrude(plan, 1.6 mm)
   // The owner's board measures about 14.7 x 11 mm in a photo and came with bare holes
+  // why: 2 mm to one side, so the circle marked TOUCH, not the board, sits under the middle of the ring
   // rough: the 3-pin header at one edge, with three jumper sockets on it and the first bend of their wires
-  sketch plug_plan on xy(137.74) { plugs = rect(2.6, 7.8, center: [6, 0]) }
-  plugs = extrude(plug_plan, 20)
+  sketch plug_plan on xy(137.74 mm) { plugs = rect(2.6 mm, 7.8 mm, center: [8 mm, 0]) }
+  plugs = extrude(plug_plan, 20 mm)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

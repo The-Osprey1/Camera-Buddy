@@ -1,0 +1,35 @@
+partdown 3
+part "Wide base plate" {
+  material "PLA"
+  color "#4a4d51"
+  made by print(walls: 4, infill: 25)
+  or made by print(process: "SLS"), material "PA12"
+
+  // why: an add-on for the foot that is already printed and assembled: a wider footprint, so a sideways push has to be about a third harder to tip Buddy (hand estimate)
+  // Screws on under the foot tray with the tray's own four screw places; four M3 x 16 replace the four M3 x 8
+  param d = 180 mm in 150..220 mm "Plate diameter"
+  param t = 6 mm in 5..8 mm "Plate thickness"
+  let tray_screws = [[16.97 mm, 16.97 mm], [-16.97 mm, 16.97 mm], [16.97 mm, -16.97 mm], [-16.97 mm, -16.97 mm]]
+  // why: heads seat 3 mm under the plate's top, so an M3 x 16 ends 13 mm up in the foot, inside its 13.4 mm deep holes and through the whole nut
+  let seat_z = -3 mm
+
+  sketch plan on xy(-t) { outline = circle(d: d) }
+  plate = extrude(plan, t)
+  top_edge = chamfer(edges(plate.end, plate.sides), 4 mm)
+  bottom_edge = chamfer(edges(plate.start, plate.sides), 0.6 mm)
+  // Four short bosses fit up into the tray's screw recesses and center the plate
+  sketch boss_plan on xy(0) { bosses = repeat(circle(d: 6.1 mm), at: tray_screws) }
+  bosses = extrude(boss_plan, 2.5 mm)
+  sketch hole_plan on xy(2.5 mm) { holes = repeat(circle(d: 3.4 mm), at: tray_screws) }
+  screw_holes = cut(hole_plan, depth: t + 2.5 mm)
+  sketch head_plan on xy(seat_z) { heads = repeat(circle(d: 6.5 mm), at: tray_screws) }
+  head_recesses = cut(head_plan, depth: t + seat_z)
+  // why: two 0.2 mm bridge layers step each recess down to its screw hole, so no layer starts a hole's edge in mid-air
+  sketch band_plan on xy(seat_z + 0.2 mm) { bands = repeat(circle(d: 6.5 mm) & rect(9 mm, 3.4 mm), at: tray_screws) }
+  bands = cut(band_plan, depth: 0.2 mm)
+  sketch square_plan on xy(seat_z + 0.4 mm) { squares = repeat(rect(3.4 mm, 3.4 mm), at: tray_screws) }
+  squares = cut(square_plan, depth: 0.2 mm)
+
+  frame print_bed = place(plate.start, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "Enclosed speaker 3 W 4 ohm" {
   material "ABS"
   color "#3a3a3a"
@@ -7,14 +7,14 @@ part "Enclosed speaker 3 W 4 ohm" {
   mass 24 g
   // Published by CQRobot: 70 x 31 x 16 mm, screw holes 24 x 63 mm apart, 40 cm cable
   // rough: the corner ears are not drawn by the maker; each is taken as a 2 mm tab whose front sits 1 mm behind the front face
-  let ears = [[31.5, 55.94], [31.5, 31.94], [-31.5, 55.94], [-31.5, 31.94]]
-  sketch box_plan on xz(24.6) { box = rect(70, 31, center: [0, 43.94], corner: 4) }
-  speaker_box = extrude(box_plan, 16)
-  sketch ear_front_plan on xz(40.6) { notches = repeat(circle(d: 7.5), at: ears) }
-  ear_front = cut(ear_front_plan, depth: 1)
-  sketch ear_back_plan on xz(37.6) { notches = repeat(circle(d: 7.5), at: ears) }
-  ear_back = cut(ear_back_plan, depth: 13)
-  sketch ear_plan on xz(40.6) { holes = repeat(circle(d: 3.4), at: ears) }
-  ear_holes = cut(ear_plan, depth: 3)
+  let ears = [[31.5 mm, 55.94 mm], [31.5 mm, 31.94 mm], [-31.5 mm, 55.94 mm], [-31.5 mm, 31.94 mm]]
+  sketch box_plan on xz(24.6 mm) { box = rect(70 mm, 31 mm, center: [0, 43.94 mm], corner: 4 mm) }
+  speaker_box = extrude(box_plan, 16 mm)
+  sketch ear_front_plan on xz(40.6 mm) { notches = repeat(circle(d: 7.5 mm), at: ears) }
+  ear_front = cut(ear_front_plan, depth: 1 mm)
+  sketch ear_back_plan on xz(37.6 mm) { notches = repeat(circle(d: 7.5 mm), at: ears) }
+  ear_back = cut(ear_back_plan, depth: 13 mm)
+  sketch ear_plan on xz(40.6 mm) { holes = repeat(circle(d: 3.4 mm), at: ears) }
+  ear_holes = cut(ear_plan, depth: 3 mm)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

@@ -1,11 +1,11 @@
-partdown 2
+partdown 3
 part "Lock nut" {
   material "304 stainless"
   color "#6f747b"
   bought
-  param d: length = 3 in 2..3 "Thread size"
-  param across: length = 5.5 in 4..6 "Across flats"
-  param h: length = 4 in 1.5..4 "Height"
+  param d: length = 3 mm in 2..3 mm "Thread size"
+  param across: length = 5.5 mm in 4..6 mm "Across flats"
+  param h: length = 4 mm in 1.5..4 mm "Height"
   designation "M3 nylon-insert lock nut (left pivot)"
   sketch plan on xy { hex = ngon(6, across: across) - circle(d: d) }
   nut = extrude(plan, h)

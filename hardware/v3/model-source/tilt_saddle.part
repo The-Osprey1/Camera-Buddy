@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "Tilt servo holder" {
   material "PLA"
   color "#5a5d61"
@@ -6,26 +6,38 @@ part "Tilt servo holder" {
   or made by print(process: "SLS"), material "PA12"
 
   // why: the servo screws to this holder on the bench, where a screwdriver reaches both tab screws; the holder then drops into the head and is screwed down from above
-  let pivot_z = 114.94
-  let floor_z = 93.34
-  let plate_x = 33.42
+  let pivot_z = 114.94 mm
+  let floor_z = 93.34 mm
+  let plate_x = 33.42 mm
   let tab_screws = [[-9.7, pivot_z], [20, pivot_z]]
-  let saddle_points = [[27, -13], [27, 23]]
+  let saddle_points = [[27 mm, -13 mm], [27 mm, 23 mm]]
 
   // Upright plate that the servo's tabs screw to; the U-shaped opening lets the case drop in from above
-  sketch plate_plan on yz(plate_x) { plate = rect(42.5, 30.66, center: [3.75, floor_z + 15.33]) - rect(23.4, 20, center: [5.3, pivot_z - 6.3 + 10]) }
-  plate = extrude(plate_plan, 3)
-  // Two M2 x 6 through the tabs into nuts pressed into the plate's outer face
+  sketch plate_plan on yz(plate_x) { plate = rect(42.5 mm, 30.66 mm, center: [3.75 mm, floor_z + 15.33 mm]) - rect(23.4 mm, 20 mm, center: [5.3 mm, pivot_z - 6.3 mm + 10 mm]) }
+  plate = extrude(plate_plan, 3 mm)
+  // Two M2 x 6 through the tabs into nuts in hex pockets on the plate's outer face; the hex is 1 mm longer than the nut, so the nut follows the short slot
   // why: short slots, because MG90S copies put their tab holes 27.6 to 29.7 mm apart
-  sketch tab_hole_plan on yz(plate_x) { holes = slot(from: [-9.7, pivot_z], to: [-8.65, pivot_z], width: 2.2) + slot(from: [18.95, pivot_z], to: [20, pivot_z], width: 2.2) }
+  sketch tab_hole_plan on yz(plate_x) { holes = slot(from: [-9.7 mm, pivot_z], to: [-8.65 mm, pivot_z], width: 2.2 mm) + slot(from: [18.95 mm, pivot_z], to: [20 mm, pivot_z], width: 2.2 mm) }
   tab_holes = cut(tab_hole_plan)
-  sketch tab_nut_plan on yz(plate_x + 3) { nuts = rect(6.04, 4.32, center: [-9.175, pivot_z]) + rect(6.04, 4.32, center: [19.475, pivot_z]) }
-  tab_nut_pockets = cut(tab_nut_plan, depth: 1.6)
+  sketch tab_nut_plan on yz(plate_x + 3 mm) { nuts = polygon([[-12.18 mm, pivot_z], [-10.94 mm, pivot_z - 2.15 mm], [-7.41 mm, pivot_z - 2.15 mm], [-6.17 mm, pivot_z], [-7.41 mm, pivot_z + 2.15 mm], [-10.94 mm, pivot_z + 2.15 mm]]) + polygon([[16.47 mm, pivot_z], [17.71 mm, pivot_z - 2.15 mm], [21.24 mm, pivot_z - 2.15 mm], [22.48 mm, pivot_z], [21.24 mm, pivot_z + 2.15 mm], [17.71 mm, pivot_z + 2.15 mm]]) }
+  tab_nut_pockets = cut(tab_nut_plan, depth: 1.6 mm)
+  // why: two 0.2 mm bridge layers step the pocket down to the screw hole (first a band from wall to wall, then a square), so no layer starts a hole's edge in mid-air
+  sketch tab_band_plan on yz(plate_x + 1.4 mm) { bands = repeat(rect(3.25 mm, 4.3 mm), at: [[-9.175 mm, pivot_z], [19.475 mm, pivot_z]]) }
+  tab_bands = cut(tab_band_plan, depth: 0.2 mm)
+  sketch tab_square_plan on yz(plate_x + 1.4 mm) { squares = repeat(rect(3.25 mm, 2.2 mm), at: [[-9.175 mm, pivot_z], [19.475 mm, pivot_z]]) }
+  tab_squares = cut(tab_square_plan, depth: 0.4 mm)
 
   // Floor flange: 2 M3 x 8 down into nuts in the head's bosses
-  sketch flange_plan on xy(floor_z) { flange = rect(13.92, 45, center: [plate_x - 13.92 / 2 + 3, 5], corner: 5) }
-  flange = extrude(flange_plan, 2)
-  flange_holes = hole(flange.end, at: saddle_points, d: 3.4)
+  sketch flange_plan on xy(floor_z) { flange = rect(13.92 mm, 45 mm, center: [plate_x - 13.92 mm / 2 + 3 mm, 5 mm], corner: 5 mm) }
+  flange = extrude(flange_plan, 2 mm)
+  flange_holes = hole(flange.end, at: saddle_points, d: 3.4 mm)
+  // why: three 45 degree gussets carry the servo's push from the plate into the flange; without them it all goes through one 2 mm thick corner, across the print's layers
+  sketch end_gusset_plan on xz(16.1 mm) { outline = polygon([[plate_x + 1 mm, floor_z + 1 mm], [plate_x + 1 mm, floor_z + 8.4 mm], [plate_x, floor_z + 8.4 mm], [plate_x - 6.4 mm, floor_z + 2 mm], [plate_x - 6.4 mm, floor_z + 1 mm]]) }
+  end_gusset = extrude(end_gusset_plan, 1.4 mm)
+  sketch front_gusset_plan on xz(7.9 mm) { outline = polygon([[plate_x + 1 mm, floor_z + 1 mm], [plate_x + 1 mm, floor_z + 8.4 mm], [plate_x, floor_z + 8.4 mm], [plate_x - 6.4 mm, floor_z + 2 mm], [plate_x - 6.4 mm, floor_z + 1 mm]]) }
+  front_gusset = extrude(front_gusset_plan, 1.4 mm)
+  sketch back_gusset_plan on xz(-19.3 mm) { outline = polygon([[plate_x + 1 mm, floor_z + 1 mm], [plate_x + 1 mm, floor_z + 8.4 mm], [plate_x, floor_z + 8.4 mm], [plate_x - 6.4 mm, floor_z + 2 mm], [plate_x - 6.4 mm, floor_z + 1 mm]]) }
+  back_gusset = extrude(back_gusset_plan, 1.4 mm)
 
   frame print_bed = place(plate.end, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])

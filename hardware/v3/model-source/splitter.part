@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "USB-C power and data splitter" {
   material "PA12"
   color "#26282b"
@@ -9,10 +9,10 @@ part "USB-C power and data splitter" {
   // rough: board thickness and socket height are the usual sizes; measure it when it arrives
   // Sits on two layers of 1 mm foam tape between the deck's rails. Seen from behind, USB (to the PC) is on the left and PWR (power supply) on the right; RPI4 faces the front
   // why: two layers, so the sockets' solder tails and the board stay clear of the bearing's nut below
-  sketch plan on xy(27.94) { board = rect(30, 25, center: [-14, 29.5], corner: 2.5) - repeat(circle(d: 2.75), at: [[-25.5, 21.2], [-2.5, 21.2]]) }
-  board = extrude(plan, 1.6)
-  sketch port_plan on xy(29.54) { ports = rect(8.94, 7.5, center: [-21.5, 39.25]) + rect(8.94, 7.5, center: [-6.5, 39.25]) + rect(8.94, 7.5, center: [-14, 19.75]) }
-  ports = extrude(port_plan, 3.26)
+  sketch plan on xy(27.94 mm) { board = rect(30 mm, 25 mm, center: [-14 mm, 29.5 mm], corner: 2.5 mm) - repeat(circle(d: 2.75 mm), at: [[-25.5 mm, 21.2 mm], [-2.5 mm, 21.2 mm]]) }
+  board = extrude(plan, 1.6 mm)
+  sketch port_plan on xy(29.54 mm) { ports = rect(8.94 mm, 7.5 mm, center: [-21.5 mm, 39.25 mm]) + rect(8.94 mm, 7.5 mm, center: [-6.5 mm, 39.25 mm]) + rect(8.94 mm, 7.5 mm, center: [-14 mm, 19.75 mm]) }
+  ports = extrude(port_plan, 3.26 mm)
   color ports.end "#b9bcc0"
   color ports.sides "#b9bcc0"
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])

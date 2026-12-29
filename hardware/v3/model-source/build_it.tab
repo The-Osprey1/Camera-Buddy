@@ -56,13 +56,13 @@
    "count": 8
   },
   {
-   "name": "1 mm double-sided foam tape (splitter, power socket, sound card, radar, touch sensor, washers, light ring and its connectors)"
+   "name": "1 mm double-sided foam tape (splitter, power socket, speaker, sound card, radar, touch sensor, washers, light ring and its connectors)"
   },
   {
-   "name": "Superglue (visor, a drop for any loose nut)"
+   "name": "Superglue (a drop for any loose nut)"
   },
   {
-   "name": "PETG filament for the deck and body, PLA for the rest, translucent PLA for the cap"
+   "name": "PETG filament for the frame and cover, PLA for the rest, translucent PLA for the cap"
   }
  ],
  "tools": [
@@ -78,19 +78,19 @@
  "before": [
   {
    "title": "Measure the bearing first",
-   "note": "The model uses 58.5 mm between neighboring screw holes, measured from a photo of this bearing beside a ruler, and 71.1 mm plates. The plates' 4.8 mm holes give each M3 screw some play, so anything from 57.5 to 59.5 mm fits. Check it for real with the printed foot top: push four M3 screws through the plate and into the foot's holes. All four should drop in by hand. If they don't, change Bearing hole spacing in the bearing's file before printing the deck. The bearing's 8 screws must have low, rounded button heads (1.65 mm tall). Tall cylinder-shaped cap heads (3 mm) on both plates hit each other as Buddy turns. Everywhere else, cap heads fit too."
+   "note": "The model uses 58.5 mm between neighboring screw holes, measured from a photo of this bearing beside a ruler, and 71.1 mm plates. The plates' 4.8 mm holes give each M3 screw some play, so anything from 57.5 to 59.5 mm fits. Check it for real with the printed foot top: push four M3 screws through the plate and into the foot's holes. All four should drop in by hand. If they don't, change Bearing hole spacing in the bearing's file before printing the frame. The bearing's 8 screws must have low, rounded button heads (1.65 mm tall). Tall cylinder-shaped cap heads (3 mm) on both plates hit each other as Buddy turns. Everywhere else, cap heads fit too."
   },
   {
    "title": "Measure the bought parts",
-   "note": "Check these against the model before printing the body: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm without its plug; the right-angle USB adapter about 29 mm along its own plug and no more than 15 mm along the card's plug; the extension's socket end no longer than 31 mm and no more than 9 x 16 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board no bigger than 24 x 24 mm, its pins on the side away from the touch pad; light ring 47 to 49 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 25 x 15 x 15 mm; bearing plates about 1.2 mm thick; lever connectors 39.4 x 13.4 x 14.7 mm; servo horn arms 10.5 mm long; splitter board 25 x 30 mm, its USB and PWR sockets together on one 30 mm side, 15 mm apart, and RPI4 in the middle of the other. If one differs, change the model first."
+   "note": "Check these against the model before printing the frame: servo board holes 55.88 x 19.05 mm apart (matches Adafruit's model); sound card 53 x 23.5 x 14.6 mm without its plug; the extension's socket end no longer than 31 mm (33 mm if you cut the servo board's V+ pin short) and no more than 12 x 17.5 mm across, and its right-angle plug end no more than 15 mm out of the Pi's port; speaker 70 x 31 x 16 mm with screw holes 24 x 63 mm apart; touch board 15 x 11 mm; light ring 47 to 49 mm across, about 3.2 mm thick, its leads at least 60 mm long; servo power socket adapter about 35 x 14 x 13 mm (it changes only the frame); bearing plates about 1.2 mm thick; lever connectors 39.4 x 13.4 x 14.7 mm; servo horn arms 10.5 mm long; splitter board 25 x 30 mm, its USB and PWR sockets together on one 30 mm side, 15 mm apart, and RPI4 in the middle of the other. If one differs, change the model first."
   },
   {
    "title": "Print the fit tests first",
-   "note": "Bambu Lab H3C, 0.4 mm nozzle, profile 0.20mm Standard, textured plate, supports off, everything in PLA. Print the visor and camera keeper (dark) and the tilt servo holder first. The screen and camera should slide into the visor by hand, with the camera's round lens barrel through the small round window, its front flush with the face, and only the lens showing. M2 nuts should press into the holder's hex pockets with your thumb. If nuts fall out, add a drop of superglue to the pocket rim; if they won't go in, change the pocket size in the model, don't scale the whole print. Also check that your servo horns' arms are 10.5 mm long before printing the right arm."
+   "note": "Bambu Lab H3C, 0.4 mm nozzle, profile 0.20mm Standard, textured plate, supports off, everything in PLA. Print the visor (dark, face down) and the tilt servo holder first. Slide the M2 nuts into the visor's slots, then try the screen and the camera on their posts: the screws should start by hand through all four corners of each board, the screen's glass should lie flat on the panel with the whole picture inside the window, and only the camera's round lens should show, level with the panel's front. M2 nuts should press into the holder's hex pockets with your thumb. If nuts fall out, add a drop of superglue to the pocket rim; if they won't go in, change the pocket size in the model, don't scale the whole print. Also check that your servo horns' arms are 10.5 mm long before printing the right arm."
   },
   {
    "title": "Print the other parts",
-   "note": "Same printer settings, and each part is already turned onto its bed side. Safe to print once the fit tests pass: the head, both arms, the foot tray, the foot top and the light ring carrier in PLA, and the cap in translucent PLA. Wait with these: the body until the boards, the speaker, the USB pieces and the servo power socket are checked, and the deck until those, the splitter and the bearing's screws in the printed foot top are checked. The body doesn't need the splitter: its back window has room to spare, and the deck takes up any difference. Deck and body are PETG, because they sit over the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head and the body. The body prints upside down on its roof, so the ribs and bosses inside it grow straight up."
+   "note": "Same printer settings, and each part is already turned onto its bed side. Once the fit tests pass, print the head, both arms and the foot tray in PLA, the cap in translucent PLA and the cover in PETG. Only the frame waits, until the splitter and the servo power socket are measured. Frame and cover are PETG, because they sit round the warm Pi. Walls and infill differ by part and are set in the print file. Turn on a 5 mm outer brim for the head, the frame and the cover. The frame prints lying on its back wall, so the floor, the roof and every rib grow straight up; the cover prints standing on its lower edge."
   },
   {
    "title": "Center both servos",
@@ -124,14 +124,8 @@
   },
   {
    "title": "Press nuts into the foot top",
-   "note": "Turn the foot top upside down and press 8 M3 nuts into the hex pockets underneath: 4 in the inner pockets and 4 in the corner pockets.",
+   "note": "Turn the foot top upside down and press 4 M3 nuts into the four hex pockets near its corners (58.5 mm apart). They are for the bearing.",
    "moves": [
-    {
-     "add": "tray_nuts",
-     "on": "foot",
-     "from": "-z",
-     "by": "press"
-    },
     {
      "add": "foot_bearing_nuts",
      "on": "foot",
@@ -141,36 +135,47 @@
    ]
   },
   {
-   "title": "Set the foot top on the tray",
-   "note": "Right way up, cable notch at the back, its 4 inner holes over the tray's 4 counterbored holes.",
+   "title": "Set the foot top on the tray and drop in four nuts",
+   "note": "Right way up, cable notch at the back, its 4 inner holes over the tray's 4 counterbored holes. Drop an M3 nut into each of the four hex pockets inside the square bearing seat, and put a strip of tape over each so it stays in when you turn the foot over. These pockets open at the top, so each nut pulls down onto the foot top's own plastic and the screws really clamp the foot top to the tray.",
    "moves": [
     {
      "add": "foot",
      "on": "foot_tray",
      "from": "+z"
+    },
+    {
+     "add": "tray_nuts",
+     "on": "foot",
+     "from": "+z"
     }
    ]
   },
   {
-   "title": "Screw the tray on from below",
-   "note": "Hold the two together and turn them over. Four M3 x 8 up through the tray into the nuts, with the 2 mm hex key.",
+   "title": "Screw the tray and the wide base plate on",
+   "note": "Hold the foot top and tray together and turn them over. Lay the wide base plate on the tray's underside, its four short bosses in the tray's four screw recesses. Four M3 x 16 through the plate and the tray into the nuts, with the 2 mm hex key (2.5 mm for cap heads). Then try to pull the foot top off the tray by hand: it must not lift at all. The plate is an add-on: without it, use four M3 x 10 here. M3 x 8 are too short to reach the nuts and M3 x 12 would hit the bearing.",
    "moves": [
     {
      "on": "foot_tray",
      "up": "-z"
     },
     {
-     "add": "tray_screws",
+     "add": "base_plate",
      "on": "foot_tray",
+     "from": "-z"
+    },
+    {
+     "add": "tray_screws",
+     "on": "base_plate",
      "from": "-z",
      "by": "screw"
     }
    ]
   },
   {
-   "title": "Stick on the desk pad",
-   "note": "The 128 mm cork or rubber disc stops the robot sliding. Punch 7 mm holes over the 4 screw heads if you want to reach them without peeling it.",
+   "title": "Stick on the feet",
+   "note": "Stick four to six of your rubber bumpers under the plate, close to its rim, so Buddy stands on the wide circle and does not slide. The 128 mm cork disc is not needed with the plate.",
    "show": [
+    "base_plate",
     "foot_tray",
     "foot"
    ]
@@ -182,11 +187,12 @@
      "on": "foot_tray",
      "up": "+z"
     }
-   ]
+   ],
+   "note": "Peel the tape off the four nuts. The bearing's plate covers them later."
   },
   {
    "title": "Drop a horn into the pedestal",
-   "note": "One of the servo's cross horns, spline socket up, in the 5 mm deep cross-shaped pocket in the middle of the foot. Once the deck is on, the horn floats above the pocket floor (about 2.5 mm, less if your servo's shaft is longer), so the bearing carries the weight.",
+   "note": "One of the servo's cross horns, spline socket up, in the 5 mm deep cross-shaped pocket in the middle of the foot. Once the frame is on, the horn floats above the pocket floor (about 2.5 mm, less if your servo's shaft is longer), so the bearing carries the weight.",
    "moves": [
     {
      "add": "pan_horn",
@@ -196,510 +202,128 @@
    ]
   },
   {
-   "title": "Press the deck's nuts in",
-   "note": "From above: four M3 nuts into the hex pockets round the middle, each with a tiny drop of superglue on its rim, and an M3 nut into the slot in each of the three side blocks. Push an M2.5 nut into the side slot near the top of each Pi post. From below: two M2 nuts into the slots beside the servo opening, flats against the slot's sides.",
+   "title": "Load the visor's nuts",
+   "note": "Lay the visor face down on something soft. Slide eight M2 nuts into its hex-ended slots with tweezers: two up from the bottom edge, two down from above the window, and two into the outer side of each camera rail. Look through each screw hole to see the nut's thread in the middle.",
    "moves": [
     {
-     "add": "deck_bearing_nuts",
-     "on": "deck",
-     "from": "+z",
-     "by": "press"
+     "on": "visor",
+     "up": "+y"
     },
     {
-     "add": "side_nuts",
-     "on": "deck",
-     "from": "+z"
-    },
-    {
-     "add": "pi_nuts[0]",
-     "on": "deck",
-     "from": "-y"
-    },
-    {
-     "add": "pi_nuts[1]",
-     "on": "deck",
-     "from": "-y"
-    },
-    {
-     "add": "pi_nuts[2]",
-     "on": "deck",
-     "from": "+y"
-    },
-    {
-     "add": "pi_nuts[3]",
-     "on": "deck",
-     "from": "+y"
-    },
-    {
-     "add": "pan_servo_nuts",
-     "on": "deck",
-     "from": "-z",
-     "by": "press"
-    }
-   ]
-  },
-  {
-   "title": "Screw the bearing under the deck",
-   "note": "Deck upside down. Turn the bearing's plates 45 degrees apart, so the holes of the plate against the deck are clear of the other plate. Put an M3 washer on each of four M3 x 6 button-head screws (the plate's holes are wide, so the heads need it) and drive them through that plate, up into the nuts, with the 2 mm hex key.",
-   "moves": [
-    {
-     "add": "bearing_top",
-     "on": "deck",
+     "add": "screen_nuts[0]",
+     "on": "visor",
      "from": "-z"
     },
     {
-     "add": "deck_bearing_washers",
-     "on": "bearing_top",
+     "add": "screen_nuts[1]",
+     "on": "visor",
      "from": "-z"
     },
     {
-     "add": "deck_bearing_screws",
-     "on": "bearing_top",
-     "from": "-z",
-     "by": "screw"
-    }
-   ]
-  },
-  {
-   "title": "Load the foot's four screws",
-   "note": "Hold the deck right side up. Turn the bearing's lower plate 45 degrees, until two of its holes sit under the two round holes at the deck's left and right. Put a washer on each M3 x 6 button-head screw, then drop one through each round hole, so it hangs in the lower plate with its tip down. Turn the lower plate 90 degrees and drop in the last two, then turn it straight. All four screws are now trapped between the plates. Keep the deck right side up from here. (The animation shows the lower plate on its own, so you can see its screws.)",
-   "moves": [
-    {
-     "add": "foot_bearing_washers",
-     "on": "turntable",
-     "from": "+z"
-    },
-    {
-     "add": "foot_bearing_screws",
-     "on": "turntable",
-     "from": "+z"
-    },
-    {
-     "add": "turntable",
-     "on": "bearing_top",
-     "from": "-z"
-    }
-   ]
-  },
-  {
-   "title": "Screw the pan servo to the deck",
-   "note": "Servo still centered. Shaft down through the deck's opening, two M2 x 6 through its tabs and the short slots into the nuts underneath (the slots take any MG90S tab spacing from 27.6 to 29.7 mm), left one turn loose so the servo can shift a little. Leave its lead loose for now.",
-   "moves": [
-    {
-     "add": "pan_servo",
-     "on": "deck",
-     "from": "+z"
-    },
-    {
-     "add": "pan_servo_screws",
-     "on": "pan_servo",
-     "from": "+z",
-     "by": "screw"
-    }
-   ]
-  },
-  {
-   "title": "Stick the splitter between its rails",
-   "note": "On two layers of 1 mm foam tape, so nothing metal under the board can touch the screw and nut below it. Its RPI4 socket faces the front and the other two face the back: seen from behind, USB is on the left and PWR on the right. Push it against the two stops at the front. Plug the right-angle USB-C cable into its RPI4 socket.",
-   "moves": [
-    {
-     "add": "splitter",
-     "on": "deck",
-     "from": "+z"
-    }
-   ]
-  },
-  {
-   "title": "Stick the servo power socket on its pad",
-   "note": "Strip 6 mm off each end of the two 22 AWG wires and twist the strands tight. Screw one end of each into its terminal first (red to +, black to -), and tug each wire to check it holds. Then stick it on the pad at the left on foam tape, the barrel socket facing out to the left with its face flush with the pad's edge.",
-   "moves": [
-    {
-     "add": "power_socket",
-     "on": "deck",
-     "from": "+z"
-    }
-   ]
-  },
-  {
-   "title": "Lower the deck onto the foot",
-   "note": "Splitter at the back. Guide the servo's shaft into the horn, and set the bearing's lower plate in the foot's square seat. The four loose screws drop into the foot's holes.",
-   "moves": [
-    {
-     "add": "turntable",
-     "on": "foot",
-     "from": "+z"
-    }
-   ]
-  },
-  {
-   "title": "Tighten the foot's four screws",
-   "note": "Turn the deck 45 degrees by hand, slowly. Reach down through the deck's two round holes with the 2 mm hex key and tighten the two screws under them. Turn the deck 90 degrees the other way for the last two. Then turn the deck slowly to each side and back to straight ahead, so the servo lines itself up, and tighten its two tab screws.",
-   "show": [
-    "turntable",
-    "foot"
-   ]
-  },
-  {
-   "title": "Screw the Pi onto its posts",
-   "note": "Four M2.5 x 6 into the nuts in the posts. Plug in the USB-C cable from the splitter.",
-   "moves": [
-    {
-     "add": "raspi",
-     "on": "deck",
-     "from": "+z"
-    },
-    {
-     "add": "pi_screws",
-     "on": "raspi",
-     "from": "+z",
-     "by": "screw"
-    }
-   ],
-   "wires": [
-    {
-     "color": [
-      "black"
-     ],
-     "d": 3.5,
-     "ends": [
-      "plug",
-      "plug"
-     ],
-     "from": [
-      "splitter",
-      -14,
-      16,
-      31.17
-     ],
-     "to": [
-      "raspi",
-      -37.3,
-      -18.1,
-      51.73
+     "add": "screen_nuts[2]",
+     "on": "visor",
+     "from": "+y",
+     "slide": [
+      0,
+      0,
+      5
      ]
-    }
-   ]
-  },
-  {
-   "title": "Plug the USB extension into the Pi",
-   "note": "Its right-angle plug into the lower port of the Pi's USB 2 pair (the pair nearest the front), cable pointing up. The socket end stays loose until the body is ready.",
-   "moves": [
+    },
     {
-     "add": "usb_plug_end",
-     "on": "raspi",
+     "add": "screen_nuts[3]",
+     "on": "visor",
+     "from": "+y",
+     "slide": [
+      0,
+      0,
+      5
+     ]
+    },
+    {
+     "add": "camera_nuts[0]",
+     "on": "visor",
+     "from": "-x"
+    },
+    {
+     "add": "camera_nuts[1]",
+     "on": "visor",
+     "from": "+x"
+    },
+    {
+     "add": "camera_nuts[2]",
+     "on": "visor",
+     "from": "-x"
+    },
+    {
+     "add": "camera_nuts[3]",
+     "on": "visor",
      "from": "+x"
     }
    ]
   },
   {
-   "title": "Press nuts into the body's roof",
-   "note": "Body upside down: press four M3 nuts into the hex pockets at the ends of the four arm bosses, and slide an M2 nut into the side slot of each of the three servo board bosses.",
-   "moves": [
-    {
-     "add": "arm_nuts",
-     "on": "body",
-     "from": "-z",
-     "by": "press"
-    },
-    {
-     "add": "servo_board_nuts[0]",
-     "on": "body",
-     "from": "-z",
-     "slide": [
-      0,
-      -6,
-      0
-     ]
-    },
-    {
-     "add": "servo_board_nuts[1]",
-     "on": "body",
-     "from": "-z",
-     "slide": [
-      0,
-      -6,
-      0
-     ]
-    },
-    {
-     "add": "servo_board_nuts[2]",
-     "on": "body",
-     "from": "-z",
-     "slide": [
-      0,
-      6,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "title": "Stick the sound card to the front wall",
-   "note": "Body upside down. Three layers of 1 mm foam tape on the card's plain side (the one without the label), keeping clear of the microphone end. Plug the 4-pin speaker lead into the socket on the label side first. Slide it in between the front wall and the two ribs, label side to the back, microphone end to the left, until its long edge rests on the two small pads under the roof, and press it onto the wall. The opening in that end faces the small holes in the body's front corner, so keep tape and wires out of the gap. Push the right-angle USB adapter onto its plug so the adapter's plug points to the back (use whichever of the up and down adapters does that).",
-   "moves": [
-    {
-     "add": "sound_card",
-     "on": "body",
-     "from": "-z"
-    },
-    {
-     "add": "usb_link",
-     "on": "sound_card",
-     "from": "-z",
-     "slide": [
-      12.5,
-      0,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "title": "Stick the radar behind the front right",
-   "note": "Plug three jumpers onto its header first. Foam tape on the two ribs, antenna side forward, the long edge with the header toward the middle of the body.",
-   "moves": [
-    {
-     "add": "radar",
-     "on": "body",
-     "from": "-z"
-    }
-   ]
-  },
-  {
-   "title": "Screw the speaker into the body",
-   "note": "Grille side forward, ears on the four posts behind the grille. Four M2.5 x 10 from the front face, through the posts and ears; hold an M2.5 nut behind each ear with needle-nose pliers and tighten from the front. Do the two upper ears first: their nuts sit only 1 to 2 mm below the sound card and the radar, so grip each nut by its side flats, not its top and bottom.",
-   "moves": [
-    {
-     "add": "speaker",
-     "on": "body",
-     "from": "-z",
-     "slide": [
-      0,
-      12,
-      0
-     ]
-    },
-    {
-     "add": "speaker_nuts",
-     "on": "speaker",
-     "from": "-z",
-     "slide": [
-      0,
-      16,
-      0
-     ]
-    },
-    {
-     "add": "speaker_screws",
-     "on": "body",
-     "from": "-y",
-     "by": "screw"
-    }
-   ]
-  },
-  {
-   "title": "Screw the servo board under the roof",
-   "note": "Still upside down, front toward you. Parts side facing you, servo headers toward the front, power terminal toward the back. Three M2 x 6 through its corner holes into the nuts in the bosses (wider heads would sit on the parts beside them). The end with the six sideways pins goes to the right, over the middle of the body; the end with bare holes goes to the left wall. The back-left hole, under the left arm's boss, stays empty.",
-   "moves": [
-    {
-     "add": "servo_board",
-     "on": "body",
-     "from": "-z"
-    },
-    {
-     "add": "servo_board_screws",
-     "on": "servo_board",
-     "from": "-z",
-     "by": "screw"
-    }
-   ]
-  },
-  {
-   "title": "Join the speaker's wires",
-   "note": "Still upside down. Plug the speaker into its 2-pin lead. Strip 10 mm off both leads' loose ends and join them in one lever connector: the 4-pin lead's wires go in one end, the 2-pin lead's in the other, red opposite red. Each wire joins only the one straight across from it. Use the two wires that go to the pins marked VOLP (red side) and VOLN (black side) on the card's label. Tape off the other two, VORP and VORN, each on its own, and never join them to anything. Go by the label, not the lead's colors. Tug each wire, then stick the connector under the roof behind the sound card on foam tape, levers facing you.",
-   "moves": [
-    {
-     "add": "speaker_lever",
-     "on": "body",
-     "from": "-z"
-    }
-   ],
-   "wires": [
-    {
-     "color": [
-      "red",
-      "black"
-     ],
-     "d": 1.2,
-     "ends": [
-      "attached",
-      "attached"
-     ],
-     "via": [
-      [
-       -20,
-       -20,
-       52
-      ],
-      [
-       9,
-       -16,
-       66
-      ]
-     ],
-     "from": [
-      "speaker",
-      -20,
-      -24.6,
-      43.94
-     ],
-     "to": [
-      "speaker_lever",
-      5.1,
-      -14.5,
-      74
-     ]
-    },
-    {
-     "color": [
-      "red",
-      "black"
-     ],
-     "d": 1.2,
-     "ends": [
-      "attached",
-      "attached"
-     ],
-     "via": [
-      [
-       -40,
-       -13,
-       73
-      ]
-     ],
-     "from": [
-      "speaker_lever",
-      -34.3,
-      -14.5,
-      74
-     ],
-     "to": [
-      "sound_card",
-      -41.4,
-      -15.9,
-      71.95
-     ]
-    }
-   ]
-  },
-  {
-   "title": "Slide the screen into the visor",
-   "note": "Plug the four screen jumpers onto its pins first. Glass out and pins at the bottom, down the slot from above until it sits on the shallow floor.",
+   "title": "Screw the screen to the visor",
+   "note": "Plug the four screen jumpers onto its pins first. Peel the film off the glass, then lay the screen on its four posts, glass down, with its pins at the visor's bottom edge. Start all four M2 x 6 by hand, then snug them a little at a time, corner to corner. Stop as soon as the board stops moving, because the glass is thin.",
    "moves": [
     {
      "add": "screen",
      "on": "visor",
-     "from": "+z",
-     "slide": [
-      0,
-      0,
-      45
-     ]
+     "from": "+y"
+    },
+    {
+     "add": "screen_screws",
+     "on": "screen",
+     "from": "+y",
+     "by": "screw"
     }
    ]
   },
   {
-   "title": "Slide the camera in above it",
-   "note": "Plug the ribbon into the camera first. Lower it between the rails, lens forward, until the board sits on the two feet, then push it forward until the board meets the two stops and the round lens barrel passes through the small window, its front flush with the face. Slide the keeper down the grooves behind it until it stops, tab up.",
+   "title": "Screw the camera above it",
+   "note": "Plug the ribbon into the camera first. Lower the camera onto its four round pads, lens through the small round window, ribbon socket toward the screen, and fit four M2 x 6. The screws alone hold it, so nothing presses on the parts on its back.",
    "moves": [
     {
      "add": "camera",
      "on": "visor",
-     "from": "+z",
-     "slide": [
-      0,
-      2.6,
-      0
-     ]
+     "from": "+y"
     },
     {
-     "add": "keeper",
+     "add": "camera_screws",
      "on": "camera",
-     "from": "+z"
-    }
-   ],
-   "wires": [
-    {
-     "color": [
-      "white"
-     ],
-     "d": 1,
-     "ends": [
-      "plug",
-      "plug"
-     ],
-     "via": [
-      [
-       0,
-       -22,
-       118
-      ],
-      [
-       0,
-       -10,
-       100
-      ],
-      [
-       -1.5,
-       -2,
-       103
-      ],
-      [
-       -1.5,
-       -2,
-       86.7
-      ],
-      [
-       -1.5,
-       -2,
-       76
-      ]
-     ],
-     "from": [
-      "camera",
-      0,
-      -24.15,
-      121
-     ],
-     "to": [
-      "raspi",
-      -2.1,
-      -5,
-      56.05
-     ]
+     "from": "+y",
+     "by": "screw"
     }
    ]
   },
   {
-   "title": "Glue the visor into the head",
-   "note": "With the screen and camera in it, lower the visor in through the head's open top, then push it forward into the face opening until its face is level with the head's. Glue it from inside along the plate's edge.",
+   "title": "Fit the visor to the head",
+   "note": "Slide an M2 nut into the slot in each of the two posts behind the face opening, from the front. Feed the ribbon and the screen's jumpers through the opening, then push the visor in from the front until its panel lies flat on the head all round. Hold it there and fit two M2 x 6 straight down through its two wings, from the head's open top, with the long end of the hex key.",
    "moves": [
+    {
+     "on": "head",
+     "up": "+z"
+    },
+    {
+     "add": "visor_nuts",
+     "on": "head",
+     "from": "-y"
+    },
     {
      "add": "visor",
      "on": "head",
+     "from": "-y"
+    },
+    {
+     "add": "visor_screws",
+     "on": "visor",
      "from": "+z",
-     "slide": [
-      0,
-      4,
-      0
-     ],
-     "glue": true
+     "by": "screw"
     }
    ]
   },
   {
    "title": "Screw the tilt servo to its holder",
-   "note": "On the bench, where you can reach both screws. Press two M2 nuts into the slot-shaped pockets on the holder's outer face, flats against the pocket's sides. Servo still centered: drop its case into the U, tabs against the plate, and fit two M2 x 6 through the tabs into the nuts.",
+   "note": "On the bench, where you can reach both screws. Press two M2 nuts into the hex pockets on the holder's outer face. The pockets are 1 mm longer than a nut, so each nut can follow its screw. Servo still centered: drop its case into the U, tabs against the plate, and fit two M2 x 6 through the tabs into the nuts.",
    "moves": [
     {
      "add": "tilt_servo_nuts",
@@ -722,12 +346,17 @@
   },
   {
    "title": "Drop the holder into the head",
-   "note": "Drop an M3 nut into the pocket on top of each of the two floor bosses. Lower the holder in through the open top, slide it right so the servo's shaft pokes out through the right wall, and fit two M3 x 8 straight down through its foot into the nuts.",
+   "note": "Slide an M3 nut into the slot in the side of each of the two round floor bosses, from the middle of the head, until it sits under the screw hole. Lower the holder in through the open top, slide it right so the servo's shaft pokes out through the right wall, and fit two M3 x 8 straight down through its foot into the nuts.",
    "moves": [
     {
      "add": "holder_nuts",
      "on": "head",
-     "from": "+z"
+     "from": "+z",
+     "slide": [
+      -10,
+      0,
+      0
+     ]
     },
     {
      "add": "tilt_saddle",
@@ -766,7 +395,7 @@
   },
   {
    "title": "Fit the left arm's pivot",
-   "note": "M3 x 16 button-head screw through the arm and the head, a wave washer between them, and the nylon-insert nut inside the head. Tighten the nut only until the head stops flopping sideways, then stop: snug, not tight. A tight pivot can take all of the tilt servo's strength.",
+   "note": "M3 x 16 screw through the arm and the head, its head sunk in the arm's round recess, a wave washer between them, and the nylon-insert nut inside the head. Tighten the nut only until the head stops flopping sideways, then stop: snug, not tight. A tight pivot can take all of the tilt servo's strength, and it also pulls the head toward the left arm, which draws the cross horn on the other side out of its pocket in the right arm.",
    "moves": [
     {
      "add": "pivot_washer",
@@ -789,7 +418,7 @@
      "on": "head",
      "from": "+z",
      "slide": [
-      8,
+      12,
       0,
       0
      ]
@@ -798,7 +427,7 @@
   },
   {
    "title": "Tape the touch sensor in the cap",
-   "note": "Push three female-to-female jumpers onto its pins first. 1 mm foam tape on the side with the touch pad, pad against the cap under the round dish, pins pointing down into the head.",
+   "note": "Solder a 3-pin header first: the pins stand on the side with the chip, the side with the names VCC, I/O and GND, and you solder them on the side with the circle marked TOUCH. Cut the solder tails there down to under 1 mm. Leave the two small pads marked A and B open. Push three female-to-female jumpers onto the pins. Put 1 mm foam tape over the TOUCH circle but not over the tails, and stick the circle to the inside of the cap, centered under the engraved ring, with the pins pointing down into the head.",
    "moves": [
     {
      "add": "touch",
@@ -814,17 +443,6 @@
     {
      "add": "light_ring",
      "on": "ring_carrier",
-     "from": "+z"
-    }
-   ]
-  },
-  {
-   "title": "Join the ring's wires",
-   "note": "Take three female-to-female jumpers and cut the plug off one end of each: their plastic ends are too long for the space. Strip 10 mm off those ends and off the ring's three input wires, and twist the strands tight. Use two lever connectors: ring wires in the top, jumpers in the bottom, 5 V and ground in one connector and signal in the other. Each wire joins only the one straight across from it. Close the levers and tug each wire. Label the jumpers RING 5V, RING GND and RING SIGNAL. Put foam tape between the two connectors and stick them upright on the head's left wall, in front of the pivot. Leave the back wall empty: a small signal converter can go there later if the lights flicker.",
-   "moves": [
-    {
-     "add": "ring_levers",
-     "on": "head",
      "from": "+z"
     }
    ],
@@ -844,7 +462,7 @@
       [
        -24,
        -8,
-       159
+       175
       ]
      ],
      "from": [
@@ -863,8 +481,19 @@
    ]
   },
   {
+   "title": "Join the ring's wires",
+   "note": "Take three female-to-female jumpers and cut the plug off one end of each: their plastic ends are too long for the space. Strip 10 mm off those ends and off the ring's three input wires, and twist the strands tight. Use two lever connectors: ring wires in the top, jumpers in the bottom, 5 V and ground in one connector and signal in the other. Each wire joins only the one straight across from it. Close the levers and tug each wire. Label the jumpers RING 5V, RING GND and RING SIGNAL. Put foam tape between the two connectors and stick them upright on the head's left wall, in front of the pivot. Leave the back wall empty: a small signal converter can go there later if the lights flicker.",
+   "moves": [
+    {
+     "add": "ring_levers",
+     "on": "head",
+     "from": "+z"
+    }
+   ]
+  },
+  {
    "title": "Set the carrier in the head",
-   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin. Set the carrier into the head's rim and hold it with a piece of tape. The cap stays off until the lights have been tested.",
+   "note": "Slide an M2 nut into the side slot near the top of each of the two corner columns. Pass every head wire and the ribbon down through the slot in the head's chin, and let them hang. Set the carrier into the head's rim and hold it with a piece of tape. The cap stays off until the lights have been tested.",
    "moves": [
     {
      "add": "cap_nuts[0]",
@@ -894,12 +523,289 @@
    ]
   },
   {
-   "title": "Screw the head onto the body",
-   "note": "Feed the head's wires down through the slot in the body's roof. Screw the left arm's foot to the roof with two M3 x 16 into the nuts under the roof.",
+   "title": "Press the frame's nuts in",
+   "note": "The frame is the C-shaped part: floor, back wall and roof in one piece. Four M3 nuts into the hex pockets in the top of the floor, and four M3 nuts into the hex pockets under the roof. Those four pockets are a tight fit on purpose: put an M3 x 12 down through the roof, turn it into the nut and tighten until the nut is drawn fully into its pocket, then take the screw out. Each nut must stay in by itself when the frame stands upright. If one drops out, put a tiny drop of superglue on its rim. Slide an M3 nut into the slot of each of the two blocks on the back wall, and an M2.5 nut into the side slot of each of the four Pi posts (the slots open toward the middle of the back wall). From below, press two M2 nuts into the pockets beside the servo opening, flats against the pocket's sides.",
+   "moves": [
+    {
+     "add": "deck_bearing_nuts",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      0,
+      0,
+      4
+     ]
+    },
+    {
+     "add": "arm_nuts",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      0,
+      0,
+      -4
+     ]
+    },
+    {
+     "add": "shell_nuts",
+     "on": "core",
+     "from": "-y"
+    },
+    {
+     "add": "pi_nuts[0]",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      13,
+      0,
+      0
+     ]
+    },
+    {
+     "add": "pi_nuts[1]",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      11,
+      0,
+      0
+     ]
+    },
+    {
+     "add": "pi_nuts[2]",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      -7,
+      0,
+      0
+     ]
+    },
+    {
+     "add": "pi_nuts[3]",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      -7,
+      0,
+      0
+     ]
+    },
+    {
+     "add": "pan_servo_nuts",
+     "on": "core",
+     "from": "-z",
+     "by": "press"
+    }
+   ]
+  },
+  {
+   "title": "Screw the bearing under the frame",
+   "note": "Frame upside down. Turn the bearing's plates 45 degrees apart, so the holes of the plate against the frame are clear of the other plate. Put an M3 washer on each of four M3 x 6 button-head screws (the plate's holes are wide, so the heads need it) and drive them through that plate into the nuts in the floor, with the 2 mm hex key. Then turn the plates straight again.",
+   "moves": [
+    {
+     "add": "bearing_top",
+     "on": "core",
+     "from": "-z"
+    },
+    {
+     "add": "deck_bearing_washers",
+     "on": "bearing_top",
+     "from": "-z"
+    },
+    {
+     "add": "deck_bearing_screws",
+     "on": "bearing_top",
+     "from": "-z",
+     "by": "screw"
+    },
+    {
+     "add": "turntable",
+     "on": "bearing_top",
+     "from": "-z"
+    }
+   ]
+  },
+  {
+   "title": "Screw the pan servo to the floor",
+   "note": "Servo still centered. Shaft down through the floor's opening, two M2 x 6 (use the hex key's short arm or a stubby screwdriver, since the roof is above) through its tabs and the short slots into the nuts underneath (the slots take any MG90S tab spacing from 27.6 to 29.7 mm), left one turn loose so the servo can shift a little. Leave its lead loose for now.",
+   "moves": [
+    {
+     "add": "pan_servo",
+     "on": "core",
+     "from": "-y",
+     "slide": [
+      0,
+      0,
+      26
+     ]
+    },
+    {
+     "add": "pan_servo_screws",
+     "on": "pan_servo",
+     "from": "+x",
+     "slide": [
+      0,
+      0,
+      8
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Lower the frame onto the foot",
+   "note": "Back wall to the back. Guide the servo's shaft into the horn, and set the bearing's lower plate in the foot's square seat.",
+   "moves": [
+    {
+     "add": "turntable",
+     "on": "foot",
+     "from": "+z"
+    }
+   ]
+  },
+  {
+   "title": "Screw the bearing to the foot",
+   "note": "Nothing waits loose between the plates in this design. Turn the frame 45 degrees by hand, slowly: two holes of the bearing's lower plate are now in the open, one in front of the frame and one behind it. Put a washer on an M3 x 6 button-head screw for each, drop it in and tighten it into the foot's nut with the 2 mm hex key. Turn the frame 90 degrees the other way and do the last two. (The animation shows the frame straight, so the screws seem to pass through it; turned 45 degrees they are in the open.) Then turn the frame slowly to each side and back to straight ahead, so the servo lines itself up, and tighten its two tab screws.",
+   "moves": [
+    {
+     "add": "foot_bearing_washers",
+     "on": "turntable",
+     "from": "+z",
+     "past": [
+      "core",
+      "bearing_top",
+      "deck_bearing_nuts",
+      "deck_bearing_screws",
+      "deck_bearing_washers"
+     ]
+    },
+    {
+     "add": "foot_bearing_screws",
+     "on": "turntable",
+     "from": "+z",
+     "by": "screw",
+     "past": [
+      "core",
+      "bearing_top",
+      "deck_bearing_nuts",
+      "deck_bearing_screws",
+      "deck_bearing_washers"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Stick the splitter between its rails",
+   "note": "Plug the right-angle USB-C cable into its RPI4 socket first. Two layers of 1 mm foam tape under the board, so nothing metal under it can touch the nut below. It goes at the back right of the floor (seen from the front), RPI4 socket to the front, the other two sockets in the window in the back wall: seen from behind, USB is on the left and PWR on the right.",
+   "moves": [
+    {
+     "add": "splitter",
+     "on": "core",
+     "from": "+x",
+     "slide": [
+      0,
+      -2,
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Screw the Pi to the back wall",
+   "note": "The Pi stands upright: parts facing the front, pin header along the top, USB sockets to the right (seen from the front), its USB-C power socket facing down. Four M2.5 x 6 from the front into the nuts in the posts. Plug the USB-C cable from the splitter into it from below: its right-angle plug sits in the opening in the floor under the socket. Lead the cable from the splitter over the pan servo's back tab, between the servo and the Pi, and tuck its spare length on the floor in front of the splitter. While the pin header is still easy to reach, push on, one at a time, every jumper that goes to a Pi pin (the list is in the step Connect everything) and let their other ends hang out of the front.",
+   "moves": [
+    {
+     "add": "raspi",
+     "on": "core",
+     "from": "+x",
+     "slide": [
+      0,
+      -6,
+      0
+     ]
+    },
+    {
+     "add": "pi_screws",
+     "on": "raspi",
+     "from": "-y",
+     "by": "screw"
+    }
+   ],
+   "wires": [
+    {
+     "color": [
+      "black"
+     ],
+     "d": 3.5,
+     "ends": [
+      "plug",
+      "plug"
+     ],
+     "via": [
+      [
+       23,
+       1,
+       31.2
+      ],
+      [
+       10,
+       5,
+       33
+      ],
+      [
+       0,
+       8.3,
+       33.5
+      ],
+      [
+       -8,
+       8.5,
+       33
+      ],
+      [
+       -24,
+       21,
+       29.5
+      ],
+      [
+       -36,
+       22.2,
+       28
+      ]
+     ],
+     "from": [
+      "splitter",
+      -14,
+      16,
+      31.17
+     ],
+     "to": [
+      "raspi",
+      -37.3,
+      -18.1,
+      51.73
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Stick the servo power socket in the back corner",
+   "note": "Strip 6 mm off each end of the two 22 AWG wires and twist the strands tight. Screw one end of each into its terminal first (red to +, black to -), and tug each wire to check it holds. Then stick the socket on foam tape in the corner beside the splitter, its barrel socket pushed up against the back wall and lined up with the round hole.",
+   "moves": [
+    {
+     "add": "power_socket",
+     "on": "core",
+     "from": "-y"
+    }
+   ]
+  },
+  {
+   "title": "Screw the head onto the frame",
+   "note": "Feed the head's wires and the ribbon down through the slot in the roof. Screw the left arm's foot to the roof with two M3 x 12 into the nuts under the roof. This design uses M3 x 12 here: longer screws would touch the Pi under the roof, and shorter ones would not fill the nuts.",
    "moves": [
     {
      "add": "head",
-     "on": "body",
+     "on": "core",
      "from": "+z"
     },
     {
@@ -912,11 +818,11 @@
   },
   {
    "title": "Slide the right arm onto the horn",
-   "note": "Head level and servo centered. Slide the arm on so the horn drops into its pocket (the horn screw sits in the arm's 5.5 mm hole), then screw its foot down with two M3 x 16.",
+   "note": "Head level and servo centered. Slide the arm on so the horn drops into its pocket (the horn screw sits in the arm's 6.6 mm hole), then screw its foot down with two M3 x 12. Then check the horn: with the servo unpowered, turn the head gently by hand. You should feel the servo's gears resist. If the head swings freely, the horn is not in its pocket: loosen the left pivot's nut a little so the head can move toward the right arm.",
    "moves": [
     {
      "add": "arm_right",
-     "on": "body",
+     "on": "core",
      "from": "+x"
     },
     {
@@ -928,8 +834,96 @@
    ]
   },
   {
-   "title": "Connect everything",
-   "note": "Hold the body upright just above the deck. Ribbon into the Pi's camera socket (one 90 degree twist above it). Tilt servo onto servo board channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. Screen straight to the Pi: VCC to pin 17, SDA to pin 15, SCL to pin 16, GND to pin 20. Four jumpers from the Pi to the servo board's six sideways pins: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Touch: VCC to Pi pin 7, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. Light ring: RING SIGNAL to Pi pin 19, RING 5V to the V+ pin and RING GND to the GND pin of servo board channel 15, leaving that channel's signal pin empty. The ring's 5 V must come from the servo board, never from the Pi. The two 22 AWG wires from the servo power socket into the servo board's power terminal, red to +. Push the USB extension's socket end onto the sound card's adapter, standing on edge, and lay it back until it stops just in front of the servo board's jumpers; its cable runs under them, over the top of the Pi's USB sockets and down to its plug.",
+   "title": "Plug the ribbon into the Pi",
+   "note": "The Pi's camera socket is on the Pi's lower half, between its two small display sockets and the round audio socket. The socket runs up and down here, so give the ribbon one flat 45 degree fold a little above it, crease it gently, and push it in with its metal contacts facing the same way as on a flat Pi (toward the display sockets). Close the latch.",
+   "show": [
+    "core",
+    "raspi",
+    "head"
+   ],
+   "wires": [
+    {
+     "color": [
+      "white"
+     ],
+     "d": 1,
+     "ends": [
+      "plug",
+      "plug"
+     ],
+     "via": [
+      [
+       0,
+       -22,
+       130
+      ],
+      [
+       0,
+       -10,
+       117
+      ],
+      [
+       -1.5,
+       -2,
+       115
+      ],
+      [
+       -1.5,
+       -2,
+       98.7
+      ],
+      [
+       -1.5,
+       -2,
+       86
+      ],
+      [
+       -2.1,
+       14,
+       70
+      ],
+      [
+       -2.1,
+       16,
+       52
+      ]
+     ],
+     "from": [
+      "camera",
+      0,
+      -24.15,
+      121
+     ],
+     "to": [
+      "raspi",
+      -2.1,
+      -5,
+      56.05
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Slide the servo board in under the roof",
+   "note": "Board upside down, parts facing the floor, servo headers toward the front and the power terminal toward the back. Slide it in from the front, its left end in the groove of the rail and its right front corner in the groove of the lug, until its back edge meets the small stop under the roof. The end with the six sideways pins is on the right. No screws: the cover's front wall keeps it from sliding back out. If it rattles, add a small square of foam tape in the groove.",
+   "moves": [
+    {
+     "add": "servo_board",
+     "on": "core",
+     "from": "-y"
+    }
+   ]
+  },
+  {
+   "title": "Wire the servo board",
+   "note": "Tilt servo onto channel 1 and the pan servo onto channel 0, brown wire to the edge marked GND. The four jumpers from the Pi onto the six sideways pins: Pi pin 1 to VCC, pin 3 to SDA, pin 5 to SCL, pin 6 to GND. Leave OE and V+ empty, and check VCC twice: V+ carries the servos' 5 V. Cover the bare V+ pin with tape, or cut it off. Light ring: RING 5V to the V+ pin and RING GND to the GND pin of channel 15, leaving that channel's signal pin empty. The ring's 5 V must come from the servo board, never from the Pi. The two 22 AWG wires from the servo power socket into the board's power terminal, red to +.",
+   "show": [
+    "core",
+    "servo_board",
+    "raspi",
+    "pan_servo",
+    "power_socket"
+   ],
    "wires": [
     {
      "color": [
@@ -946,27 +940,27 @@
       [
        -1.5,
        -2,
-       103
+       115
       ],
       [
        -1.5,
        -2,
-       86.7
+       98.7
       ],
       [
        -1.5,
        -2,
+       88
+      ],
+      [
+       4,
+       -12,
        76
       ],
       [
-       -1,
-       0,
+       12.8,
+       -29.4,
        62
-      ],
-      [
-       1.8,
-       6,
-       54
       ]
      ],
      "from": [
@@ -995,26 +989,36 @@
      ],
      "via": [
       [
-       -51,
-       0,
-       50
+       19,
+       4,
+       42
       ],
       [
-       -44,
-       0,
-       58
+       40,
+       -4,
+       43
       ],
       [
-       0,
-       2,
-       55
+       40,
+       -20,
+       52
+      ],
+      [
+       30,
+       -29.4,
+       63.5
+      ],
+      [
+       15.3,
+       -29.4,
+       62.5
       ]
      ],
      "from": [
       "pan_servo",
-      0,
-      -5.3,
-      46.74
+      6.1,
+      4,
+      40
      ],
      "to": [
       "servo_board",
@@ -1023,6 +1027,474 @@
       56.94
      ]
     },
+    {
+     "color": [
+      "red"
+     ],
+     "d": 1.5,
+     "ends": [
+      "plug",
+      "attached"
+     ],
+     "via": [
+      [
+       -40.13,
+       4,
+       85
+      ],
+      [
+       30,
+       2,
+       82
+      ],
+      [
+       47,
+       -6,
+       84
+      ],
+      [
+       47,
+       -24.605000000000004,
+       87.8
+      ]
+     ],
+     "from": [
+      "raspi",
+      -40.13,
+      34.73,
+      58.85
+     ],
+     "to": [
+      "servo_board",
+      31,
+      15.495,
+      76.42
+     ]
+    },
+    {
+     "color": [
+      "blue"
+     ],
+     "d": 1.5,
+     "ends": [
+      "plug",
+      "attached"
+     ],
+     "via": [
+      [
+       -37.59,
+       4,
+       85
+      ],
+      [
+       30,
+       2,
+       82
+      ],
+      [
+       47,
+       -6,
+       84
+      ],
+      [
+       47,
+       -22.065,
+       87.8
+      ]
+     ],
+     "from": [
+      "raspi",
+      -37.59,
+      34.73,
+      58.85
+     ],
+     "to": [
+      "servo_board",
+      31,
+      18.035,
+      76.42
+     ]
+    },
+    {
+     "color": [
+      "yellow"
+     ],
+     "d": 1.5,
+     "ends": [
+      "plug",
+      "attached"
+     ],
+     "via": [
+      [
+       -35.05,
+       4,
+       85
+      ],
+      [
+       30,
+       2,
+       82
+      ],
+      [
+       47,
+       -6,
+       84
+      ],
+      [
+       47,
+       -19.525000000000002,
+       87.8
+      ]
+     ],
+     "from": [
+      "raspi",
+      -35.05,
+      34.73,
+      58.85
+     ],
+     "to": [
+      "servo_board",
+      31,
+      20.575,
+      76.42
+     ]
+    },
+    {
+     "color": [
+      "black"
+     ],
+     "d": 1.5,
+     "ends": [
+      "plug",
+      "attached"
+     ],
+     "via": [
+      [
+       -35.05,
+       4,
+       85
+      ],
+      [
+       30,
+       2,
+       82
+      ],
+      [
+       47,
+       -6,
+       84
+      ],
+      [
+       47,
+       -14.445,
+       87.8
+      ]
+     ],
+     "from": [
+      "raspi",
+      -35.05,
+      37.27,
+      58.85
+     ],
+     "to": [
+      "servo_board",
+      31,
+      25.655,
+      76.42
+     ]
+    },
+    {
+     "color": [
+      "red",
+      "black"
+     ],
+     "d": 1.5,
+     "ends": [
+      "screw",
+      "screw"
+     ],
+     "via": [
+      [
+       44,
+       -4,
+       45
+      ],
+      [
+       44,
+       -4,
+       74
+      ],
+      [
+       20,
+       -2,
+       80
+      ],
+      [
+       -8.75,
+       -4,
+       82
+      ]
+     ],
+     "from": [
+      "power_socket",
+      -21.4,
+      20.7,
+      38.94
+     ],
+     "to": [
+      "servo_board",
+      -19.75,
+      31.75,
+      74
+     ]
+    },
+    {
+     "color": [
+      "red",
+      "black"
+     ],
+     "d": 1.5,
+     "ends": [
+      "attached",
+      "attached"
+     ],
+     "via": [
+      [
+       -24,
+       -10,
+       120
+      ],
+      [
+       -8,
+       -4,
+       117
+      ],
+      [
+       -1.5,
+       -2,
+       115
+      ],
+      [
+       -1.5,
+       -2,
+       98.7
+      ],
+      [
+       -1.5,
+       -2,
+       90
+      ],
+      [
+       -10,
+       -6,
+       78
+      ],
+      [
+       -30,
+       -22,
+       74
+      ],
+      [
+       -33,
+       -29.4,
+       76
+      ]
+     ],
+     "from": [
+      "ring_levers",
+      -31,
+      -13.95,
+      100
+     ],
+     "to": [
+      "servo_board",
+      -44,
+      10.7,
+      69.44
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Stand the sound card behind the speaker's place",
+   "note": "Plug the 4-pin speaker lead into the socket on the card's label side first. The card stands on its long edge across the frame: one end rests on the fin at the left, the middle on top of the pan servo, microphone end toward the left wall, USB plug toward the right. Push the USB extension's socket end straight onto the card's plug (no right-angle adapter is needed in this design) and plug its right-angle end into the upper of the Pi's two USB pairs (the pair nearer the pin header), in the port the model shows; the lower pair stays free behind the cover's side opening. Keep tape and wires away from the microphone end.",
+   "moves": [
+    {
+     "add": "sound_card",
+     "on": "core",
+     "from": "-y"
+    },
+    {
+     "add": "usb_run",
+     "on": "sound_card",
+     "from": "+x",
+     "slide": [
+      12,
+      0,
+      0
+     ]
+    }
+   ],
+   "wires": [
+    {
+     "color": [
+      "black"
+     ],
+     "d": 4,
+     "ends": [
+      "attached",
+      "attached"
+     ],
+     "via": [
+      [
+       46,
+       -10,
+       58
+      ],
+      [
+       47,
+       0,
+       62
+      ]
+     ],
+     "from": [
+      "usb_run",
+      36.5,
+      -10.1,
+      58.75
+     ],
+     "to": [
+      "usb_run",
+      47,
+      9.5,
+      65
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Set the speaker in its cradle",
+   "note": "Two strips of 1 mm foam tape on the two pads in the floor, and one on the speaker's back where it meets the sound card. Grille forward, lower the speaker between the two end fins and press it down onto the pads and back against the card. No screws: the tape holds it and the cover's grille sits just in front of it.",
+   "moves": [
+    {
+     "add": "speaker",
+     "on": "core",
+     "from": "-y"
+    }
+   ]
+  },
+  {
+   "title": "Join the speaker's wires",
+   "note": "Plug the speaker into its 2-pin lead. Strip 10 mm off both leads' loose ends and join them in one lever connector: the 4-pin lead's wires go in one end, the 2-pin lead's in the other, red opposite red. Each wire joins only the one straight across from it. Use the two wires that go to the pins marked VOLP (red side) and VOLN (black side) on the card's label. Tape off the other two, VORP and VORN, each on its own, and never join them to anything. Go by the label, not the lead's colors. Tug each wire, then stick the connector on top of the speaker on foam tape, levers up.",
+   "moves": [
+    {
+     "add": "speaker_lever",
+     "on": "speaker",
+     "from": "-y"
+    }
+   ],
+   "wires": [
+    {
+     "color": [
+      "red",
+      "black"
+     ],
+     "d": 1.2,
+     "ends": [
+      "attached",
+      "attached"
+     ],
+     "via": [
+      [
+       -20,
+       -17.4,
+       64
+      ],
+      [
+       6,
+       -22,
+       66
+      ]
+     ],
+     "from": [
+      "speaker",
+      -20,
+      -24.6,
+      43.94
+     ],
+     "to": [
+      "speaker_lever",
+      5.1,
+      -14.5,
+      74
+     ]
+    },
+    {
+     "color": [
+      "red",
+      "black"
+     ],
+     "d": 1.2,
+     "ends": [
+      "attached",
+      "attached"
+     ],
+     "via": [
+      [
+       -40,
+       -20,
+       68
+      ],
+      [
+       -52,
+       -10,
+       66
+      ],
+      [
+       -52,
+       8,
+       60
+      ]
+     ],
+     "from": [
+      "speaker_lever",
+      -34.3,
+      -14.5,
+      74
+     ],
+     "to": [
+      "sound_card",
+      -41.4,
+      -15.9,
+      71.95
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Stick the radar behind the front right corner",
+   "note": "Plug three jumpers onto its header first. Foam tape on the fin about 10 mm behind the front right corner, antenna side forward, header toward the middle.",
+   "moves": [
+    {
+     "add": "radar",
+     "on": "core",
+     "from": "-y"
+    }
+   ]
+  },
+  {
+   "title": "Connect everything",
+   "note": "Screen straight to the Pi: VCC to pin 17, SDA to pin 15, SCL to pin 16, GND to pin 20. Touch: VCC to Pi pin 7, SIG (also marked OUT or I/O) to pin 11, GND to pin 9. Radar: VCC to pin 4, OUT to pin 13, GND to pin 14. Light ring: RING SIGNAL to Pi pin 19. Servo board: Pi pins 1, 3, 5 and 6, as wired two steps ago. Bend every jumper on the Pi's header over flat, right at its plug, and tuck the slack between the Pi and the sound card, clear of the pan servo and of the cover's path.",
+   "show": [
+    "core",
+    "raspi",
+    "servo_board",
+    "sound_card",
+    "speaker",
+    "radar",
+    "head"
+   ],
+   "wires": [
     {
      "color": [
       "red",
@@ -1039,27 +1511,27 @@
       [
        -1.5,
        -2,
-       103
+       115
       ],
       [
        -1.5,
        -2,
-       86.7
+       98.7
       ],
       [
        -1.5,
        -2,
-       76
+       90
       ],
       [
-       -4,
-       -3,
-       64
+       -8,
+       2,
+       81
       ],
       [
-       -10,
-       28,
-       63
+       -20,
+       4,
+       85
       ]
      ],
      "from": [
@@ -1097,162 +1569,6 @@
     },
     {
      "color": [
-      "red"
-     ],
-     "d": 1.5,
-     "ends": [
-      "plug",
-      "attached"
-     ],
-     "via": [
-      [
-       -20,
-       37,
-       66
-      ],
-      [
-       25,
-       36,
-       66
-      ],
-      [
-       36,
-       18.5,
-       73
-      ]
-     ],
-     "from": [
-      "raspi",
-      -40.13,
-      34.73,
-      58.85
-     ],
-     "to": [
-      "servo_board",
-      31,
-      15.495,
-      76.42
-     ]
-    },
-    {
-     "color": [
-      "blue"
-     ],
-     "d": 1.5,
-     "ends": [
-      "plug",
-      "attached"
-     ],
-     "via": [
-      [
-       -20,
-       37,
-       66
-      ],
-      [
-       25,
-       36,
-       66
-      ],
-      [
-       36,
-       21,
-       73
-      ]
-     ],
-     "from": [
-      "raspi",
-      -37.59,
-      34.73,
-      58.85
-     ],
-     "to": [
-      "servo_board",
-      31,
-      18.035,
-      76.42
-     ]
-    },
-    {
-     "color": [
-      "yellow"
-     ],
-     "d": 1.5,
-     "ends": [
-      "plug",
-      "attached"
-     ],
-     "via": [
-      [
-       -20,
-       37,
-       66
-      ],
-      [
-       25,
-       36,
-       66
-      ],
-      [
-       36,
-       23.6,
-       73
-      ]
-     ],
-     "from": [
-      "raspi",
-      -35.05,
-      34.73,
-      58.85
-     ],
-     "to": [
-      "servo_board",
-      31,
-      20.575,
-      76.42
-     ]
-    },
-    {
-     "color": [
-      "black"
-     ],
-     "d": 1.5,
-     "ends": [
-      "plug",
-      "attached"
-     ],
-     "via": [
-      [
-       -20,
-       37,
-       66
-      ],
-      [
-       25,
-       36,
-       66
-      ],
-      [
-       36,
-       28.6,
-       73
-      ]
-     ],
-     "from": [
-      "raspi",
-      -35.05,
-      37.27,
-      58.85
-     ],
-     "to": [
-      "servo_board",
-      31,
-      25.655,
-      76.42
-     ]
-    },
-    {
-     "color": [
       "red",
       "green",
       "black"
@@ -1266,32 +1582,32 @@
       [
        -1.5,
        -2,
-       103
+       115
       ],
       [
        -1.5,
        -2,
-       86.7
+       98.7
       ],
       [
        -1.5,
        -2,
-       76
+       90
       ],
       [
-       -4,
-       -3,
-       64
+       -8,
+       2,
+       81
       ],
       [
-       -10,
-       28,
-       63
+       -20,
+       4,
+       85
       ]
      ],
      "from": [
       "touch",
-      6,
+      8,
       0,
       137.74
      ],
@@ -1329,14 +1645,19 @@
      ],
      "via": [
       [
-       29,
-       -14,
-       68
+       30,
+       -2,
+       78
       ],
       [
-       20,
-       30,
-       64
+       0,
+       3,
+       81
+      ],
+      [
+       -20,
+       4,
+       85
       ]
      ],
      "from": [
@@ -1368,85 +1689,6 @@
     },
     {
      "color": [
-      "red",
-      "black"
-     ],
-     "d": 1.5,
-     "ends": [
-      "screw",
-      "screw"
-     ],
-     "via": [
-      [
-       -29,
-       27,
-       45
-      ],
-      [
-       -30,
-       27,
-       66
-      ]
-     ],
-     "from": [
-      "power_socket",
-      -29.3,
-      20.7,
-      40
-     ],
-     "to": [
-      "servo_board",
-      -19.75,
-      28,
-      69.94
-     ]
-    },
-    {
-     "color": [
-      "black"
-     ],
-     "d": 4,
-     "ends": [
-      "attached",
-      "attached"
-     ],
-     "via": [
-      [
-       20,
-       16,
-       72
-      ],
-      [
-       40,
-       16,
-       72
-      ],
-      [
-       46,
-       8,
-       67
-      ],
-      [
-       47,
-       0,
-       62
-      ]
-     ],
-     "from": [
-      "usb_link",
-      17.6,
-      12.05,
-      71.95
-     ],
-     "to": [
-      "usb_plug_end",
-      47,
-      -7.5,
-      58
-     ]
-    },
-    {
-     "color": [
       "yellow"
      ],
      "d": 1.5,
@@ -1458,37 +1700,37 @@
       [
        -15,
        -10,
-       108
+       120
       ],
       [
        -8,
        -4,
-       105
+       117
       ],
       [
        -1.5,
        -2,
-       103
+       115
       ],
       [
        -1.5,
        -2,
-       86.7
+       98.7
       ],
       [
        -1.5,
        -2,
-       76
+       90
       ],
       [
-       -4,
-       -3,
-       64
+       -8,
+       2,
+       81
       ],
       [
-       -10,
-       28,
-       63
+       -20,
+       4,
+       85
       ]
      ],
      "from": [
@@ -1503,66 +1745,6 @@
       34.73,
       58.85
      ]
-    },
-    {
-     "color": [
-      "red",
-      "black"
-     ],
-     "d": 1.5,
-     "ends": [
-      "attached",
-      "attached"
-     ],
-     "via": [
-      [
-       -24,
-       -10,
-       108
-      ],
-      [
-       -8,
-       -4,
-       105
-      ],
-      [
-       -1.5,
-       -2,
-       103
-      ],
-      [
-       -1.5,
-       -2,
-       86.7
-      ],
-      [
-       -1.5,
-       -2,
-       76
-      ],
-      [
-       -6,
-       -4,
-       64
-      ],
-      [
-       -43,
-       2,
-       63
-      ]
-     ],
-     "from": [
-      "ring_levers",
-      -31,
-      -13.95,
-      100
-     ],
-     "to": [
-      "servo_board",
-      -44,
-      10.7,
-      69.44
-     ]
     }
    ]
   },
@@ -1570,8 +1752,8 @@
    "title": "Test before closing",
    "note": "Plug in the servo supply first, then the Pi's supply and the PC, so the ring has power before it gets a signal. The Pi needs three settings for this wiring: the lines dtoverlay=i2c6 (screen on pins 15 and 16) and gpio=4=op,dh (power for the touch sensor on pin 7) in /boot/firmware/config.txt, and i2c_bus = 6 under [display] in Buddy's settings file. Check the screen, camera, both servos, speaker, microphones, radar and touch. With the cap still off, run desk-body ring on the Pi to test the light ring, at no more than half brightness: all 16 lights should show the same steady color. If none light, check that you used the input lead. If they flicker or show wrong colors, the Pi's 3.3 V signal is too weak for this ring, and a small converter chip on the head's back wall fixes it. Then swing both servos end to end at once with sound playing, and check that the Pi reports no low voltage (vcgencmd get_throttled should say 0x0).",
    "show": [
-    "deck",
-    "body"
+    "core",
+    "head"
    ]
   },
   {
@@ -1592,37 +1774,31 @@
    ]
   },
   {
-   "title": "Lower the body onto the deck",
-   "note": "Bend every jumper on the Pi's pin header over flat, right at its plug, so they fit in the recess under the roof. Tuck the slack beside the splitter and under the Pi. The body slides down past the splitter's sockets and the power socket; three M3 x 10 through the sides into the nuts in the deck's blocks.",
+   "title": "Slide the cover on",
+   "note": "The cover is the U-shaped band. Slide it on from the front, between the floor and the roof, until its two ends meet the back wall. The gap above and below it is small, so if it catches under the roof, lift the head a little as it goes in. The speaker sits behind its grille and one of the Pi's USB pairs shows in the opening on the right side. One M3 x 8 through each side into the nuts in the back wall's blocks. To open Buddy later, take these two screws out and pull the cover forward; everything keeps running.",
    "moves": [
     {
-     "add": "body",
-     "on": "deck",
-     "from": "+z"
+     "add": "shell",
+     "on": "core",
+     "from": "-y"
     },
     {
-     "add": "side_screws[0]",
-     "on": "body",
+     "add": "shell_screws[0]",
+     "on": "shell",
+     "from": "+x",
+     "by": "screw"
+    },
+    {
+     "add": "shell_screws[1]",
+     "on": "shell",
      "from": "-x",
-     "by": "screw"
-    },
-    {
-     "add": "side_screws[1]",
-     "on": "body",
-     "from": "+x",
-     "by": "screw"
-    },
-    {
-     "add": "side_screws[2]",
-     "on": "body",
-     "from": "+x",
      "by": "screw"
     }
    ]
   },
   {
    "title": "Plug it in",
-   "note": "From behind, the Pi's 5 V 3 A supply goes into the splitter's right socket (PWR), the PC into its left socket (USB), and the servo supply's barrel plug into the socket on the left side. Leave a loose loop of at least 15 cm in each of these three cables behind the robot, so they don't pull on the body as it turns; a right-angle barrel plug helps. Trim both servo centers in software and set the screen rotation to 180."
+   "note": "All three cables plug in at the back, in one row. Seen from behind: the servo supply's barrel plug goes into the round socket at the far left, the PC into the splitter's left socket (USB) and the Pi's 5 V 3 A supply into its right socket (PWR). Leave a loose loop of at least 15 cm in each cable behind the robot, so they don't pull on Buddy as it turns; a right-angle barrel plug helps. Trim both servo centers in software and set the screen rotation to 180."
   }
  ]
 }
