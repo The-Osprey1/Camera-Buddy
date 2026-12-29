@@ -119,6 +119,11 @@ min_enroll_sharpness = 15.0
 # Skip severely motion-blurred live unlock frames before the fake-face check so
 # blurred evening frames don't burn fake_frames strikes (0 to 1000; 0 turns it off).
 min_unlock_sharpness = 12.0
+# Unlock for real only while the Pi is off every network (no Wi-Fi, no network cable).
+# On a network it doesn't ask for your PIN, and forgets the one it has: someone who got
+# into the Pi over the network could otherwise use it to open your PC. Locking and
+# practice work either way. desk-secure turns the Pi's Wi-Fi off and on.
+require_offline = true
 
 [gestures]
 # Whole-arm gestures the camera can see. Each has to be held a moment.

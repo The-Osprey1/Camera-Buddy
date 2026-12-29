@@ -76,6 +76,7 @@ class UnlockSettings:
     anti_spoof_multicrop: bool = True
     min_enroll_sharpness: float = 15.0
     min_unlock_sharpness: float = 12.0
+    require_offline: bool = True
 
 
 @dataclass
@@ -566,6 +567,7 @@ def _validate_unlock(u: UnlockSettings) -> None:
     require_bool("unlock.anti_spoof_multicrop", u.anti_spoof_multicrop)
     require_float("unlock.min_enroll_sharpness", u.min_enroll_sharpness, low=0.0)
     require_float("unlock.min_unlock_sharpness", u.min_unlock_sharpness, low=0.0, high=1000.0)
+    require_bool("unlock.require_offline", u.require_offline)
 
 
 def _validate_display(d: DisplaySettings) -> None:

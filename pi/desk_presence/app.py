@@ -52,6 +52,8 @@ log = logging.getLogger(__name__)
 LOOK_EVERY = 0.15
 # Ask the PC helper for your PIN at most this often while the Pi doesn't have it.
 ASK_PIN_EVERY = 60.0
+# How often to look whether the Pi is on a network, while face unlock is on for real.
+NETWORK_LOOK_EVERY = 2.0
 # What the camera sees goes to the PC helper's log when it changes, and again this often.
 CAMERA_EVERY = 60.0
 # Keyboard use within this long after the Pi itself typed is the Pi's own.
@@ -121,6 +123,8 @@ class DeskPresence:
         self.last_obs: Observation | None = None
         self.last_look = float("-inf")
         self.last_pin_ask = float("-inf")
+        self.networks_up = linux_runtime.networks_up
+        self.last_network_look = float("-inf")
         self.face_error_logged = False
         self._temporal_spoof = faces.TemporalAntiSpoof()
         self.async_faces = async_faces
@@ -1496,7 +1500,9 @@ class DeskPresence:
                 hint = "FACE UNAVAILABLE"
             elif check.similarity < self.settings.unlock.match_threshold:
                 hint = "FACE NO MATCH"
-            elif check.real_score is not None and check.real_score < self.settings.unlock.real_face_threshold:
+            elif check.real_score is None:
+                hint = "FACE UNAVAILABLE"
+            elif check.real_score < self.settings.unlock.real_face_threshold:
                 hint = "FACE CHECK FAILED"
             else:
                 hint = ""
@@ -1532,13 +1538,31 @@ class DeskPresence:
                 self.events.write("not_recognized", **decision.details)
                 self.helper.send(protocol.NOT_RECOGNIZED)
 
+        if frame.time - self.last_network_look >= NETWORK_LOOK_EVERY:
+            self.last_network_look = frame.time
+            self._look_at_networks()
         with self._state_lock:
             needs_pin = self.unlock.needs_pin
         if needs_pin and status == protocol.UNLOCKED and frame.time - self.last_pin_ask >= ASK_PIN_EVERY:
             self.last_pin_ask = frame.time
             self.helper.send(protocol.NEED_PIN)
 
+    def _look_at_networks(self) -> None:
+        """Face unlock for real waits until the Pi is off every network."""
+        if not self.unlock.checks_networks:
+            return
+        names = self.networks_up()
+        with self._state_lock:
+            changed = self.unlock.set_networks(names)
+        if changed:
+            if names:
+                self.events.write("unlock_waits", reason="the Pi is on a network", networks=names)
+            else:
+                self.last_pin_ask = float("-inf")
+                self.events.write("unlock_offline")
+
     def type_pin(self, details: dict) -> None:
+        self._look_at_networks()
         with self._state_lock:
             pin = self.unlock.pin
         if pin is None:
@@ -1636,6 +1660,8 @@ class DeskPresence:
             return "FACE PAUSED"
         if self.unlock.live and self.helper.status is None:
             return "FACE NEED PC HELPER"
+        if self.unlock.networks:
+            return "FACE NEED OFFLINE"
         with self._state_lock:
             needs_pin = self.unlock.needs_pin
         if needs_pin:

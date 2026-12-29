@@ -14,6 +14,7 @@
   your PIN), it forgets the PIN and stops until you unlock by hand once.
 - It looks for `give_up_seconds` after you sit down, then waits for you to leave and come back.
 - Paused or too dark means nothing at all.
+- Only while the Pi is off every network (`require_offline`). Joining one forgets the PIN.
 - The PIN is only ever in memory. It's never written to the log or to a file.
 """
 
@@ -132,6 +133,7 @@ class UnlockPolicy:
         self._pin = SecurePin()
         self.locked_at: float | None = None  # when the Pi locked the PC (or would have)
         self.off_until_hand_unlock = False
+        self.networks: list[str] = []  # what the Pi is connected to, which holds unlocking back
         self.last_status: str | None = None
         self.saw_lock_screen = False
         self._new_return()
@@ -173,8 +175,23 @@ class UnlockPolicy:
         self._pin.set(pin)
 
     @property
+    def checks_networks(self) -> bool:
+        return self.active and self.live and self.s.require_offline
+
+    def set_networks(self, names: list[str]) -> bool:
+        """What the Pi is connected to now. Any network forgets the PIN and stops unlocking.
+
+        Returns whether that changed.
+        """
+        names = list(names) if self.checks_networks else []
+        changed, self.networks = names != self.networks, names
+        if names:
+            self._pin.clear()
+        return changed
+
+    @property
     def needs_pin(self) -> bool:
-        return self.active and self.live and not self._pin.is_set
+        return self.active and self.live and not self.networks and not self._pin.is_set
 
     @property
     def match_window(self) -> float:
@@ -185,7 +202,7 @@ class UnlockPolicy:
         if not self.active or self.locked_at is None or self.off_until_hand_unlock:
             return False
         if self.live:
-            return status == protocol.LOCK_SCREEN and self._pin.is_set
+            return status == protocol.LOCK_SCREEN and self._pin.is_set and not self.networks
         return True
 
     def wants_faces(self, obs: Observation, status: str | None) -> bool:

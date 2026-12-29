@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import protocol
+from . import linux_runtime, protocol
 from .config import Settings
 from .keyboard import LEFT_SHIFT, NO_KEY
 
@@ -133,11 +133,14 @@ def check_lock(link, keyboard, clock, sleep, say, ask) -> Check:
 
 def settings_summary(settings: Settings) -> list[str]:
     face = Path(settings.unlock.face_file).expanduser()
+    networks = linux_runtime.networks_up()
     lines = [
         f"practice_mode = {str(settings.practice_mode).lower()}"
         + ("  (beeps only, presses nothing)" if settings.practice_mode else "  (locks for real)"),
         f'[unlock] mode = "{settings.unlock.mode}"',
         "Face enrolled: " + ("yes" if face.exists() else "no (run desk-face)"),
+        "On a network: " + (f"yes ({', '.join(networks)}). Unlocking for real waits until it's off all of them: "
+                            "desk-secure" if networks else "no"),
     ]
     return lines
 
@@ -147,9 +150,13 @@ To turn on real locking (only once you're happy with the practice log):
   1. On the PC: py desk_helper.py --scorecard  should say ready (fewer than 5% wrong
      or missed locks over at least 20 locks).
   2. On the Pi, edit ~/desk-presence/config.toml: practice_mode = false
-  3. For face unlock as well: under [unlock], mode = "on"  (the PC helper asks for your
-     PIN once; it is kept in the Pi's memory only).
-  4. sudo systemctl restart desk-presence
+  3. sudo systemctl restart desk-presence
+Live with real locking for a week before you turn on real unlocking. Then:
+  1. desk-face photo-test  should refuse a photo of you, on paper and on a phone.
+  2. desk-secure  closes the ways into the Pi, one question at a time, and ends with
+     Wi-Fi off. Buddy doesn't ask for your PIN while the Pi is on a network.
+  3. In config.toml, under [unlock]: mode = "on"  and restart as above. The PC helper
+     asks for your PIN once; it is kept in the Pi's memory only.
 To go back at any time: set practice_mode = true and restart, or press Ctrl+Alt+P on the
 PC to pause for an hour.
 """
