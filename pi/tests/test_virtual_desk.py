@@ -2,7 +2,8 @@
 through a pretend cable and a pretend Windows (see virtual_desk.py)."""
 
 from desk_presence import config, protocol
-from virtual_desk import VirtualDesk
+from helpers import person
+from virtual_desk import VirtualDesk, desk_helper
 
 LIVE = dict(practice_mode=False, unlock=config.UnlockSettings(mode="on"))
 
@@ -15,7 +16,7 @@ def test_live_day_locks_when_you_leave_and_types_your_pin_when_you_come_back(tmp
     assert desk.app.unlock.pin == "2468"
     assert protocol.PIN_OK in desk.pi_said()
 
-    desk.leave(8)
+    desk.leave(25)
     assert desk.pc.locked and desk.pc.lock_screen
     assert desk.helper.dimmer.times_shown == 1 and not desk.helper.dimmer.showing
     assert desk.link.status == protocol.LOCK_SCREEN
@@ -81,7 +82,7 @@ def test_never_types_a_pin_into_an_admin_prompt(tmp_path, monkeypatch):
 def test_practice_week_presses_nothing_and_the_helper_grades_it(tmp_path, monkeypatch):
     desk = VirtualDesk(tmp_path, monkeypatch)  # the defaults: practice mode
     desk.sit(3)
-    desk.leave(8)
+    desk.leave(25)
     desk.sit(6)
     assert desk.pc.keys_from_pi == []
     assert not desk.pc.locked
@@ -122,3 +123,40 @@ def test_scorecard_ignores_the_pis_own_windows_l(tmp_path, monkeypatch):
     desk.leave(20)
     locks = [h for h in desk.history() if h["kind"] == "lock"]
     assert len(locks) == 1 and not locks[0]["wrong"] and locks[0]["input_age"] > 3
+
+
+def test_scorecard_counts_locks_while_you_sat_reading_as_wrong(tmp_path, monkeypatch):
+    # The camera keeps losing you for a few seconds, and you never touch the keyboard.
+    desk = VirtualDesk(tmp_path, monkeypatch)
+    desk.sit(20)
+    for _ in range(20):
+        desk.leave(7)
+        desk.sit(35)
+    locks = [h for h in desk.history() if h["kind"] == "lock"]
+    assert len(locks) == 20 and all(h["wrong"] for h in locks)
+    card = desk_helper.scorecard(desk.history(), desk.now)
+    assert "Wrong locks    20 of 20" in card
+    assert "Ready for real locking: not yet" in card
+
+
+def test_scorecard_still_counts_real_trips_as_right(tmp_path, monkeypatch):
+    desk = VirtualDesk(tmp_path, monkeypatch)
+    desk.sit(20)
+    for _ in range(20):
+        desk.leave(30)
+        desk.pc.person_types()
+        desk.sit(35)
+    locks = [h for h in desk.history() if h["kind"] == "lock"]
+    assert len(locks) == 20 and not any(h["wrong"] for h in locks)
+    assert "Ready for real locking: yes" in desk_helper.scorecard(desk.history(), desk.now)
+
+
+def test_a_lock_for_someone_behind_you_isnt_wrong_because_youre_still_there(tmp_path, monkeypatch):
+    desk = VirtualDesk(
+        tmp_path, monkeypatch, second_person=config.SecondPersonSettings(action="lock", seconds=1.0)
+    )
+    desk.sit(5)
+    desk.run(5, [person(x=0.35), person(x=0.8)])
+    desk.sit(40)
+    locks = [h for h in desk.history() if h["kind"] == "lock"]
+    assert locks and not any(h["wrong"] for h in locks)

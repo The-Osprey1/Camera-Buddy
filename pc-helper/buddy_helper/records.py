@@ -236,6 +236,7 @@ def scorecard(entries: list[dict], now: float, days: int = 7) -> str:
             c["locks"] += 1
             if e.get("wrong"):
                 c["wrong"] += 1
+                c["back"] += _is_finite_number(e.get("back_after"))
             elif _is_finite_number(e.get("input_age")) and e["input_age"] >= 0:
                 to_lock.append(e["input_age"])
         elif e.get("kind") == "held":
@@ -258,6 +259,7 @@ def scorecard(entries: list[dict], now: float, days: int = 7) -> str:
         "",
         f"Wrong locks    {total['wrong']} of {total['locks']} ({percent(total['wrong'], total['locks'])})"
         f"   goal under {GOAL:.0%}  {'OK' if wrong_ok else 'not yet'}",
+        *([f"               {total['back']} of them: the camera saw you again within 15 s"] if total["back"] else []),
         f"Missed breaks  {total['missed']} of {breaks} ({percent(total['missed'], breaks)})"
         f"   goal under {GOAL:.0%}  {'OK' if missed_ok else 'not yet'}",
         f"Held locks     {total['held']} (the camera lost you while you were typing)",
@@ -269,7 +271,8 @@ def scorecard(entries: list[dict], now: float, days: int = 7) -> str:
     out.append(f"Ready for real locking: {'yes' if ready else 'not yet'}{need}")
     out += [
         "",
-        "Wrong: you used the keyboard or mouse within 3 s before it, or straight after it.",
+        "Wrong: you used the keyboard or mouse within 3 s before it or straight after it, or the",
+        "camera saw you again within 15 s, so you most likely never left.",
         "Missed: a break of 2 min or more where the camera saw nobody for 30 s and nothing locked.",
     ]
     return "\n".join(out)
