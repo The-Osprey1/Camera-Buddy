@@ -1,0 +1,147 @@
+#!/bin/bash
+# desk-secure: closes the ways into the Pi before you let it unlock your PC for real.
+# Whoever controls the Pi can type on your PC, so it should ask for a password, and be
+# off the internet and your Wi-Fi.
+#   desk-secure           shows what's open, then asks about each thing, one at a time
+#   desk-secure status    only shows it
+#   desk-secure wifi-on   Wi-Fi back on, to update the Pi or get into it
+#   desk-secure wifi-off  Wi-Fi off again
+# Everything it does can be undone, and it never leaves the Pi without a way in: it
+# removes the "no password needed" rule only once your password has proved to work.
+set -uo pipefail
+DEST="${DESK_DEST:-/opt/desk-presence}"
+SUDOERS="${DESK_SUDOERS_DIR:-/etc/sudoers.d}"
+
+# --- What's open (each succeeds when it is) ---
+
+admin_open() { sudo -k -n true 2>/dev/null; }
+connect_open() { command -v rpi-connect >/dev/null 2>&1 && rpi-connect status 2>/dev/null | grep -q '^Signed in: yes'; }
+networks() {
+    (cd "$DEST" && python3 -c 'from desk_presence import linux_runtime; print(" ".join(linux_runtime.networks_up()))') ||
+        echo unknown
+}
+
+show() { # prints the list; fails if anything is open
+    local open=0 on
+    if admin_open; then
+        open=1
+        echo "OPEN: Anyone who gets into the Pi is its administrator, with no password asked."
+    else
+        echo "CLOSED: The Pi asks for your password before administrator work."
+    fi
+    if connect_open; then
+        open=1
+        echo "OPEN: Raspberry Pi Connect lets a web browser anywhere into the Pi."
+    else
+        echo "CLOSED: Raspberry Pi Connect is off."
+    fi
+    on="$(networks)"
+    if [ -n "$on" ]; then
+        open=1
+        echo "OPEN: On a network ($on). Buddy doesn't unlock your PC for real until it's off."
+    else
+        echo "CLOSED: Off every network."
+    fi
+    return $open
+}
+
+ask() { # yes only if you type y
+    local answer=""
+    read -r -p "$1 [y/N] " answer
+    echo
+    [[ "$answer" == [yY]* ]]
+}
+
+# --- Closing them ---
+
+# Runs as administrator from start to finish, so it can always put things back.
+require_password() {
+    local user="$1" file moved=()
+    if [ "$(id -u)" -ne 0 ] || [ -z "$user" ]; then return 1; fi
+    if ! passwd "$user"; then
+        echo "The password didn't change, so nothing was changed."
+        return 1
+    fi
+    for file in "$SUDOERS"/*; do
+        # Files with a dot in their name are ignored, so renaming one switches it off.
+        case "${file##*/}" in *.* | *~) continue ;; esac
+        # Only files that hold nothing but this account's "no password" rule.
+        awk -v user="$user" '
+            /^[[:space:]]*(#|$)/ { next }
+            $1 == user && /NOPASSWD:[[:space:]]*ALL/ { found = 1; next }
+            { other = 1 }
+            END { exit !(found && !other) }' "$file" 2>/dev/null || continue
+        mv "$file" "$file.off" && moved+=("$file")
+    done
+    runuser -u "$user" -- sudo -k
+    echo "Now type the new password once more, to prove it works."
+    if ! runuser -u "$user" -- sudo -v; then
+        for file in "${moved[@]}"; do mv "$file.off" "$file"; done
+        echo "That didn't work, so the old rule was put back and you can still get in. Your new password stays."
+        return 1
+    fi
+}
+
+wifi_off() {
+    if ! sudo nmcli radio wifi off; then
+        echo "Couldn't turn Wi-Fi off this way. Try: sudo rfkill block wifi"
+        return 1
+    fi
+    sleep "${DESK_WAIT:-2}"
+    local on
+    on="$(networks)"
+    if [ -n "$on" ]; then
+        echo "Wi-Fi is off, but the Pi is still on a network ($on). Unplug its network cable."
+        return 1
+    fi
+    echo "Wi-Fi is off, and stays off after a restart."
+}
+
+way_back() {
+    echo "To get back in later, connect a network cable from the Pi to your router (or a screen"
+    echo "and keyboard to the Pi) and type: desk-secure wifi-on"
+}
+
+main() {
+    if [ "${1:-}" = --require-password ]; then
+        require_password "${2:-}"
+        return
+    fi
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "Type desk-secure without sudo."
+        return 1
+    fi
+    case "${1:-}" in
+        status) show; return ;;
+        wifi-off) way_back; wifi_off; return ;;
+        wifi-on)
+            sudo nmcli radio wifi on || { echo "Couldn't turn Wi-Fi on this way. Try: sudo rfkill unblock wifi"; return 1; }
+            echo "Wi-Fi is on. Until you type desk-secure wifi-off, Buddy still locks your PC but doesn't unlock it for real."
+            return ;;
+        "") ;;
+        *) echo "Use desk-secure, desk-secure status, desk-secure wifi-off or desk-secure wifi-on."; return 1 ;;
+    esac
+
+    if show; then return 0; fi
+    echo
+    if admin_open && ask "Choose a new password for the Pi, and ask for it before administrator work?"; then
+        sudo bash "$DEST/setup/desk-secure" --require-password "$(id -un)"
+        if admin_open; then
+            echo "The Pi still doesn't ask for a password."
+        fi
+    fi
+    if connect_open && ask "Turn Raspberry Pi Connect off? (rpi-connect on turns it back on)"; then
+        rpi-connect off
+    fi
+    if [ -n "$(networks)" ]; then
+        way_back
+        if [ -n "${SSH_CONNECTION:-}" ]; then
+            echo "You're in over the network now, so this window will stop answering."
+        fi
+        if ask "Turn the Pi's Wi-Fi off?"; then wifi_off; fi
+    fi
+    echo
+    show
+}
+main "$@"
+exit

@@ -8,8 +8,8 @@
 #   desk-face photo-test  hold a photo of yourself up: it should refuse it
 #   desk-face bench       times the offline face models on a synthetic frame (no camera)
 #   desk-face forget      deletes your enrolled face, which turns face unlock off
-# Like desk-check, it first installs the newest version when the Pi is online, and
-# pauses the background program while it uses the camera.
+# Like desk-check, it first installs the newest version while you're in practice mode and
+# the Pi is online, and pauses the background program while it uses the camera.
 
 # Everything is inside main, so an update replacing this file mid-run is harmless.
 main() {
@@ -24,7 +24,7 @@ main() {
     sudo systemctl stop desk-presence
     trap 'sudo systemctl start desk-presence' EXIT
     trap ':' INT # Ctrl+C stops it, not this script
-    sudo /opt/desk-presence/setup/update.sh
+    sudo /opt/desk-presence/setup/update.sh --auto "$HOME/desk-presence/config.toml"
     sudo /opt/desk-presence/setup/get-models.sh
     if [ -x /opt/desk-presence/setup/get-face-models.sh ]; then
         sudo /opt/desk-presence/setup/get-face-models.sh || echo "Optional stronger face models weren't downloaded; using the standard models."

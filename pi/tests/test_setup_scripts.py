@@ -237,6 +237,51 @@ def test_update_failed_install_exits_nonzero_without_restamping(tmp_path):
     assert (dest / "version").read_text().strip() == "old1234"
 
 
+def _auto_update(tmp_path: Path, config_text: str | None):
+    """What desk-check and desk-face run: an update nobody asked for by name."""
+    dest = tmp_path / "opt"
+    _seed_installed(dest)
+    marker = tmp_path / "ran-install"
+    tar = _make_tarball(tmp_path / "v2.tar.gz", "1234567890abcdef", install_body=f'touch "{marker.as_posix()}"\n')
+    bin_dir = _make_bin(tmp_path)
+    log = tmp_path / "curl.log"
+    _fake_curl_for_update(bin_dir, {"main": tar}, log)
+    config = tmp_path / "config.toml"
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+    done = subprocess.run(
+        [BASH, str(UPDATE_SH), "--auto", config.as_posix()],
+        env=_env(bin_dir, DESK_DEST=dest.as_posix()),
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr + done.stdout
+    return done.stdout, marker.exists(), log.exists(), dest
+
+
+def test_auto_update_runs_in_practice_mode(tmp_path):
+    out, installed, _, dest = _auto_update(tmp_path, "practice_mode = true\n")
+    assert installed and "Installed." in out
+    assert (dest / "branch").read_text().strip() == "main"
+
+
+@pytest.mark.parametrize("config_text", [None, "", "[display]\npractice_mode = false\n", "not = = toml"])
+def test_auto_update_runs_unless_real_locking_is_on(tmp_path, config_text):
+    assert _auto_update(tmp_path, config_text)[1]
+
+
+def test_auto_update_downloads_nothing_once_real_locking_is_on(tmp_path):
+    out, installed, downloaded, dest = _auto_update(tmp_path, "practice_mode = false  # live\n")
+    assert not installed and not downloaded
+    assert "Real locking is on" in out and "sudo /opt/desk-presence/setup/update.sh" in out
+    assert not (dest / "branch").exists()
+
+
+@pytest.mark.parametrize("tool", ["desk-check", "desk-face"])
+def test_guided_checks_only_update_automatically_in_practice(tool):
+    script = (SETUP / tool).read_text(encoding="utf-8")
+    assert 'update.sh --auto "$HOME/desk-presence/config.toml"' in script
+
+
 def test_update_falls_back_to_main_when_branch_deleted(tmp_path):
     dest = tmp_path / "opt"
     _seed_installed(dest, app_text="print('same')\n", install_body='echo "same"\n')
