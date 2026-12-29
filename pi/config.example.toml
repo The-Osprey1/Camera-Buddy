@@ -79,7 +79,8 @@ cooldown_seconds = 60.0
 mode = "practice"
 # How alike a face must be to yours (0 to 1). Higher is stricter.
 match_threshold = 0.45
-# Your face must match on this many looks in a row, over at least this many seconds.
+# Your face must match on this many looks in a row, over at least this many seconds (and
+# all within about 6 seconds).
 match_frames = 5
 match_seconds = 0.8
 # It stops looking this long after you sit down, until you next leave and come back.
@@ -548,7 +549,8 @@ driver = "pca9685"
 i2c_address = 0x40
 pan_channel = 0
 tilt_channel = 1
-# Turn left and right so you stay in the middle of the picture.
+# Turn left and right so you stay in the middle of the picture while you're seated. Once
+# you stand up the head holds still, so walking away still locks the PC.
 follow = true
 # Also tilt up and down to follow you. Off: Buddy tells sitting from standing by how high
 # your head is in the picture, and following that would hide it.
