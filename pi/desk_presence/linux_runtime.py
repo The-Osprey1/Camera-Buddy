@@ -54,6 +54,27 @@ def sd_notify(message: str, socket_path: str | None = None) -> bool:
         return False
 
 
+# What Linux calls a network connection that isn't connected to anything.
+NOT_CONNECTED = frozenset({"down", "dormant", "lowerlayerdown", "notpresent"})
+
+
+def networks_up(sys_root: str | Path = DEFAULT_SYS_ROOT) -> list[str]:
+    """The network connections the Pi is on now, such as ``["wlan0"]``; ``[]`` when offline.
+
+    Anything that can't be read counts as connected, because face unlock relies on this.
+    """
+    folder = Path(sys_root) / "sys" / "class" / "net"
+    try:
+        names = sorted(entry.name for entry in folder.iterdir())
+    except OSError:
+        return ["unknown"]
+    return [
+        name for name in names
+        if name != "lo" and (folder / name).is_dir()
+        and _read_text(folder / name / "operstate") not in NOT_CONNECTED
+    ]
+
+
 def _read_text(path: str | Path) -> str | None:
     try:
         return Path(path).read_text(encoding="utf-8").strip()

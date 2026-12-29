@@ -1,6 +1,9 @@
 #!/bin/bash
 # Installs the newest desk presence program from GitHub, if the Pi is online.
-# desk-check runs this first, so fixes arrive by themselves while you set up.
+# desk-check and desk-face run this first (with --auto and your settings file), so fixes
+# arrive by themselves while you set up. Once practice_mode is false they stop doing that:
+# whatever this downloads runs as administrator on the Pi that locks and unlocks your PC,
+# so from then on it only happens when you type it yourself.
 #   sudo /opt/desk-presence/setup/update.sh [branch]
 # It follows the branch it was last given (main if none), and goes back to main
 # once that branch has been merged and deleted.
@@ -11,6 +14,16 @@ DEST="${DESK_DEST:-/opt/desk-presence}"
 if [ "$(id -u)" -ne 0 ]; then
     echo "Please run with sudo."
     exit 1
+fi
+if [ "${1:-}" = --auto ]; then
+    if python3 -I -c 'import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    sys.exit(0 if tomllib.load(f).get("practice_mode") is False else 1)' "${2:-}" 2>/dev/null; then
+        echo "Real locking is on, so this didn't look for a new version. To update, type:"
+        echo "  sudo /opt/desk-presence/setup/update.sh"
+        exit 0
+    fi
+    shift $#
 fi
 BRANCH="${1:-$(cat "$DEST/branch" 2>/dev/null || echo main)}"
 TMP="$(mktemp -d)"

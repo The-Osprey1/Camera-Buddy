@@ -79,7 +79,8 @@ cooldown_seconds = 60.0
 mode = "practice"
 # How alike a face must be to yours (0 to 1). Higher is stricter.
 match_threshold = 0.45
-# Your face must match on this many looks in a row, over at least this many seconds.
+# Your face must match on this many looks in a row, over at least this many seconds (and
+# all within about 6 seconds).
 match_frames = 5
 match_seconds = 0.8
 # It stops looking this long after you sit down, until you next leave and come back.
@@ -119,6 +120,11 @@ min_enroll_sharpness = 15.0
 # Skip severely motion-blurred live unlock frames before the fake-face check so
 # blurred evening frames don't burn fake_frames strikes (0 to 1000; 0 turns it off).
 min_unlock_sharpness = 12.0
+# Unlock for real only while the Pi is off every network (no Wi-Fi, no network cable).
+# On a network it doesn't ask for your PIN, and forgets the one it has: someone who got
+# into the Pi over the network could otherwise use it to open your PC. Locking and
+# practice work either way. desk-secure turns the Pi's Wi-Fi off and on.
+require_offline = true
 
 [gestures]
 # Whole-arm gestures the camera can see. Each has to be held a moment.
@@ -543,7 +549,8 @@ driver = "pca9685"
 i2c_address = 0x40
 pan_channel = 0
 tilt_channel = 1
-# Turn left and right so you stay in the middle of the picture.
+# Turn left and right so you stay in the middle of the picture while you're seated. Once
+# you stand up the head holds still, so walking away still locks the PC.
 follow = true
 # Also tilt up and down to follow you. Off: Buddy tells sitting from standing by how high
 # your head is in the picture, and following that would hide it.

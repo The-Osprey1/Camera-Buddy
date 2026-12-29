@@ -7,7 +7,7 @@ Defaults in `pi/config.example.toml` keep Camera Buddy safe out of the box: `pra
 ## 1. Pre-flight gates (before cutting V1)
 
 - [ ] **Hardware ready:** USB-C power and data splitter wired (5V/3A supply into power, data line into PC). Do not rely on a power-only cable.
-- [ ] **Open PRs resolved:** PRs #17 (`hand-tracking`), #18 (`code-cleanup-and-optimizations`), and #19 (`setup-tests-and-v1-runbook`) are merged; confirm any post-merge follow-up PR is merged into `main` with green CI.
+- [ ] **Open pull requests resolved:** every pull request meant for V1 is merged into `main`, and its checks pass.
 - [ ] **Local tests clean:**
   ```sh
   python -m pytest -q pi/tests pc-helper/tests
@@ -41,7 +41,7 @@ Test a clean microSD card from scratch so `firstboot.sh` and `install.sh` are pr
 
 ## 3. Real-Pi verification (practice mode, presses nothing)
 
-Run the guided checks first (`desk-check` and `desk-face` stop `desk-presence`, update from GitHub when online, and restart the service automatically on exit):
+Run the guided checks first (`desk-check` and `desk-face` stop `desk-presence`, update from GitHub when online (in practice mode only), and restart the service automatically on exit):
 
 1. **Power, keyboard mode, camera, and orientation:**
    ```sh
@@ -120,25 +120,36 @@ Flip locking first, then face unlock once live locking has proved reliable.
 3. Verify:
    - Typing keeps the PC unlocked (`LOCK_HELD TYPING`).
    - Walking away dims at `dim_seconds` (3 s) and locks at `away_seconds` (5 s).
+   - The Pi's log says `locked` and then `lock_confirmed` for each lock, and never `lock_failed`. If you see `lock_unconfirmed`, the PC helper isn't running.
+   - With the head's motors on: stand up and walk about the room out of the chair's view. The head holds still and the PC locks.
    - `Ctrl+Alt+P` pauses for an hour.
    - Arm-up lock gesture locks immediately and does **not** allow face unlock afterward.
 
 ### Stage B — Enable real face unlock
-1. In `~/desk-presence/config.toml`, confirm `practice_mode = false` and set:
+
+Only after a full week of real locking without a wrong or missed lock that bothers you.
+
+1. Close the ways into the Pi, and end with Wi-Fi off:
+   ```sh
+   desk-secure
+   ```
+   Buddy doesn't ask for your PIN or unlock the PC while the Pi is on any network. In your repository settings on GitHub, also protect the `main` branch, because `update.sh` runs that branch as administrator on the Pi.
+2. Run `desk-face photo-test` with a photo on paper and one on a phone. Both must be refused.
+3. In `~/desk-presence/config.toml`, confirm `practice_mode = false` and set:
    ```toml
    [unlock]
    mode = "on"
    ```
-2. Restart the service:
+4. Restart the service:
    ```sh
    sudo systemctl restart desk-presence
    ```
-3. Enter your Windows PIN in the PC helper popup (`NEED_PIN` → `PIN_OK`). The PIN stays in Pi RAM only and is cleared on reboot or unplug.
-4. Verify:
+5. Enter your Windows PIN in the PC helper popup (`NEED_PIN` → `PIN_OK`). The PIN stays in Pi RAM only and is cleared on reboot or unplug.
+6. Verify:
    - After a Pi-initiated walk-away lock, sitting back down unlocks Windows once.
    - A manual lock or UAC prompt does **not** trigger face unlock.
    - Holding a photo triggers `FACE_REFUSED` (3 times disables auto-unlock until you unlock manually).
-5. (Optional final setup) Keep the camera Pi offline once updated and verified; the runtime program makes no network calls.
+7. Keep the Pi offline. To update it later: `desk-secure wifi-on` (over a network cable), `sudo /opt/desk-presence/setup/update.sh`, then `desk-secure wifi-off`. Buddy asks for your PIN again afterwards.
 
 ## 6. Rollback steps
 

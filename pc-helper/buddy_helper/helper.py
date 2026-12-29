@@ -52,6 +52,7 @@ DIM_MAX = 30.0
 WRONG_BEFORE = 3.0
 WRONG_AFTER = 5.0
 WRONG_UNLOCK = 15.0
+WRONG_BACK = 15.0
 OWN_KEYS_GAP = 0.5
 ASLEEP_GAP = 30.0
 PIN_SNOOZE = 8 * 3600.0
@@ -307,6 +308,7 @@ class Helper:
                 self.camera_quiet_since = None
             self.camera_heard_mono = mono
             self.camera.heard(CAMERA[message], now)
+            self.grade_camera(CAMERA[message], mono)
             return
         if message.startswith("DAY "):
             self.record_day(message)
@@ -327,6 +329,11 @@ class Helper:
             if self.locked is not False:
                 return
             get_hook("press_play_pause", win32.press_play_pause)()
+        if message == "LOCK_NOW":
+            if self.locked:
+                return
+            if not get_hook("lock_workstation", win32.lock_workstation)():
+                text += ", but Windows refused"
         idle = get_hook("seconds_since_input", win32.seconds_since_input)()
         if message == "LOCKING":
             idle = self.idle_before(mono, idle)
@@ -355,6 +362,7 @@ class Helper:
                     "input_age": idle,
                     "dimmed": dimmed,
                     "wrong": idle is not None and idle < WRONG_BEFORE,
+                    "left": self.camera.seeing == "nobody",
                 }
         log.info(text)
         if noise and (not self.on_call or noise[0] in CRITICAL_SOUNDS):
@@ -434,13 +442,25 @@ class Helper:
         pi_unlocked = self.pi_unlocked_at is not None and self.pi_unlocked_at >= started
         if not g["practice"] and not locked and self.locked and after <= WRONG_UNLOCK and not pi_unlocked:
             g["wrong"] = True
-        if after > (WRONG_AFTER if g["practice"] else WRONG_UNLOCK):
+        # If the camera saw you go, it can also still say you're back.
+        if after > (WRONG_AFTER if g["practice"] and not g.get("left") else max(WRONG_UNLOCK, WRONG_BACK)):
             self.finish_grading()
+
+    def grade_camera(self, seeing: str, now: float) -> None:
+        """The camera saw nobody, so it locked, and here you are again: most likely you
+        never left, and it only lost sight of you."""
+        g = self.grading
+        if g is None or not g.get("left") or "back_after" in g or seeing not in ("sitting", "standing"):
+            return
+        after = now - g.get("mono_at", g["at"])
+        if after <= WRONG_BACK:
+            g["wrong"], g["back_after"] = True, round(after, 1)
 
     def finish_grading(self) -> None:
         g, self.grading = self.grading, None
         if g is not None:
             g.pop("mono_at", None)
+            g.pop("left", None)
             at = g.pop("at")
             self.record("lock", **g, when=at)
 

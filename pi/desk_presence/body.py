@@ -39,7 +39,7 @@ from .config import (
     SpeakerSettings,
     TouchSettings,
 )
-from .pose import LEFT_EAR, LEFT_EYE, NOSE, RIGHT_EAR, RIGHT_EYE, Person
+from .pose import LEFT_EAR, LEFT_EYE, LEFT_SHOULDER, NOSE, RIGHT_EAR, RIGHT_EYE, RIGHT_SHOULDER, Person
 from .presence import State
 
 log = logging.getLogger(__name__)
@@ -203,6 +203,61 @@ def head_point(person: Person, min_score: float) -> tuple[float, float] | None:
     return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
 
 
+# After you've stood up or been away, you have to sit this long before the head turns to you.
+SETTLE_SECONDS = 3.0
+# Someone whose shoulders look narrower than this share of yours at the desk is across the
+# room. Standing over there, their shoulders are as high in the picture as yours when you
+# sit, so the height alone can't tell the two apart.
+NEAR_SHARE = 0.6
+
+
+def shoulder_width(person: Person, min_score: float) -> float | None:
+    """How wide your shoulders look, also when one is past the edge of the picture."""
+    seen = [person.keypoints[i][0] for i in (LEFT_SHOULDER, RIGHT_SHOULDER) if person.visible(i, min_score)]
+    if len(seen) == 2:
+        return abs(seen[0] - seen[1])
+    head = head_point(person, min_score)
+    return 2 * abs(seen[0] - head[0]) if seen and head is not None else None
+
+
+class SeatWatch:
+    """Whether the person in view is the one sitting at the desk, and so may be followed.
+
+    Turning after someone who got up would keep them in the picture, and the PC locks only
+    when you leave the picture. So the head holds still from the moment you stand until
+    you've sat at your desk again for a moment."""
+
+    def __init__(self, min_score: float, forget_after: float):
+        self.min_score = min_score
+        self.forget_after = forget_after  # an empty desk this long could be anyone's next
+        self.width: float | None = None  # how wide your shoulders look at the desk
+        self.got_up = False
+        self.seated_since: float | None = None
+        self.away_since: float | None = None
+
+    def update(self, now: float, state: State | None, person: Person | None) -> bool:
+        if state is State.AWAY:
+            if self.away_since is None:
+                self.away_since = now
+            elif now - self.away_since >= self.forget_after:
+                self.width = None
+        else:
+            self.away_since = None
+        if state is not State.SEATED or person is None:
+            self.got_up, self.seated_since = True, None
+            return False
+        if self.seated_since is None:
+            self.seated_since = now
+        if self.got_up and now - self.seated_since < SETTLE_SECONDS:
+            return False
+        width = shoulder_width(person, self.min_score)
+        if width is None or (self.width is not None and width < NEAR_SHARE * self.width):
+            return False
+        self.got_up = False
+        self.width = width if self.width is None else 0.98 * self.width + 0.02 * width
+        return True
+
+
 class PanTilt:
     """Keeps the person in the chair near the middle of the picture, calmly.
 
@@ -223,6 +278,7 @@ class PanTilt:
         self.last_seen: float | None = None
         self.still_since: float | None = None
         self.moved = False
+        self.seat = SeatWatch(min_score, settings.home_after_seconds)
         if servos is not None:
             self._send()
 
@@ -240,8 +296,10 @@ class PanTilt:
         dt = 0.0 if self.last_time is None else max(0.0, min(0.5, now - self.last_time))
         self.last_time = now
         point = head_point(person, self.min_score) if person is not None else None
-        if point is not None and state in (State.SEATED, State.STOOD_UP) and s.follow and not paused:
+        at_desk = self.seat.update(now, state, person)
+        if state in (State.SEATED, State.STOOD_UP):
             self.last_seen = now
+        if point is not None and at_desk and s.follow and not paused:
             dx, dy = point[0] - 0.5, point[1] - 0.5
             pan, tilt = self.target
             # Aim once, then wait to arrive before looking again: the pictures lag the

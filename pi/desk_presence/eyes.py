@@ -239,6 +239,8 @@ def _choose(s, now: float, mirror: bool = False) -> Look:
     if action in ("WOULD LOCK", "LOCK SENT"):
         return Look("sleep", caption="TEST: WOULD LOCK" if action == "WOULD LOCK" else "LOCKED", extra="zzz")
     if locked:
+        if face == "FACE NEED OFFLINE" and s.state is State.SEATED:
+            return Look("worried", you, caption=_FACE_LABELS[face])
         if "MATCH" in face or "CHECKING" in face:
             return Look("focused", you, caption="LOOKING FOR YOU")
         return Look("sleep", extra="zzz")

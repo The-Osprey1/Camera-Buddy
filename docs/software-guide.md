@@ -13,7 +13,7 @@ Face unlock is newer, and starts in practice too: see [Face unlock](#face-unlock
 | Folder | What it is |
 |---|---|
 | `pi/desk_presence/` | The program that runs on the Pi (modular V2 architecture: pose pipeline, worker framework, OLED eyes and 12 modular screens, quiet hours, posture coaching, face unlock, habits, and V3 body control) |
-| `pi/setup/` | Install script, USB keyboard setup, optional model downloaders (`get-face-models.sh`, `get-hands.sh`, `get-objects.sh`), optional `desk-presence-ble.conf`, and `desk-check`, `desk-face`, `desk-ready`, `desk-body` |
+| `pi/setup/` | Install script, USB keyboard setup, optional model downloaders (`get-face-models.sh`, `get-hands.sh`, `get-objects.sh`), optional `desk-presence-ble.conf`, and `desk-check`, `desk-face`, `desk-ready`, `desk-secure`, `desk-body` |
 | `pi/config.example.toml` | All the settings, with explanations |
 | `pc-helper/desk_helper.py` + `pc-helper/buddy_helper/` | A small modular program for the PC (pause hotkey, lock status, PC vitals, warnings, the PIN box for face unlock, sound synthesizer, habits and scorecard). Optional for locking, needed for unlocking |
 
@@ -25,6 +25,7 @@ Face unlock is newer, and starts in practice too: see [Face unlock](#face-unlock
 - **Never while you're typing.** With the PC helper running, the Pi knows how long ago the keyboard or mouse was used. If that was in the last 10 seconds (`typing_grace_seconds`), it doesn't lock, even if the camera lost you because you leaned in or slouched. The Pi ignores the keys it typed itself.
 - **Dim, then lock.** 3 seconds after you leave (`dim_seconds`), the helper dims the screen as a warning. Any key press or mouse move, or the camera seeing you again, undims it. The lock follows 2 seconds later. Clicks pass straight through the dimming, and it lifts by itself after 30 seconds.
 - **One lock per absence**, at least 15 seconds apart (`min_seconds_between_locks`), and nothing at all if the PC helper says the PC is already locked.
+- **It checks that the PC really locked.** After pressing Windows+L, the Pi waits for the helper to say the PC is locked. If it isn't within 3 seconds, it presses again and the helper also asks Windows to lock itself. After three tries it sounds an alarm on the PC and writes `lock_failed` in the log, and it keeps trying every 30 seconds until you're back. This needs the PC helper from the same version or newer.
 - **Too dark to judge means do nothing.** It won't lock you out while you're sitting in the dark.
 - **A second person only causes a warning** (a beep on the PC) by default. You can change it to lock, or turn it off.
 - **Pause switch:** **Ctrl + Alt + P** on the PC (with the helper running), or an optional button wired to the Pi, pauses everything for an hour. Press it again to resume. Unplugging the Pi also stops it instantly.
@@ -60,7 +61,7 @@ And if it does lock by mistake: it's just Windows + L. Type your PIN as usual.
 
    It tells you on screen when to sit, stand up, walk away and come back, and beeps when it's time for the next step. Then it gives OK or PROBLEM for the power, for how the camera saw each of those, and for keyboard mode, with what to change. The results are saved in `~/desk-presence/checks/`. The first start of the camera uploads the model to it, which can take a minute.
 
-   When the Pi is online, `desk-check` first installs the newest version of this program from GitHub, so after a fix you just run it again. To update without checking, run `sudo /opt/desk-presence/setup/update.sh`.
+   While you're in practice mode and the Pi is online, `desk-check` first installs the newest version of this program from GitHub, so after a fix you just run it again. To update without checking, run `sudo /opt/desk-presence/setup/update.sh`. Once real locking is on (`practice_mode = false`), that command is the only way it updates: whatever it downloads runs as administrator on the Pi that locks your PC, so it shouldn't happen by itself.
 
    To watch the camera's raw results instead, once a second: `sudo systemctl stop desk-presence`, then `cd /opt/desk-presence && python3 -m desk_presence camera-test`. Start the program again afterwards with `sudo systemctl start desk-presence`.
 
@@ -341,9 +342,9 @@ The quickest check is the scorecard. On the PC, in the helper's folder:
 py desk_helper.py --scorecard
 ```
 
-It grades the last 7 days (`--scorecard 14` for two weeks): **wrong locks** (you used the keyboard or mouse within 3 seconds before it, or straight after it), **missed breaks** (2 minutes or more away from the keyboard, with the camera seeing nobody for 30 seconds, and nothing locked), **held locks** (the camera lost you while you were typing, so it didn't lock) and the average time from your last key to the lock. Microsoft's goal for its own presence locking is under 5% wrong and under 5% missed. Once both are under that over at least 20 locks, it says you're ready for real locking. The history behind it is `history.jsonl`, next to `helper.log`.
+It grades the last 7 days (`--scorecard 14` for two weeks): **wrong locks** (you used the keyboard or mouse within 3 seconds before it, or straight after it, or the camera had lost you and saw you again within 15 seconds, as when you sit still and read), **missed breaks** (2 minutes or more away from the keyboard, with the camera seeing nobody for 30 seconds, and nothing locked), **held locks** (the camera lost you while you were typing, so it didn't lock) and the average time from your last key to the lock. Microsoft's goal for its own presence locking is under 5% wrong and under 5% missed. Once both are under that over at least 20 locks, it says you're ready for real locking. The history behind it is `history.jsonl`, next to `helper.log`.
 
-Every `would_lock` line should match a time you really walked away. If it locked too eagerly, raise `away_seconds`. If it missed you leaving, check `camera-test` and the camera angle. When you're happy, set `practice_mode = false` in `~/desk-presence/config.toml` and run `sudo systemctl restart desk-presence`.
+Every `would_lock` line should match a time you really walked away. If it locked too eagerly, raise `away_seconds`. If it missed you leaving, check `camera-test` and the camera angle. When you're happy, set `practice_mode = false` in `~/desk-presence/config.toml` and run `sudo systemctl restart desk-presence`. Live with real locking for a week before you turn on real unlocking.
 
 ## Face unlock
 
@@ -360,17 +361,28 @@ The pose model keeps running on the camera's chip. Only while the PC is locked a
 
 Face unlock then runs in practice: each time you come back after a "would have locked", the PC chirps and the log says whether it would have unlocked you, and how quickly (`would_unlock`), or that it didn't recognize you (`not_recognized`). It types nothing.
 
-To switch it on for real, set `practice_mode = false` and, under `[unlock]`, `mode = "on"` in `~/desk-presence/config.toml`, then `sudo systemctl restart desk-presence`. The PC helper then pops up a box asking for your Windows PIN, which it hands to the Pi. **The Pi keeps your PIN in memory only** (`SecurePin` zeroes every byte on failure, clear, or shutdown): not on its card, not in any log. When the Pi restarts or is unplugged, it's gone, and the helper asks again (or click "Not now", and it asks again in 8 hours).
+To switch it on for real, first type `desk-secure` on the Pi (see [Closing the Pi](#closing-the-pi-desk-secure)). Then set `practice_mode = false` and, under `[unlock]`, `mode = "on"` in `~/desk-presence/config.toml`, then `sudo systemctl restart desk-presence`. The PC helper then pops up a box asking for your Windows PIN, which it hands to the Pi. **The Pi keeps your PIN in memory only** (`SecurePin` zeroes every byte on failure, clear, or shutdown): not on its card, not in any log. When the Pi restarts or is unplugged, it's gone, and the helper asks again (or click "Not now", and it asks again in 8 hours).
+
+### Closing the Pi: `desk-secure`
+
+Whoever controls the Pi can type on your PC. So before it may unlock the PC for real, the Pi should ask for a password and be off every network. `desk-secure` shows what's still open, then asks about each thing, one at a time:
+
+1. **Administrator password.** The Pi may be set up to let anyone who gets in do anything without a password. It has you choose a new password, switches that rule off, and has you type the password once more. If that doesn't work, it puts the rule back, so you can't lock yourself out.
+2. **Raspberry Pi Connect**, which lets a web browser anywhere into the Pi. `rpi-connect on` turns it back on.
+3. **Wi-Fi.** It stays off after a restart. To get back in, connect a network cable from the Pi to your router (or a screen and keyboard to the Pi) and type `desk-secure wifi-on`. When you're done, type `desk-secure wifi-off`.
+
+`desk-secure status` only shows the list. While the Pi is on any network, Buddy keeps locking your PC but doesn't unlock it for real: it doesn't ask for your PIN, forgets the one it has, shows `TURN OFF PI WI-FI`, and writes `unlock_waits` in the log. (`require_offline = false` under `[unlock]` turns that rule off. Leave it on unless you accept that risk.)
 
 ### Safeguards & dim-light evening tuning
 
 - **Only after the Pi itself locked the PC** because you walked away, and at most 4 hours ago (`max_hours`). After the Pi or the PC restarts, or the PC sleeps, you unlock by hand.
 - **Only at the real Windows lock screen.** The helper tells the Pi when Windows says the session is locked, so the Pi never types into an admin ("allow changes?") prompt or a chat window. Without the helper, it never types.
-- **Only once you're seated**, and only when your face matches on 5 looks in a row over at least 0.8 seconds (`match_top_k = 3` blends your closest look with the top 3 so sparse evening looks aren't drowned out by daytime ones). Never while a second person is in view.
+- **Only while the Pi is off every network** (`require_offline = true`).
+- **Only once you're seated**, and only when your face matches on 5 looks in a row, over at least 0.8 seconds and all within about 6 seconds (`match_top_k = 3` blends your closest look with the top 3 so sparse evening looks aren't drowned out by daytime ones). Never while a second person is in view.
 - **The face has to fit your body:** it must be where the pose model puts your head, the right size for your shoulders, and about the size it was when you enrolled. A photo held up close fails this. In V2, `_steady_unlock_body` bridges brief dim-light shoulder dropouts (`<= 1.0 s`) while your head stays steady (`<= 0.15` shift), and `body_fit` allows low-angle bottom-cropped shoulder positions when your face size matches.
 - **Square-on facing check (`facing_check = true`):** ignores faces turned away (`max_yaw_ratio = 0.45`, `max_roll_degrees = 25.0`, `min_pitch_ratio = 0.22`, `max_pitch_ratio = 0.78`), with foreshortened eye spacing relaxed to `eye_dist / w >= 0.13` for low-angle cameras.
 - **Blur protection (`min_unlock_sharpness = 12.0`):** skips severely motion-blurred live frames (showing `HOLD STILL` on the OLED) so blurred evening frames do not burn `fake_frames` strikes.
-- **The fake-face check:** `TemporalAntiSpoof` applies rolling-median score smoothing plus frozen-frame replay and sudden-jump detection, and `fuse_spoof_scores` lets strong wide-crop + SilentFAS consensus override mild dim-room or monitor-glare wobble on the tight crop while keeping strict negative vetoes. A matching face that looks like a photo or a screen 3 times turns auto-unlock off until you unlock by hand once, and the helper beeps a warning and logs it.
+- **The fake-face check:** a face it can't judge never counts as a match. `TemporalAntiSpoof` applies rolling-median score smoothing plus frozen-frame replay and sudden-jump detection, and `fuse_spoof_scores` lets strong wide-crop + SilentFAS consensus override mild dim-room or monitor-glare wobble on the tight crop while keeping strict negative vetoes. A matching face that looks like a photo or a screen 3 times turns auto-unlock off until you unlock by hand once, and the helper beeps a warning and logs it.
 - **One PIN attempt per return.** If the PC is still locked afterwards (say you changed your PIN), the Pi clears what it typed, zeroes and forgets the PIN, and stops until you unlock by hand once. So it can never be what locks you out of Windows.
 - It looks for 30 seconds after you sit down (`give_up_seconds`), then waits for you to leave and come back. Too dark to judge, or paused (Ctrl + Alt + P), means it does nothing.
 - A digits-only PIN is typed without Enter (Windows signs in by itself after the last digit). A PIN with letters gets Enter straight after. Letters assume an English keyboard layout.
@@ -463,7 +475,7 @@ Other wiring still works: servos on GPIO12 and 13 with `driver = "pwm"` under `[
 
 What they do:
 
-- **Motors** turn the head left and right to keep you in the middle of the picture, which also helps the face check. They only follow the person in the chair, never search the room, and go back to rest 20 seconds after you leave. Tilting to follow you is off by default, because Buddy tells sitting from standing by how high your head is in the picture. While the head turns, motion-based waving is ignored.
+- **Motors** turn the head left and right to keep you in the middle of the picture, which also helps the face check. They only follow you while you're seated: once you stand up the head holds still, so walking away still takes you out of view and locks the PC, even if you stay in the room. They never search the room, and go back to rest 20 seconds after you leave. Tilting to follow you is off by default, because Buddy tells sitting from standing by how high your head is in the picture. While the head turns, motion-based waving is ignored.
 - **The light ring** shows what Buddy is doing: teal while you sit, amber when you stand, red filling up as a lock gets close, purple for a practice lock, green when it recognizes you, blue while paused, and dark when nobody is there.
 - **The touch pad**: a tap says hello and shows today's summary; holding it pauses or resumes Buddy.
 - **The speaker** plays Buddy's chirps (made on the Pi, nothing recorded). The microphones are wired but not used yet.
@@ -476,7 +488,7 @@ A part that can't start (no overlay, a loose wire) is noted in the log as `body_
 The Pi and the helper only ever send these lines, and ignore anything else:
 
 - PC to Pi: `LOCKED`, `LOCK_SCREEN` (the real lock screen), or `UNLOCKED` (every 2 seconds), `INPUT <seconds>` (whole seconds since the keyboard or mouse was used, every 2 seconds), `TIME <YYYYMMDD HHMMSS>` (the PC's local date and time, every minute, for the habit history and quiet hours), `VITALS <cpu> <ram> <gpu|-> <temp|->` (PC CPU%, RAM%, optional GPU%, and optional °C temperature every 5 seconds; `PcVitalsSampler` sends `VITALS <cpu> <ram> - -`), `PAUSE` (toggle), `CALL ON`, `CALL OFF`, `FOCUS START [minutes]` (`1` to `240`, or the Pi's `work_minutes` when omitted), `FOCUS STOP`, and `PIN <pin>` (4 to 20 letters and digits, only after the Pi asks, and only what you typed into the PIN box)
-- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `LOCK_HELD CALL`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`, `BREAK_DUE`, `SIT_UP`, `DAY <YYYYMMDD> <desk_min> <breaks> <upright|-> <longest_min>` (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
+- Pi to PC: `PAUSED`, `RESUMED`, `WARN SECOND_PERSON`, `LOCKING`, `LOCK_NOW` (the PC is still open, so the helper asks Windows to lock), `LOCK_FAILED`, `WOULD_LOCK`, `UNLOCKING`, `WOULD_UNLOCK`, `UNLOCK_FAILED`, `FACE_REFUSED`, `NOT_RECOGNIZED`, `NEED_PIN`, `PIN_OK`, `DIM`, `UNDIM`, `LOCK_HELD TYPING`, `LOCK_HELD CALL`, `GESTURE WAVE`, `MEDIA PLAY_PAUSE`, `FACE WINK`, `FACE SMILE`, `GAME YOU_WIN`, `GAME BUDDY_WINS`, `GAME DRAW`, `BREAK_DUE`, `SIT_UP`, `DAY <YYYYMMDD> <desk_min> <breaks> <upright|-> <longest_min>` (today's habit totals, every 5 minutes), and what the camera sees when it changes and once a minute: `CAMERA SEATED`, `CAMERA STOOD_UP`, `CAMERA AWAY`, `CAMERA TOO_DARK`
 
 ## Running the tests
 
@@ -485,7 +497,7 @@ pip install pytest numpy pillow pyserial
 python -m pytest pi/tests pc-helper/tests
 ```
 
-The suite has about 1,300 tests (`1,296 passed, 11 skipped` on Windows; `1,293 passed, 5 skipped` on Linux), and none of them need a Pi or a camera.
+The suite has about 1,400 tests, and none of them need a Pi or a camera.
 
 ## Not done yet
 

@@ -5,14 +5,16 @@
 - Only at the real Windows lock screen, as the PC helper reports it. Never at an admin
   ("allow changes?") prompt, and never without the helper.
 - Only once you're seated, with nobody else in view, and only when your face matches
-  on `match_frames` checks in a row over at least `match_seconds`.
+  on `match_frames` checks in a row over at least `match_seconds`, all within a few seconds.
 - The face has to sit on your body at your normal distance (see faces.fits_body).
+- A face the photo check couldn't judge never counts.
 - A matching face that looks like a photo or a screen on `fake_frames` checks turns
   auto-unlock off until you unlock by hand once.
 - One PIN attempt per return. If the PC is still locked afterwards (say you changed
   your PIN), it forgets the PIN and stops until you unlock by hand once.
 - It looks for `give_up_seconds` after you sit down, then waits for you to leave and come back.
 - Paused or too dark means nothing at all.
+- Only while the Pi is off every network (`require_offline`). Joining one forgets the PIN.
 - The PIN is only ever in memory. It's never written to the log or to a file.
 """
 
@@ -30,6 +32,9 @@ from .presence import Observation, State
 
 # The helper quiet for this long means the PC slept, restarted or was unplugged.
 FORGET_AFTER_SILENT_SECONDS = 60.0
+# Matches further apart than this don't add up: a few unusable looks in between are normal,
+# but five lucky ones over half a minute aren't "in a row".
+MATCH_WINDOW_SECONDS = 6.0
 # How many faces that didn't sit on the body to describe in the log.
 FIT_NOTES = 5
 
@@ -128,6 +133,7 @@ class UnlockPolicy:
         self._pin = SecurePin()
         self.locked_at: float | None = None  # when the Pi locked the PC (or would have)
         self.off_until_hand_unlock = False
+        self.networks: list[str] = []  # what the Pi is connected to, which holds unlocking back
         self.last_status: str | None = None
         self.saw_lock_screen = False
         self._new_return()
@@ -169,14 +175,34 @@ class UnlockPolicy:
         self._pin.set(pin)
 
     @property
+    def checks_networks(self) -> bool:
+        return self.active and self.live and self.s.require_offline
+
+    def set_networks(self, names: list[str]) -> bool:
+        """What the Pi is connected to now. Any network forgets the PIN and stops unlocking.
+
+        Returns whether that changed.
+        """
+        names = list(names) if self.checks_networks else []
+        changed, self.networks = names != self.networks, names
+        if names:
+            self._pin.clear()
+        return changed
+
+    @property
     def needs_pin(self) -> bool:
-        return self.active and self.live and not self._pin.is_set
+        return self.active and self.live and not self.networks and not self._pin.is_set
+
+    @property
+    def match_window(self) -> float:
+        """How far apart the matches may be, with room for longer match settings."""
+        return max(MATCH_WINDOW_SECONDS, 2 * self.s.match_seconds, float(self.s.match_frames))
 
     def _ready(self, status: str | None) -> bool:
         if not self.active or self.locked_at is None or self.off_until_hand_unlock:
             return False
         if self.live:
-            return status == protocol.LOCK_SCREEN and self._pin.is_set
+            return status == protocol.LOCK_SCREEN and self._pin.is_set and not self.networks
         return True
 
     def wants_faces(self, obs: Observation, status: str | None) -> bool:
@@ -235,7 +261,9 @@ class UnlockPolicy:
             self.looks += 1
             self.best = check.similarity if self.best is None else max(self.best, check.similarity)
             if check.similarity >= self.s.match_threshold:
-                if check.real_score is not None and check.real_score < self.s.real_face_threshold:
+                if check.real_score is None:
+                    self.skipped["no_photo_check"] += 1
+                elif check.real_score < self.s.real_face_threshold:
                     self.fakes += 1
                     self.fake_notes.append(_fake_note(check))
                     self.streak = []
@@ -246,7 +274,7 @@ class UnlockPolicy:
                         out.append(UnlockDecision("fake_face", self._details(now, check)))
                         return out
                 else:
-                    self.streak.append(now)
+                    self.streak = [t for t in self.streak if now - t <= self.match_window] + [now]
             else:
                 self.streak = []
         elif check is not None:

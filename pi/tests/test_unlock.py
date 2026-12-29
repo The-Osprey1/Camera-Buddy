@@ -461,3 +461,38 @@ def test_too_blurry_skip_reason_is_logged_clearly():
     assert gave_up.action == "not_recognized"
     assert gave_up.details["skipped"] == {"too_blurry": 151}
     assert p.fakes == 0
+
+
+UNUSABLE = FaceCheck(found=False)
+
+
+def test_matches_spread_over_a_long_time_dont_add_up():
+    # A match every 3 seconds, and nothing usable in between: that's not "in a row".
+    script = ([(SEATED, YOURS)] + [(SEATED, UNUSABLE)] * 14) * 8
+    assert run(practice(), script) == []
+
+
+def test_a_few_unusable_looks_in_between_dont_spoil_the_matches():
+    script = [(SEATED, YOURS), (SEATED, UNUSABLE), (SEATED, UNUSABLE)] * 6
+    assert [a for _, a in run(practice(), script)] == ["would_unlock"]
+
+
+def test_longer_match_settings_get_the_time_they_need():
+    p = UnlockPolicy(UnlockSettings(match_frames=20, match_seconds=8.0), enrolled=True, live=False)
+    p.note_lock(5.0)
+    script = [(SEATED, YOURS), (SEATED, UNUSABLE), (SEATED, UNUSABLE)] * 25
+    assert [a for _, a in run(p, script)] == ["would_unlock"]
+
+
+def test_a_face_the_photo_check_couldnt_judge_never_unlocks():
+    unjudged = FaceCheck(found=True, fits_body=True, similarity=0.8, real_score=None)
+    p = practice()
+    script = [(SEATED, unjudged)] * 200
+    assert run(p, script) == [(40.0, "not_recognized")]
+    assert p.fakes == 0
+
+
+def test_a_face_the_photo_check_couldnt_judge_doesnt_count_towards_the_matches():
+    unjudged = FaceCheck(found=True, fits_body=True, similarity=0.8, real_score=None)
+    script = [(SEATED, YOURS)] * 4 + [(SEATED, unjudged)] * 5
+    assert run(practice(), script) == []
