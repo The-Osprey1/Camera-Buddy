@@ -1,6 +1,6 @@
 # Camera Buddy V3 fit test pieces
 
-> **Out of date for the bearing:** the bearing seat test below was made for the earlier Triangle 3C bearing. The model now uses an HSTECH 3 inch bearing, with holes 58.5 mm apart measured from a photo, so try the real bearing on the printed foot top instead. The other tests still apply.
+> **Out of date (December 29):** these pieces were made before the redesign. The bearing seat test was made for the earlier Triangle 3C bearing (the model now uses an HSTECH 3 inch bearing, holes 58.5 mm apart), the servo seat and servo board tests were for the old deck and body (the frame replaced them), and the visor and camera keeper here are the old ones: the current visor is screwed on from the front and has no keeper. The nut and hole test is still useful. Try the real bearing on the printed foot top instead of the bearing seat test.
 
 _Dec 23, 2026_
 

@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "Radar presence sensor" {
   material "PA12"
   color "#1f5f2f"
@@ -7,14 +7,14 @@ part "Radar presence sensor" {
   mass 2 g
   // Published 22 x 16 mm. Stands upright behind the front wall at the front right, above the speaker, on foam tape on two ribs
   // why: 3 mm back from the wall, because the wall curves away into the corner there
-  sketch board_plan on xz(39.1) { board = rect(16, 22, center: [39, 71.5]) }
-  board = extrude(board_plan, 1, down: true)
+  sketch board_plan on xz(39.1 mm) { board = rect(16 mm, 22 mm, center: [39 mm, 71.5 mm]) }
+  board = extrude(board_plan, 1 mm, down: true)
   // rough: parts on the back, 2 mm
-  sketch parts_plan on xz(38.1) { parts = rect(12, 20, center: [40.5, 71.5]) }
-  parts = extrude(parts_plan, 2, down: true)
+  sketch parts_plan on xz(38.1 mm) { parts = rect(12 mm, 20 mm, center: [40.5 mm, 71.5 mm]) }
+  parts = extrude(parts_plan, 2 mm, down: true)
   // The 5-pin header runs up the middle of the long edge nearest the middle of the body, as on the owner's board, pointing back, with the jumper plugs on it and their first bend
   // why: on that side its solder tails stand clear of the two ribs, which carry the other half of the board
-  sketch plug_plan on xz(38.1) { plugs = rect(3, 13.5, center: [32.6, 71.5]) }
-  jumper_plugs = extrude(plug_plan, 16, down: true)
+  sketch plug_plan on xz(38.1 mm) { plugs = rect(3 mm, 13.5 mm, center: [32.6 mm, 71.5 mm]) }
+  jumper_plugs = extrude(plug_plan, 16 mm, down: true)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

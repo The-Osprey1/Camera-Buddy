@@ -1,0 +1,171 @@
+partdown 3
+part "Core frame" {
+  material "PETG"
+  color "#d9d2c5"
+  made by print(walls: 3, infill: 25)
+  or made by print(process: "SLS"), material "PA12"
+
+  // why: one C-shaped frame (floor, back wall, roof) carries every board, both servos' loads and the arms, so Buddy runs with its shell off
+  // why: prints lying on its back wall, so the floor and roof grow straight up as walls and every rib, fin and post starts on the bed or on a 45 degree slope
+  param w = 116 mm in 100..130 mm "Width"
+  param dp = 74 mm in 70..90 mm "Depth"
+  // why: 78 mm tall: the Pi stands 56 mm tall on the back wall, with 12 mm under it for its right-angle power plug
+  param h = 78 mm in 74..90 mm "Height"
+  param floor_t = 4 mm in 3..6 mm "Floor thickness"
+  // why: 5 mm, so the arms' M3 nuts press into pockets in its underside and still have 2.4 mm of plastic above them
+  param roof_t = 5 mm in 4..6 mm "Roof thickness"
+  param spine_t = 3 mm in 2.4..4 mm "Back wall thickness"
+  param wall = 2.4 mm in 1.6..3.2 mm "Shell wall"
+  // why: 45 degree bevels on the two back corners, like the bevels elsewhere on Buddy; a round corner would start flat on the print bed
+  param bevel = 5 mm in 2..5 mm "Back corner bevel"
+  param m2_nut = 4.32 mm "M2 nut pocket across flats"
+  param m25_nut = 5.2 mm "M2.5 nut slot width"
+  param m3_nut = 5.76 mm "M3 nut pocket across flats"
+  use turntable = part("turntable.part")
+  let hole_pitch = turntable.pitch
+  let z0 = 21.94 mm
+  let top = z0 + h
+  let ceil_z = top - roof_t
+  let floor_z = z0 + floor_t
+  let back = dp / 2
+  let inner_back = back - spine_t
+  // The Pi's four holes, seen from the front: 58 mm apart sideways, 49 mm apart in height
+  let pi_holes = [[-45 mm, 41.5 mm], [-45 mm, 90.5 mm], [13 mm, 41.5 mm], [13 mm, 90.5 mm]]
+  let arm_points = [[46.5 mm, -21 mm], [46.5 mm, 21 mm], [-46.5 mm, -21 mm], [-46.5 mm, 21 mm]]
+  let bearing_points = grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch])
+
+  // Floor: bolts to the turntable bearing's top plate, as the deck did
+  sketch floor_plan on xy(z0) { outline = polygon([[-w / 2, -dp / 2], [w / 2, -dp / 2], [w / 2, dp / 2 - bevel], [w / 2 - bevel, dp / 2], [-w / 2 + bevel, dp / 2], [-w / 2, dp / 2 - bevel]], corner: [20 mm, 20 mm, 0, 0, 0, 0]) }
+  floor = extrude(floor_plan, floor_t)
+  // why: a bevel under the floor answers the roof's bevel; 1.4 mm, like the arms' bevels, so the flat that is left still covers the bearing's 71 mm plate
+  floor_edge = chamfer(edges(floor.start, floor.sides), 1.4 mm)
+  // why: a 0.5 mm bevel where the floor meets the cover turns the seam into an even shadow line; flush printed seams always show a small step
+  floor_reveal = chamfer(edges(floor.end, floor.sides), 0.5 mm)
+  // Roof: the arms stand on it
+  sketch roof_plan on xy(ceil_z) { outline = polygon([[-w / 2, -dp / 2], [w / 2, -dp / 2], [w / 2, dp / 2 - bevel], [w / 2 - bevel, dp / 2], [-w / 2 + bevel, dp / 2], [-w / 2, dp / 2 - bevel]], corner: [20 mm, 20 mm, 0, 0, 0, 0]) }
+  top_plate = extrude(roof_plan, roof_t)
+  // why: a 45 degree bevel like the rest of Buddy
+  roof_edge = chamfer(edges(top_plate.end, top_plate.sides), 3 mm)
+  roof_reveal = chamfer(edges(top_plate.start, top_plate.sides), 0.5 mm)
+  // Back wall: the Pi stands on it; it sits between the shell's two side walls
+  // why: it stands between the floor and roof plates, so their bevels and shadow lines run unbroken along the back and round both back corners (a full-height wall filled the bevel in and left a notch at each corner)
+  sketch spine_plan on xz(-back) { outline = rect(w - 2 * wall - 0.4 mm, h - roof_t - floor_t, center: [0, floor_z + (h - roof_t - floor_t) / 2]) }
+  spine = extrude(spine_plan, spine_t)
+
+  sketch corner_cut_plan on xy(top) { corners = polygon([[w / 2 - bevel - 0.5 mm, back + 0.5 mm], [w / 2 + 0.5 mm, back + 0.5 mm], [w / 2 + 0.5 mm, back - bevel - 0.5 mm]]) + polygon([[-w / 2 + bevel + 0.5 mm, back + 0.5 mm], [-w / 2 - 0.5 mm, back + 0.5 mm], [-w / 2 - 0.5 mm, back - bevel - 0.5 mm]]) }
+  back_corners = cut(corner_cut_plan, depth: h)
+
+  // Pan servo hangs through the floor on its tabs, 2 M2 x 6 into nuts underneath
+  sketch servo_plan on xy(floor_z) { opening = rect(12.8 mm, 23.4 mm, center: [0, -5.3 mm]) + slot(from: [0, 8.55 mm], to: [0, 9.7 mm], width: 2.2 mm) + slot(from: [0, -18.85 mm], to: [0, -20 mm], width: 2.2 mm) }
+  servo_opening = cut(servo_plan, depth: floor_t)
+  sketch servo_nut_plan on xy(z0 + 2.5 mm) { nuts = repeat(ngon(6, across: m2_nut), at: [[0, 9.7 mm], [0, -20 mm]]) }
+  servo_nut_pockets = cut(servo_nut_plan, depth: 2.5 mm)
+
+  // Four M3 x 6 with washers come up through the bearing's top plate into nuts sunk in the floor
+  sketch bearing_hole_plan on xy(floor_z) { holes = repeat(circle(d: 3.4 mm), at: bearing_points) }
+  bearing_holes = cut(bearing_hole_plan, depth: floor_t)
+  sketch bearing_nut_plan on xy(floor_z) { nuts = repeat(ngon(6, across: m3_nut), at: bearing_points) }
+  bearing_nut_pockets = cut(bearing_nut_plan, depth: 1.9 mm)
+
+  // Pi 4 posts on the back wall: 4 M2.5 x 6 from the front into nuts in side slots
+  // why: 7 mm posts keep the Pi's solder tails off the wall and leave air behind the board
+  sketch post_plan on xz(-inner_back) { posts = repeat(circle(d: 9.5 mm), at: pi_holes) - rect(51.4 mm, 5.7 mm, center: [-16 mm, 90.5 mm]) }
+  pi_posts = extrude(post_plan, 7 mm)
+  sketch pi_bore_plan on xz(-inner_back + 7 mm) { bores = repeat(circle(d: 2.7 mm), at: pi_holes) }
+  pi_bores = cut(pi_bore_plan, depth: 5.5 mm)
+  // why: the slots open sideways, toward the middle of the board, where tweezers reach them from the front before the Pi goes on; the stiffening ribs stand on their outer sides
+  sketch pi_nut_plan on xz(-inner_back + 4.9 mm) { slots = rect(9.2 mm, m25_nut, center: [-43.4 mm, 41.5 mm]) + rect(9.2 mm, m25_nut, center: [-43.4 mm, 90.5 mm]) + rect(9.2 mm, m25_nut, center: [11.4 mm, 41.5 mm]) + rect(9.2 mm, m25_nut, center: [11.4 mm, 90.5 mm]) }
+  pi_nut_slots = cut(pi_nut_plan, depth: 2.2 mm)
+
+  // Passive cooling behind the Pi: nine graded slots, centered on the back so it looks symmetrical; they print on the bed, so they need no bridges
+  sketch vent_plan on xz(-inner_back) {
+    vents = slot(from: [-18.4 mm, 60 mm], to: [-18.4 mm, 72 mm], width: 2.6 mm) + slot(from: [-13.8 mm, 57 mm], to: [-13.8 mm, 75 mm], width: 2.6 mm) + slot(from: [-9.2 mm, 54.5 mm], to: [-9.2 mm, 77.5 mm], width: 2.6 mm) + slot(from: [-4.6 mm, 53 mm], to: [-4.6 mm, 79 mm], width: 2.6 mm) + slot(from: [0, 52.5 mm], to: [0, 79.5 mm], width: 2.6 mm) + slot(from: [4.6 mm, 53 mm], to: [4.6 mm, 79 mm], width: 2.6 mm) + slot(from: [9.2 mm, 54.5 mm], to: [9.2 mm, 77.5 mm], width: 2.6 mm) + slot(from: [13.8 mm, 57 mm], to: [13.8 mm, 75 mm], width: 2.6 mm) + slot(from: [18.4 mm, 60 mm], to: [18.4 mm, 72 mm], width: 2.6 mm)
+  }
+  vents = cut(vent_plan, depth: spine_t)
+  // why: a thin engraved outline round the vents, like the framed panels on the head; a real recessed panel cannot print on the bed side
+  sketch vent_frame_plan on xz(-back + 0.4 mm) { line = rect(54 mm, 38 mm, center: [0, 66 mm], corner: 8 mm) - rect(52.4 mm, 36.4 mm, center: [0, 66 mm], corner: 7.2 mm) }
+  vent_frame = cut(vent_frame_plan, depth: 0.4 mm)
+
+  // All three cables leave from the back: the splitter's two sockets (PC and power) and the servo power socket
+  // rough: window and hole sizes wait for the real splitter and power socket
+  sketch socket_plan on xz(-inner_back) { window = rect(30.9 mm, 10 mm, center: [23.45 mm, 31.2 mm], corner: 3 mm) + circle(d: 8 mm, center: [48.3 mm, 33.44 mm]) }
+  socket_window = cut(socket_plan, depth: spine_t)
+
+  // The camera ribbon, tilt servo lead and head wires pass down through the roof here
+  sketch neck_plan on xy(top) { neck = rect(30 mm, 11 mm, center: [-1.5 mm, -2 mm], corner: 3 mm) }
+  neck_slot = cut(neck_plan, depth: roof_t)
+  // The arms screw down from above: 2 M3 x 12 each into nuts pressed into the roof's underside
+  sketch arm_hole_plan on xy(top) { holes = repeat(circle(d: 3.4 mm), at: arm_points) }
+  arm_holes = cut(arm_hole_plan, depth: roof_t)
+  // why: 3 mm deep, so an M3 x 12 fills 2 mm of the nut (it was 1.5) and 2 mm of roof still lies over the nut
+  // why: 5.5 mm across, the nut's own size, so each nut is pulled in with a screw and then stays put: the back two can't be reached with a finger once the Pi is in
+  sketch arm_nut_plan on xy(ceil_z + 3 mm) { nuts = repeat(ngon(6, across: 5.5 mm), at: arm_points) }
+  arm_nut_pockets = cut(arm_nut_plan, depth: 3 mm)
+
+  // Servo board: slides in from the front, upside down, into a rail at its left end and a lug at its right back corner, which is also its stop; a lug at the front would be hit by the sideways pins as the board slides in
+  // why: every rail and fin ends in a 45 degree slope on its back side, the side that faces the bed
+  sketch rail_plan on yz(-42.3 mm) { rail = polygon([[-33.5 mm, ceil_z + 0.5 mm], [-33.5 mm, ceil_z - 7.4 mm], [-15.4 mm, ceil_z - 7.4 mm], [-7.5 mm, ceil_z + 0.5 mm]]) }
+  board_rail = extrude(rail_plan, 4.3 mm)
+  sketch rail_groove_plan on yz(-38 mm) { groove = rect(40 mm, 1.9 mm, center: [-22 mm, ceil_z - 4.85 mm]) }
+  rail_groove = cut(rail_groove_plan, depth: 2.3 mm)
+  sketch lug_plan on yz(20.5 mm) { lug = polygon([[-12.5 mm, ceil_z + 0.5 mm], [-12.5 mm, ceil_z - 7.4 mm], [-6.5 mm, ceil_z - 7.4 mm], [1.4 mm, ceil_z + 0.5 mm]]) }
+  board_lug = extrude(lug_plan, 4.5 mm)
+  sketch lug_groove_plan on yz(22.8 mm) { groove = rect(34 mm, 1.9 mm, center: [-25 mm, ceil_z - 4.85 mm]) }
+  lug_groove = cut(lug_groove_plan, depth: 2.3 mm)
+
+  // Stop behind the servo board's back edge, so it cannot slide further back than its place
+  sketch board_stop_plan on yz(-30 mm) { stop = polygon([[-7.8 mm, ceil_z + 0.5 mm], [-7.8 mm, ceil_z - 6 mm], [-6.3 mm, ceil_z - 6 mm], [0.2 mm, ceil_z + 0.5 mm]]) }
+  board_stop = extrude(board_stop_plan, 3 mm)
+
+  // Radar seat: the presence sensor sticks to this fin's front edge with foam tape, behind the shell's front wall
+  sketch radar_fin_plan on yz(50.2 mm) { fin = polygon([[-20.9 mm, ceil_z + 0.5 mm], [-20.9 mm, 72 mm], [-17.9 mm, 72 mm], [5.5 mm, ceil_z + 0.5 mm]]) }
+  radar_fin = extrude(radar_fin_plan, 2.8 mm)
+
+  // Room under the Pi's downward USB-C socket for a right-angle plug: 13.7 mm from the socket to the floor's underside
+  sketch plug_slot_plan on xy(floor_z) { opening = rect(20.5 mm, 6.3 mm, center: [-34.25 mm, 22.15 mm]) }
+  plug_slot = cut(plug_slot_plan, depth: floor_t)
+
+  // Speaker cradle: two pads under it and a fin at each end; the speaker sits on foam tape
+  sketch pad_left_plan on yz(-19.5 mm) { pad = polygon([[-33.6 mm, floor_z - 0.5 mm], [-33.6 mm, floor_z + 3.5 mm], [-17.6 mm, floor_z + 3.5 mm], [-13.6 mm, floor_z - 0.5 mm]]) }
+  speaker_pad_left = extrude(pad_left_plan, 3 mm)
+  sketch pad_right_plan on yz(16.5 mm) { pad = polygon([[-33.6 mm, floor_z - 0.5 mm], [-33.6 mm, floor_z + 3.5 mm], [-17.6 mm, floor_z + 3.5 mm], [-13.6 mm, floor_z - 0.5 mm]]) }
+  speaker_pad_right = extrude(pad_right_plan, 3 mm)
+  sketch left_cradle_plan on yz(-38.6 mm) { fin = polygon([[-34 mm, floor_z - 0.5 mm], [-34 mm, 40 mm], [-30 mm, 40 mm], [-15.4 mm, floor_z - 0.5 mm]]) }
+  left_cradle = extrude(left_cradle_plan, 3 mm)
+  sketch right_cradle_plan on yz(35.6 mm) { fin = polygon([[-34 mm, floor_z - 0.5 mm], [-34 mm, 40 mm], [-30 mm, 40 mm], [-15.4 mm, floor_z - 0.5 mm]]) }
+  right_cradle = extrude(right_cradle_plan, 3 mm)
+  // Sound card rest: the card stands on this fin and on the pan servo's top, taped to the speaker's back
+  sketch card_fin_plan on yz(-40.5 mm) { fin = polygon([[-17.3 mm, floor_z - 0.5 mm], [-17.3 mm, 47 mm], [-3 mm, 47 mm], [18.5 mm, floor_z - 0.5 mm]]) }
+  card_fin = extrude(card_fin_plan, 3 mm)
+
+  // Rails for the splitter and the servo power socket, both on foam tape with their sockets at the back wall
+  sketch bay_plan on xy(floor_z) { rails = rect(1.2 mm, 25 mm, center: [7.2 mm, 21.5 mm]) + rect(1.5 mm, 33 mm, center: [39.65 mm, 17.5 mm]) }
+  bay_rails = extrude(bay_plan, 4 mm)
+
+  // Stiffening ribs on the inside of the back wall, floor to roof
+  // why: the roof hangs from the back wall alone while the cover is off; as a bare 3 mm plate it would let the head nod about 1 mm at the front edge (hand estimate)
+  // why: the right side rib starts above the servo power socket, and the right inner rib above the socket window
+  sketch side_rib_plan on xz(-inner_back) { ribs = rect(3 mm, h - floor_t - roof_t + 1 mm, center: [-53.9 mm, (floor_z + ceil_z) / 2]) + rect(3 mm, ceil_z + 0.5 mm - 41.5 mm, center: [53.9 mm, (ceil_z + 0.5 mm + 41.5 mm) / 2]) }
+  side_ribs = extrude(side_rib_plan, 7 mm)
+  // why: the left inner rib starts above the bearing nut in the floor
+  sketch inner_rib_plan on xz(-inner_back) { ribs = rect(2.5 mm, ceil_z + 0.5 mm - 34 mm, center: [-26.5 mm, (ceil_z + 0.5 mm + 34 mm) / 2]) + rect(2.5 mm, ceil_z + 0.5 mm - 37.5 mm, center: [26.5 mm, (ceil_z + 0.5 mm + 37.5 mm) / 2]) }
+  inner_ribs = extrude(inner_rib_plan, 3.5 mm)
+
+  // Two blocks on the back wall for the cover's M3 x 8 side screws; a nut drops into each from the front
+  // why: the screw hole is a short slot and the nut pocket is long, so both the first cover (screws 30.5 mm back) and the bevelled cover (28.2 mm back) fit
+  sketch boss_plan on xz(-inner_back) { bosses = rect(6.2 mm, 10 mm, center: [52.3 mm, 60 mm]) + rect(6.2 mm, 10 mm, center: [-52.3 mm, 60 mm]) }
+  shell_bosses = extrude(boss_plan, 9.4 mm)
+  sketch boss_hole_plan on yz(0) { holes = slot(from: [28.2 mm, 60 mm], to: [30.5 mm, 60 mm], width: 3.4 mm) }
+  boss_holes = cut(boss_hole_plan)
+  sketch right_nut_plan on yz(53 mm) { slot_outline = rect(10.4 mm, m3_nut, center: [28.7 mm, 60 mm]) }
+  right_nut_slot = cut(right_nut_plan, depth: 2.6 mm)
+  sketch left_nut_plan on yz(-50.4 mm) { slot_outline = rect(10.4 mm, m3_nut, center: [28.7 mm, 60 mm]) }
+  left_nut_slot = cut(left_nut_plan, depth: 2.6 mm)
+
+  frame print_bed = place(origin: [0, back, z0 + h / 2], z: [0, 1, 0], x: [1, 0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame pan = place(origin: [0, 0, z0], z: [0, 0, 1], x: [1, 0, 0])
+  // Everything that was placed from the old body's roof is placed from here: the arms' feet stand 8 mm higher than on the current design
+  frame roof = place(origin: [0, 0, 12 mm], z: [0, 0, 1], x: [1, 0, 0])
+  frame tilt = place(origin: [0, 0, top + 42 mm], z: [-1, 0, 0], x: [0, 1, 0])
+}

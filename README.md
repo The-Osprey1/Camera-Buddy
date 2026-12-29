@@ -4,9 +4,9 @@ A friendly desk robot built on a Raspberry Pi 4B and the Raspberry Pi AI Camera.
 
 ![Camera Buddy version 3, front three-quarter view](hardware/v3/images/front-three-quarter.png)
 
-> **Where it stands (December 27, 2026)**
+> **Where it stands (December 29, 2026)**
 > - **Software:** the V2 clean-architecture rewrite runs on Buddy every day, in **practice mode**: it writes down when it would lock or unlock, and presses no keys. Real locking waits for a USB-C power and data splitter and a good practice scorecard. The Windows PC helper is organized into the modular `buddy_helper/` package behind `desk_helper.py`.
-> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and its parts have arrived, but it **isn't built yet**: the deck and body wait for a few more part checks.
+> - **Body:** an earlier printed body holds the Pi today. The [version 3 body](hardware/v3/README.md) (pan and tilt motors, light ring, touch pad, sound, radar) is designed and its parts have arrived, and printing has started, but it **isn't built yet**: the body is now a frame and a slide-on cover, and the frame waits for the splitter and power socket to be measured.
 >
 > The full story is in the [project history](docs/history.md).
 
@@ -50,7 +50,7 @@ More detail: [system flow](docs/system-flow.md) and [wiring](docs/wiring.md).
 
 | Version | What it is | Status |
 |---|---|---|
-| [**3**](hardware/v3/README.md) | Turning, nodding robot: pan and tilt servos, light ring, touch pad, speaker and microphones, radar. 12 printed parts, no soldering. [Build guide](hardware/v3/BUILD.md) · [parts list](hardware/v3/parts-list.md) | Current design, checked in the model, not built |
+| [**3**](hardware/v3/README.md) | Turning, nodding robot: pan and tilt servos, light ring, touch pad, speaker and microphones, radar. 12 printed parts, a frame with a slide-on cover, no soldering. [Build guide](hardware/v3/BUILD.md) · [parts list](hardware/v3/parts-list.md) | Current design, checked in the model, not built |
 | [**2**](hardware/v2/README.md) | Seven-part body with a hand-tilted head | Nut fit test printed and passed; superseded |
 | [**1**](hardware/v1/README.md) | Two-part body with an upright head | Superseded |
 

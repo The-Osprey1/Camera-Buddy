@@ -1,4 +1,4 @@
-partdown 2
+partdown 3
 part "Raspberry Pi AI Camera" {
   material "PA12"
   color "#15171a"
@@ -8,24 +8,27 @@ part "Raspberry Pi AI Camera" {
   // Sizes from Raspberry Pi's AI Camera product brief, page 4 (25 x 23.862 mm board, 11.9 mm deep overall)
   // Board top edge at z 143.41, so the lens centre (14.4 mm down) is at z 129.01
   // why: the lens barrel's front sits flush with the visor's face, so only the round lens shows and nothing of the case is in its view
-  sketch board_plan on xz(26.9) { board = rect(25, 23.862, center: [0, 131.479]) - repeat(circle(d: 2.2), at: [[-10.5, 141.41], [10.5, 141.41], [-10.5, 128.91], [10.5, 128.91]]) }
-  board = extrude(board_plan, 1)
+  sketch board_plan on xz(26.9 mm) { board = rect(25 mm, 23.862 mm, center: [0, 131.479 mm]) - repeat(circle(d: 2.2 mm), at: [[-10.5 mm, 141.41 mm], [10.5 mm, 141.41 mm], [-10.5 mm, 128.91 mm], [10.5 mm, 128.91 mm]]) }
+  board = extrude(board_plan, 1 mm)
   // The sensor's base plate: 12.8 x 19.5 mm, 1.12 mm thick, running down to the board's bottom edge
-  sketch base_plan on xz(27.9) { base_plate = rect(12.8, 19.5, center: [0, 129.3]) }
-  base_plate = extrude(base_plan, 1.12)
+  sketch base_plan on xz(27.9 mm) { base_plate = rect(12.8 mm, 19.5 mm, center: [0, 129.3 mm]) }
+  base_plate = extrude(base_plan, 1.12 mm)
   // The square lens housing, 12 x 12.5 mm, its front 3.875 mm out from the base plate
-  sketch housing_plan on xz(29.02) { housing = rect(12, 12.5, center: [0, 129.01]) }
-  lens_housing = extrude(housing_plan, 3.875)
+  sketch housing_plan on xz(29.02 mm) { housing = rect(12 mm, 12.5 mm, center: [0, 129.01 mm]) }
+  lens_housing = extrude(housing_plan, 3.875 mm)
   // The round lens barrel, 5.75 mm across, its front 6.98 mm out from the base plate
-  sketch barrel_plan on xz(32.895) { barrel = circle(d: 5.75, center: [0, 129.01]) }
-  lens_barrel = extrude(barrel_plan, 3.105)
-  sketch glass_plan on lens_barrel.end { glass = circle(d: 3.6, center: [0, 129.01]) }
-  lens_glass = cut(glass_plan, depth: 0.4)
+  sketch barrel_plan on xz(32.895 mm) { barrel = circle(d: 5.75 mm, center: [0, 129.01 mm]) }
+  lens_barrel = extrude(barrel_plan, 3.105 mm)
+  sketch glass_plan on lens_barrel.end { glass = circle(d: 3.6 mm, center: [0, 129.01 mm]) }
+  lens_glass = cut(glass_plan, depth: 0.4 mm)
   // The ribbon connector on the back, 19.61 x 5.71 mm at the bottom edge, 2.75 mm deep
-  sketch socket_plan on xz(24.15) { socket = rect(19.61, 5.71, center: [0, 122.403]) }
-  ribbon_socket = extrude(socket_plan, 2.75)
+  sketch socket_plan on xz(24.15 mm) { socket = rect(19.61 mm, 5.71 mm, center: [0, 122.403 mm]) }
+  ribbon_socket = extrude(socket_plan, 2.75 mm)
   color board.end "#2e7d4f"
   color board.start "#2e7d4f"
   color board.sides "#2e7d4f"
+  // rough: the small parts on the back, up to 1.6 mm tall, drawn as blocks where the user's scan of the assembled visor shows them
+  sketch chips_plan on xz(25.3 mm) { chips = polygon([[-11.3 mm, 134.2 mm], [-9 mm, 134.2 mm], [-9 mm, 138.6 mm], [-11.3 mm, 138.6 mm]]) + polygon([[-8.8 mm, 133.4 mm], [-6.1 mm, 133.4 mm], [-6.1 mm, 138.4 mm], [-8.8 mm, 138.4 mm]]) + polygon([[-1.2 mm, 132.6 mm], [2.2 mm, 132.6 mm], [2.2 mm, 134.6 mm], [-1.2 mm, 134.6 mm]]) + polygon([[6.9 mm, 133.2 mm], [11.1 mm, 133.2 mm], [11.1 mm, 136 mm], [6.9 mm, 136 mm]]) }
+  chips = extrude(chips_plan, 1.6 mm)
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

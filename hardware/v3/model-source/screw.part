@@ -1,14 +1,14 @@
-partdown 2
+partdown 3
 part "Screw" {
   material "304 stainless"
   color "#6f747b"
   bought
   // Button-head hex screw; sizes from the standard: head 1.75 to 1.9 x the thread, 0.55 to 0.65 x high. The thread is drawn plain
-  param d: length = 3 in 2..3 "Thread size"
-  param l: length = 8 in 4..20 "Length under the head"
-  param head_d: length = 5.7 in 3..6 "Head diameter"
-  param head_h: length = 1.65 in 1..2 "Head height"
-  designation "M{d} x {l} button-head hex screw"
+  param d: length = 3 mm in 2..3 mm "Thread size"
+  param l: length = 8 mm in 4..20 mm "Length under the head"
+  param head_d: length = 5.7 mm in 3..6 mm "Head diameter"
+  param head_h: length = 1.65 mm in 1..2 mm "Head height"
+  designation "M{d:mm} x {l:mm} button-head hex screw"
   sketch shank_plan on xy { shank = circle(d: d) }
   shank = extrude(shank_plan, l, down: true)
   sketch head_plan on xy { head = circle(d: head_d) }

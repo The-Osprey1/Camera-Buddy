@@ -1,0 +1,17 @@
+partdown 3
+part "USB extension" {
+  material "PA12"
+  color "#2b2b2b"
+  bought
+  designation "USB-A extension with a right-angle plug end (already ordered); the right-angle adapter is no longer needed"
+  mass 12 g
+  // rough: the socket end, 31 mm long, straight on the sound card's plug; the cable (not drawn) loops back to the plug end
+  sketch socket_plan on yz(5.5 mm) { socket_end = rect(10 mm, 16 mm, center: [-10.1 mm, 58.75 mm]) }
+  socket_end = extrude(socket_plan, 31 mm)
+  sketch pocket_plan on yz(17.7 mm) { pocket = rect(4.7 mm, 12.2 mm, center: [-10.1 mm, 58.75 mm]) }
+  plug_pocket = cut(pocket_plan, depth: 12.2 mm)
+  // rough: the right-angle plug in the Pi's upper pair of USB sockets, no more than 15 mm out of the socket
+  sketch plug_plan on yz(40.6 mm) { pi_plug = rect(15 mm, 12 mm, center: [17 mm, 65 mm]) }
+  pi_plug = extrude(plug_plan, 13 mm)
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

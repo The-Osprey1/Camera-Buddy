@@ -1,55 +1,61 @@
-partdown 2
+partdown 3
 part "Foot top" {
   material "PLA"
   color "#5a5d61"
   made by print(walls: 3, infill: 20)
   or made by print(process: "SLS"), material "PA12"
 
-  param d: length = 128 in 110..150 "Foot diameter"
-  param h: length = 16 in 14..24 "Foot height"
+  param d: length = 128 mm in 110..150 mm "Foot diameter"
+  param h: length = 16 mm in 14..24 mm "Foot height"
   // why: the foot is two pieces, so neither prints over a long bridge; this top piece is solid and prints flat side down
-  param split_z: length = 8 in 7..10 "Height of the tray under it"
+  param split_z: length = 8 mm in 7..10 mm "Height of the tray under it"
   // The bearing's hole spacing is set in the bearing's own file
   use turntable = part("turntable.part")
   // why: 0.5 mm a side around the bearing plate
-  let seat_w = turntable.plate_w + 1
+  let seat_w = turntable.plate_w + 1 mm
   // why: passes through the bearing's 35.6 mm center hole with about 1.4 mm a side
-  param pedestal_d: length = 32.7 "Horn pedestal diameter"
+  param pedestal_d: length = 32.7 mm "Horn pedestal diameter"
   // why: M3 nut is 5.5 across flats; 5.76 is the size that printed well in the earlier nut samples
-  param m3_nut: length = 5.76 "M3 nut pocket across flats"
+  param m3_nut: length = 5.76 mm "M3 nut pocket across flats"
   let hole_pitch = turntable.pitch
-  let pan_z = 21.94
-  let tray_screws = [[16.97, 16.97], [-16.97, 16.97], [16.97, -16.97], [-16.97, -16.97]]
+  let pan_z = 21.94 mm
+  let tray_screws = [[16.97 mm, 16.97 mm], [-16.97 mm, 16.97 mm], [16.97 mm, -16.97 mm], [-16.97 mm, -16.97 mm]]
 
   sketch plan on xy(split_z) { outline = circle(d: d) }
   foot = extrude(plan, h - split_z)
   // why: a 45 degree chamfer, not a round, so the rim looks soft yet prints right way up without supports
-  top_edge = chamfer(edges(foot.end, foot.sides), 5)
-  bottom_edge = chamfer(edges(foot.start, foot.sides), 0.5)
+  top_edge = chamfer(edges(foot.end, foot.sides), 5 mm)
+  bottom_edge = chamfer(edges(foot.start, foot.sides), 0.5 mm)
 
   // The bearing's bottom plate sits in a 2 mm seat and is held by 4 M3 x 6 screws with washers, into nuts underneath
   sketch seat_plan on foot.end { seat = rect(seat_w, seat_w) }
-  bearing_seat = cut(seat_plan, depth: 2)
-  bearing_holes = hole(bearing_seat.floor, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 3.4)
+  bearing_seat = cut(seat_plan, depth: 2 mm)
+  bearing_holes = hole(bearing_seat.floor, at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch]), d: 3.4 mm)
   // why: nuts pressed into the underside before the tray goes on; the tray then traps them, so they can't fall out or turn
   sketch bearing_nut_plan on foot.start { nuts = repeat(ngon(6, across: m3_nut), at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch])) }
-  bearing_nut_pockets = cut(bearing_nut_plan, depth: 4)
+  bearing_nut_pockets = cut(bearing_nut_plan, depth: 4 mm)
 
-  // Four M3 x 8 come up from under the tray into nuts in these pockets
-  sketch tray_nut_plan on foot.start { nuts = repeat(ngon(6, across: m3_nut), at: tray_screws) }
-  tray_nut_pockets = cut(tray_nut_plan, depth: 3.4)
-  tray_screw_holes = hole(foot.start, at: tray_screws, d: 3.4, depth: 5.4)
+  // Four M3 screws come up from under the tray into nuts dropped into these pockets from above; the bearing's bottom plate then covers them
+  // why: the pockets open at the TOP, so each nut pulls down onto 2.9 mm of the foot's own plastic and the screws clamp the foot top to the tray. The first version had them in the underside, where the nut only pulled down onto the tray and the foot top was left loose
+  // why: 3.1 mm deep: an M3 x 10 from the tray alone, or an M3 x 16 through the wide base plate, both fill at least 2 mm of the nut and stop short of the bearing plate
+  sketch tray_nut_plan on bearing_seat.floor { nuts = repeat(ngon(6, across: m3_nut), at: tray_screws) }
+  tray_nut_pockets = cut(tray_nut_plan, depth: 3.1 mm)
+  tray_screw_holes = hole(foot.start, at: tray_screws, d: 3.4 mm, depth: 3.5 mm)
+  sketch bearing_band_plan on xy(split_z + 4.2 mm) { bands = repeat(ngon(6, across: m3_nut) & rect(9 mm, 3.4 mm), at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch])) }
+  bearing_bands = cut(bearing_band_plan, depth: 0.2 mm)
+  sketch bearing_square_plan on xy(split_z + 4.4 mm) { squares = repeat(rect(3.4 mm, 3.4 mm), at: grid(center: [0, 0], count: [2, 2], step: [hole_pitch, hole_pitch])) }
+  bearing_squares = cut(bearing_square_plan, depth: 0.4 mm)
 
   // The pan servo's stock cross horn drops into this pedestal, so the turning servo pushes against the fixed foot
   // why: 5 mm deep: it holds the horn's whole arm thickness with its floor 2.5 mm under the horn, so the body's weight stays on the bearing even with a servo whose shaft stands out 2 mm further (the downloaded MG90S model's does)
-  sketch pedestal_plan on xy(h - 2) { pedestal = circle(d: pedestal_d) }
-  pedestal = extrude(pedestal_plan, 3.36)
-  sketch horn_plan on pedestal.end { cross = rect(21.6, 5.4) + rect(5.4, 21.6) + circle(d: 8) }
-  horn_pocket = cut(horn_plan, depth: 5)
+  sketch pedestal_plan on xy(h - 2 mm) { pedestal = circle(d: pedestal_d) }
+  pedestal = extrude(pedestal_plan, 3.36 mm)
+  sketch horn_plan on pedestal.end { cross = rect(21.6 mm, 5.4 mm) + rect(5.4 mm, 21.6 mm) + circle(d: 8 mm) }
+  horn_pocket = cut(horn_plan, depth: 5 mm)
 
   // Notch at the back for the power and PC cables
-  sketch notch_plan on xy(h) { notch = rect(16, 14, center: [0, 64]) }
-  cable_notch = cut(notch_plan, depth: 6)
+  sketch notch_plan on xy(h) { notch = rect(16 mm, 14 mm, center: [0, 64 mm]) }
+  cable_notch = cut(notch_plan, depth: 6 mm)
 
   frame print_bed = place(foot.start, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])

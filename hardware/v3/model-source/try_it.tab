@@ -1,4 +1,4 @@
-{"title": "Try it", "show": "world", "format": "2.116", "physics": 6, "result": "simulated",
+{"title": "Try it", "show": "world", "format": "2.118", "physics": 6, "result": "simulated",
  "place": "desk",
  "joints": {"pan": {"sound": "motor", "friction": "0.02 N·m"}, "tilt": {"sound": "motor", "friction": "0.02 N·m"}},
  "props": {"monitor": {"model": "monitor", "at": [260, 120, 0], "turn": [0, 0, -20]}, "mug": {"model": "mug", "at": [190, -10, 0], "grams": "320 g"}},

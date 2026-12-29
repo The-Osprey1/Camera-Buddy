@@ -1,0 +1,51 @@
+partdown 3
+part "Cover" {
+  material "PETG"
+  color "#ece6db"
+  made by print(walls: 3, infill: 15)
+  or made by print(process: "SLS"), material "PA12"
+
+  // why: only a cover: nothing is mounted on it, so it slides off the front after two screws while Buddy keeps running
+  // Prints standing up as it sits on Buddy: a U-shaped band, open at the back
+  param w = 116 mm in 100..130 mm "Width"
+  param dp = 74 mm in 70..90 mm "Depth"
+  param wall = 2.4 mm in 1.6..3.2 mm "Wall"
+  // why: the two back ends are cut at 45 degrees to carry on the bevels of the frame's back corners
+  param bevel = 5 mm in 2..5 mm "Back corner bevel"
+  let z_low = 26.09 mm
+  let z_high = 94.79 mm
+  let grille_z = 45.94 mm
+
+  sketch plan on xy(z_low) {
+    outer = polygon([[-w / 2, -dp / 2], [w / 2, -dp / 2], [w / 2, dp / 2 - bevel], [w / 2 - bevel, dp / 2], [-w / 2 + bevel, dp / 2], [-w / 2, dp / 2 - bevel]], corner: [20 mm, 20 mm, 0, 0, 0, 0])
+    inner = polygon([[-w / 2 + wall, -dp / 2 + wall], [w / 2 - wall, -dp / 2 + wall], [w / 2 - wall, dp / 2 + 5 mm], [-w / 2 + wall, dp / 2 + 5 mm]], corner: [17.6 mm, 17.6 mm, 0, 0])
+    band_outline = outer - inner
+  }
+  band = extrude(plan, z_high - z_low)
+  // why: 0.5 mm bevels on the outer top and bottom edges make even shadow lines against the roof and the floor, and the lower one keeps a squashed first layer from standing proud
+  top_reveal = chamfer(edges(band.end, outer), 0.5 mm)
+  bottom_reveal = chamfer(edges(band.start, outer), 0.5 mm)
+
+  // Speaker grille, centred on the front: nine graded slots in a 1 mm recessed panel, as on the current body
+  sketch grille_panel_plan on xz(dp / 2) { panel = rect(52 mm, 26 mm, center: [0, grille_z], corner: 8 mm) }
+  grille_panel = cut(grille_panel_plan, depth: 1 mm)
+  sketch grille_plan on xz(dp / 2 - 0.6 mm) {
+    slots = slot(from: [-18.4 mm, grille_z - 4 mm], to: [-18.4 mm, grille_z + 4 mm], width: 2.6 mm) + slot(from: [-13.8 mm, grille_z - 6 mm], to: [-13.8 mm, grille_z + 6 mm], width: 2.6 mm) + slot(from: [-9.2 mm, grille_z - 7.75 mm], to: [-9.2 mm, grille_z + 7.75 mm], width: 2.6 mm) + slot(from: [-4.6 mm, grille_z - 8.75 mm], to: [-4.6 mm, grille_z + 8.75 mm], width: 2.6 mm) + slot(from: [0, grille_z - 9 mm], to: [0, grille_z + 9 mm], width: 2.6 mm) + slot(from: [4.6 mm, grille_z - 8.75 mm], to: [4.6 mm, grille_z + 8.75 mm], width: 2.6 mm) + slot(from: [9.2 mm, grille_z - 7.75 mm], to: [9.2 mm, grille_z + 7.75 mm], width: 2.6 mm) + slot(from: [13.8 mm, grille_z - 6 mm], to: [13.8 mm, grille_z + 6 mm], width: 2.6 mm) + slot(from: [18.4 mm, grille_z - 4 mm], to: [18.4 mm, grille_z + 4 mm], width: 2.6 mm)
+  }
+  grille = cut(grille_plan, depth: 3 mm)
+
+  // Opening in the right side for the Pi's two free USB sockets
+  sketch usb_plan on yz(w / 2) { usb = rect(18 mm, 17.5 mm, center: [17.6 mm, 47 mm], corner: 2 mm) }
+  usb_opening = cut(usb_plan, depth: 3.4 mm)
+  // why: a small 45 degree bevel round the opening, like Buddy's other edges
+  usb_edge = chamfer(edges(band.right, usb_opening.walls), 0.6 mm)
+  // Microphone holes beside the sound card's open end; the same three on both sides keep Buddy symmetrical
+  sketch mic_plan on yz(0) { holes = slot(from: [-14 mm, 55.5 mm], to: [-14 mm, 62 mm], width: 1.8 mm) + slot(from: [-10 mm, 54 mm], to: [-10 mm, 63.5 mm], width: 1.8 mm) + slot(from: [-6 mm, 55.5 mm], to: [-6 mm, 62 mm], width: 1.8 mm) }
+  mic_holes = cut(mic_plan)
+  // Two M3 x 8 through the sides into nuts in the core's blocks, heads sunk 1.2 mm
+  right_screw = hole(band.right, at: [28.2 mm, 60 mm], d: 3.4 mm, depth: 3 mm, counterbore_d: 6 mm, counterbore_depth: 1.2 mm)
+  left_screw = hole(band.left, at: [-28.2 mm, 60 mm], d: 3.4 mm, depth: 3 mm, counterbore_d: 6 mm, counterbore_depth: 1.2 mm)
+
+  frame print_bed = place(band.start, at: [0, 0])
+  frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

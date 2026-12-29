@@ -1,59 +1,76 @@
-partdown 2
+partdown 3
 part "Visor" {
   material "PLA"
   color "#1d1f22"
-  made by print(walls: 3, infill: 100)
+  made by print(walls: 4, infill: 100)
   or made by print(process: "SLS"), material "PA12"
-  let face_z = 120.44
-  let screen_z = 108.1
-  let back_y = 26.39
+  // Prints face down. Everything behind the panel grows straight up from it: no floating floors, ribs or lips, so nothing can droop
+  // The panel's front is at y -37.2, 1.2 mm in front of the head's face
+  let face_z = 122 mm
+  let lens_z = 133.01 mm
+  // why: the lit area sits 2.1 mm below the middle of the screen board when its pins point down (GME12864-11 drawing), so the window is centred there, not on the board
+  let lit_z = 107.1 mm
+  let camera_holes = [[-10.5 mm, 132.91 mm], [10.5 mm, 132.91 mm], [-10.5 mm, 145.41 mm], [10.5 mm, 145.41 mm]]
+  let wing_screws = [[-20 mm, -25.7 mm], [20 mm, -25.7 mm]]
 
-  // Dark face plate: hides the boards, frames the screen and the lens
-  sketch plan on xz(33.6) {
-    outline = rect(49.2, 49.6, center: [0, face_z], corner: 9.6) - rect(24, 13, center: [0, screen_z])
-  }
-  plate = extrude(plan, 2.4)
-  // A small bevel on the plate's front edges and around the screen window, so the face reads as one soft-edged panel
-  face_bevel = chamfer(edges(plate.end, plate.sides), 0.4)
-  // why: a rim 0.7 mm behind the head's front wall overlaps the face opening by about 0.9 mm (less at the top, under the light ring carrier) and overhangs the plate by only 1.3 mm, so it prints face down without supports, so no gap shows around the face (it stops short at the top centre, where the screen and camera slide in); it stands clear of the wall where the head's corners curve in
-  sketch rim_plan on xz(32.9) { rim = rect(51.8, 51.6, center: [0, face_z - 0.4], corner: 10.9) - rect(44, 44.4, center: [0, face_z], corner: 7) - rect(32, 8, center: [0, face_z + 25]) }
-  rim = extrude(rim_plan, 1.2, down: true)
-  sketch rim_neck_plan on xz(33.6) { neck = rect(49.2, 49.6, center: [0, face_z], corner: 9.6) - rect(44, 44.4, center: [0, face_z], corner: 7) - rect(32, 8, center: [0, face_z + 25]) }
-  rim_neck = extrude(rim_neck_plan, 0.7, down: true)
-  // why: only the camera's round lens barrel shows: it passes through this window, its front flush with the face, while the square housing stays 0.7 mm behind the plate
-  sketch lens_hole_plan on xz(36) { lens_hole = circle(d: 6.35, center: [0, 129.01]) }
-  lens_hole = cut(lens_hole_plan, depth: 2.4)
-  lens_bevel = chamfer(edges(plate.end, lens_hole.walls), 0.4)
+  // Dark panel: it goes on from the front, and its edge overlaps the head's opening by 1.3 mm, so the joint is hidden all round
+  sketch panel_plan on xz(36 mm) { outline = rect(50.6 mm, 57.2 mm, center: [0, face_z], corner: 11.3 mm) }
+  panel = extrude(panel_plan, 1.2 mm)
+  panel_bevel = chamfer(edges(panel.end, panel.sides), 0.6 mm)
+  // The plug fills the head's opening with 0.4 mm to spare
+  sketch plug_plan on xz(33.8 mm) { plug = rect(47.2 mm, 53.8 mm, center: [0, face_z], corner: 9.6 mm) }
+  plug = extrude(plug_plan, 2.2 mm)
 
-  // The screen slides down into this open-top slot, glass against the plate, so its mounting holes don't matter
-  // why: the screen sits 4.6 mm lower than before, so the floor is shallow where the chin slopes in behind it
-  sketch cradle_plan on xz(28.6) { walls = repeat(rect(2.5, 20.3), at: [[-15.4, 104.15], [15.4, 104.15]]) }
-  cradle = extrude(cradle_plan, 5)
-  sketch cradle_floor_plan on xz(28.6) { floor = rect(33.3, 1.6, center: [0, 91.8]) + repeat(rect(2.5, 3.6), at: [[-15.4, 92.8], [15.4, 92.8]]) }
-  cradle_floor = extrude(cradle_floor_plan, 1.7)
-  // why: a 45 degree wedge under each floor post grows out of the cradle wall when the visor prints face down; without them the floor's first layer starts 3 mm out in mid-air. They stay outside the screen board's width
-  sketch post_wedge_plan on yz(-16.65) { wedge = polygon([[-33.3, 94.0], [-30.3, 91.0], [-28.6, 91.0], [-28.6, 94.0]]) }
-  left_post_wedge = extrude(post_wedge_plan, 2.5)
-  sketch right_post_wedge_plan on yz(14.15) { wedge = polygon([[-33.3, 94.0], [-30.3, 91.0], [-28.6, 91.0], [-28.6, 94.0]]) }
-  right_post_wedge = extrude(right_post_wedge_plan, 2.5)
-  // 45 degree lips behind the screen board's edges hold the glass against the plate
-  sketch screen_lip_plan on xy(108.3) { lips = polygon([[14.15, -28.6], [12.55, -28.6], [14.15, -30.2]]) + polygon([[-14.15, -28.6], [-14.15, -30.2], [-12.55, -28.6]]) }
-  screen_lips = extrude(screen_lip_plan, 6)
+  // Four posts for the screen board, two on each side of its pins and two above the glass
+  // why: 0.1 mm short of the board, so the screws press the glass gently against the panel
+  sketch screen_post_plan on xz(31.6 mm) { posts = repeat(rect(6.9 mm, 3.75 mm), at: [[-11.55 mm, 97.075 mm], [11.55 mm, 97.075 mm]]) + repeat(rect(7.3 mm, 4.3 mm), at: [[-11.75 mm, 121.05 mm], [11.75 mm, 121.05 mm]]) }
+  screen_posts = extrude(screen_post_plan, 2.4 mm)
+  // Two solid rails for the camera board, with a small round pad under each of its four holes
+  // why: the pads are no wider than a screw head, so the plastic touches the board only where it is bare
+  sketch rail_plan on xz(30.8 mm) { rails = repeat(rect(7.2 mm, 19 mm), at: [[-10.6 mm, 139.1 mm], [10.6 mm, 139.1 mm]]) }
+  camera_rails = extrude(rail_plan, 3.2 mm)
+  sketch pad_plan on xz(29.1 mm) { pads = repeat(circle(d: 4.6 mm), at: camera_holes) }
+  camera_pads = extrude(pad_plan, 1.9 mm)
 
-  // The camera drops down between two rails 2.6 mm back, pushes forward so its lens barrel passes through the plate, and a printed keeper slides down behind it, so no screws
-  // why: the rails reach 2.4 mm further back so the keeper's edges ride in grooves cut into them
-  sketch rail_plan on xz(back_y - 2.4) { rails = repeat(rect(2.1, 21.9), at: [[-14.95, 130.29], [14.95, 130.29]]) }
-  rails = extrude(rail_plan, 9.61)
-  sketch keeper_groove_plan on xy(146) { grooves = repeat(rect(1.2, 1.6), at: [[-14.5, -25.69], [14.5, -25.69]]) }
-  keeper_grooves = cut(keeper_groove_plan, depth: 19)
-  sketch rib_plan on xz(back_y) { ribs = repeat(rect(1.1, 21.9), at: [[-13.35, 130.29], [13.35, 130.29]]) }
-  ribs = extrude(rib_plan, 3.6)
-  sketch foot_plan on xz(back_y) { feet = repeat(rect(3.2, 1.4), at: [[-12.9, 118.84], [12.9, 118.84]]) }
-  camera_feet = extrude(foot_plan, 3.6)
-  // why: the left stop is only a toe, so it passes under the crystal on the camera board's front
-  sketch stop_plan on xz(28.1) { stops = rect(2.6, 21.9, center: [12.6, 130.29]) + rect(2.6, 3.16, center: [-12.6, 119.72]) }
-  camera_stops = extrude(stop_plan, 0.85)
+  // Screen window with a 45 degree frame
+  sketch window_plan on xz(37.2 mm) { window = rect(23.2 mm, 12.4 mm, center: [0, lit_z]) }
+  window = cut(window_plan, depth: 3.4 mm)
+  window_bevel = chamfer(edges(panel.end, window.walls), 1.6 mm)
+  // why: only the camera's round lens barrel shows, its front flush with the panel; its square housing sits in a shallow pocket behind
+  sketch lens_hole_plan on xz(37.2 mm) { lens_hole = circle(d: 6.35 mm, center: [0, lens_z]) }
+  lens_hole = cut(lens_hole_plan, depth: 3.4 mm)
+  lens_bevel = chamfer(edges(panel.end, lens_hole.walls), 0.4 mm)
+  sketch housing_pocket_plan on xz(34.8 mm) { pocket = rect(13 mm, 13.5 mm, center: [0, lens_z]) }
+  housing_pocket = cut(housing_pocket_plan, depth: 1 mm)
 
-  frame print_bed = place(plate.end, at: [0, 0])
+  // Screen: M2 x 6 through the board into nuts that slide into hex-ended slots, the lower two from the panel's bottom edge, the upper two from above
+  sketch screen_bore_plan on xz(36.5 mm) { bores = repeat(circle(d: 2.4 mm), at: [[-11.75 mm, 97.3 mm], [11.75 mm, 97.3 mm], [-11.75 mm, 121.1 mm], [11.75 mm, 121.1 mm]]) }
+  screen_bores = cut(screen_bore_plan, depth: 5 mm)
+  sketch screen_nut_plan on xz(35.6 mm) { slots = polygon([[-13.9 mm, 94 mm], [-9.6 mm, 94 mm], [-9.6 mm, 98.54 mm], [-11.75 mm, 99.78 mm], [-13.9 mm, 98.54 mm]]) + polygon([[13.9 mm, 94 mm], [13.9 mm, 98.54 mm], [11.75 mm, 99.78 mm], [9.6 mm, 98.54 mm], [9.6 mm, 94 mm]]) + polygon([[-13.9 mm, 129.2 mm], [-13.9 mm, 119.86 mm], [-11.75 mm, 118.62 mm], [-9.6 mm, 119.86 mm], [-9.6 mm, 129.2 mm]]) + polygon([[13.9 mm, 129.2 mm], [9.6 mm, 129.2 mm], [9.6 mm, 119.86 mm], [11.75 mm, 118.62 mm], [13.9 mm, 119.86 mm]]) }
+  // why: the slots stay below the surface the glass rests on, because the glass starts only 1.9 mm from the lower two holes
+  screen_nut_slots = cut(screen_nut_plan, depth: 1.8 mm)
+  // why: two 0.2 mm bridge layers step the pocket down to the screw hole (first a band from wall to wall, then a square), so no layer starts a hole's edge in mid-air
+  let screen_holes = [[-11.75 mm, 97.3 mm], [11.75 mm, 97.3 mm], [-11.75 mm, 121.1 mm], [11.75 mm, 121.1 mm]]
+  sketch screen_band_plan on xz(33.8 mm) { bands = repeat(rect(4.3 mm, 2.4 mm), at: screen_holes) }
+  screen_bands = cut(screen_band_plan, depth: 0.2 mm)
+  sketch screen_square_plan on xz(33.8 mm) { squares = repeat(rect(2.4 mm, 2.4 mm), at: screen_holes) }
+  screen_squares = cut(screen_square_plan, depth: 0.4 mm)
+  // Camera: M2 x 6 through the board into nuts that slide in from the sides
+  sketch camera_bore_plan on xz(34.8 mm) { bores = repeat(circle(d: 2.4 mm), at: camera_holes) }
+  camera_bores = cut(camera_bore_plan, depth: 6 mm)
+  sketch camera_nut_plan on xz(33.6 mm) { slots = polygon([[15 mm, 130.76 mm], [15 mm, 135.06 mm], [9.26 mm, 135.06 mm], [8.02 mm, 132.91 mm], [9.26 mm, 130.76 mm]]) + polygon([[15 mm, 143.26 mm], [15 mm, 147.56 mm], [9.26 mm, 147.56 mm], [8.02 mm, 145.41 mm], [9.26 mm, 143.26 mm]]) + polygon([[-15 mm, 130.76 mm], [-9.26 mm, 130.76 mm], [-8.02 mm, 132.91 mm], [-9.26 mm, 135.06 mm], [-15 mm, 135.06 mm]]) + polygon([[-15 mm, 143.26 mm], [-9.26 mm, 143.26 mm], [-8.02 mm, 145.41 mm], [-9.26 mm, 147.56 mm], [-15 mm, 147.56 mm]]) }
+  camera_nut_slots = cut(camera_nut_plan, depth: 1.8 mm)
+  sketch camera_band_plan on xz(31.8 mm) { bands = repeat(rect(2.4 mm, 4.3 mm), at: camera_holes) }
+  camera_bands = cut(camera_band_plan, depth: 0.2 mm)
+  sketch camera_square_plan on xz(31.8 mm) { squares = repeat(rect(2.4 mm, 2.4 mm), at: camera_holes) }
+  camera_squares = cut(camera_square_plan, depth: 0.4 mm)
+
+  // Two wings reach back over posts in the head; one M2 x 6 goes straight down through each, from the head's open top
+  sketch wing_plan on xy(116 mm) { wings = polygon([[16.4 mm, -34.4 mm], [23.4 mm, -34.4 mm], [23.4 mm, -22.2 mm], [16.4 mm, -22.2 mm]]) + polygon([[-16.4 mm, -34.4 mm], [-16.4 mm, -22.2 mm], [-23.4 mm, -22.2 mm], [-23.4 mm, -34.4 mm]]) }
+  wings = extrude(wing_plan, 2.4 mm)
+  sketch wing_hole_plan on xy(118.4 mm) { holes = repeat(circle(d: 2.4 mm), at: wing_screws) }
+  wing_holes = cut(wing_hole_plan, depth: 2.4 mm)
+
+  frame print_bed = place(panel.end, at: [0, 0])
   frame origin = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }
